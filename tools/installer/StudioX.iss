@@ -122,6 +122,7 @@ Filename: "{app}\MCU StudioX.exe"; Description: "{cm:LaunchProgram,MCU StudioX}"
 [Code]
 var
     PreservedDevelopmentDirectories: TStringList;
+    LoggedEarlyDevelopmentCheck: Boolean;
 
 procedure SnapshotDevelopmentDirectories; forward;
 
@@ -161,8 +162,18 @@ end;
 
 function ShouldInstallDevelopmentDirectory(Relative: String): Boolean;
 begin
-    Result := (PreservedDevelopmentDirectories = nil) or
-        (PreservedDevelopmentDirectories.IndexOf(Relative) < 0);
+    { Inno Setup 在 PrepareToInstall 之前也会调用文件 Check。此时只估算安装内容。 }
+    if PreservedDevelopmentDirectories = nil then
+    begin
+        if not LoggedEarlyDevelopmentCheck then
+        begin
+            LoggedEarlyDevelopmentCheck := True;
+            Log('Development components: early file selection used no directory snapshot.');
+        end;
+        Result := True;
+        Exit;
+    end;
+    Result := PreservedDevelopmentDirectories.IndexOf(Relative) < 0;
 end;
 
 function TakeRevisionSuffix(var Version: String): String;
@@ -280,8 +291,10 @@ begin
         if PreservedDevelopmentDirectories = nil then
             PreservedDevelopmentDirectories := TStringList.Create;
         PreservedDevelopmentDirectories.Clear;
+        PreservedDevelopmentDirectories.Sorted := True;
         CheckDevelopmentDirectoryBoundary(ExpandConstant('{app}\runtime'));
         SnapshotDevelopmentDirectories;
+        Log('Development components: directory snapshot ready.');
     except
         Result := GetExceptionMessage;
     end;

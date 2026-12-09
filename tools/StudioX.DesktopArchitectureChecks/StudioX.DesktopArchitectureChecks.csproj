@@ -19,6 +19,9 @@
       Include="../../src/StudioX.Desktop/CodeComparisonRenderer.cs"
       Link="Product/CodeComparisonRenderer.cs" />
     <Compile
+      Include="../../src/StudioX.Desktop/EditorLigatures.cs"
+      Link="Product/EditorLigatures.cs" />
+    <Compile
       Include="../../src/StudioX.Desktop/AgentChangesView.cs"
       Link="Product/AgentChangesView.cs" />
     <Page

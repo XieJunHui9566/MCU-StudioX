@@ -787,52 +787,108 @@
                       Text="ADC / DAC / 比较器"
                       FontWeight="SemiBold"
                       Margin="0,0,0,6" />
+                    <StackPanel
+                      x:Name="CustomAnalogGuide"
+                      Visibility="Collapsed">
+                      <TextBlock
+                        Text="此工程使用自定义 Verilog。要用模拟外设，请在顶层接入 AGM 模拟 IP。"
+                        TextWrapping="Wrap" />
+                      <Button
+                        x:Name="EditAnalogVerilogButton"
+                        Content="打开顶层 Verilog"
+                        Click="EditAnalogVerilog_Click"
+                        HorizontalAlignment="Left"
+                        Margin="0,6,0,0" />
+                      <Expander
+                        Header="接入步骤"
+                        Foreground="{DynamicResource Text}"
+                        Margin="0,6,0,0">
+                        <StackPanel
+                          Margin="0,4,0,0">
+                          <TextBlock
+                            Text="1. 按下方固定脚号接线，释放该脚上的 GPIO 或 Verilog 分配。"
+                            TextWrapping="Wrap" />
+                          <TextBlock
+                            Text="2. 从 AGM SDK 的 examples/analog/logic/analog_ip.v 选取 apb_adc、apb_dac 或 apb_cmp，加入综合源文件。在顶层通过 AHB 到 APB 的桥接入 mem_ahb，核对寄存器地址和时钟。"
+                            TextWrapping="Wrap"
+                            Margin="0,4,0,0" />
+                          <TextBlock
+                            Text="3. 在 C 中引用 vendor/analog_ip.h，使用对应的 SDK 驱动。联合编译，通过时序检查后下载 MCU 和 FPGA 两部分。"
+                            TextWrapping="Wrap"
+                            Margin="0,4,0,0" />
+                        </StackPanel>
+                      </Expander>
+                      <TextBlock
+                        Text="本封装的固定模拟引脚"
+                        FontWeight="SemiBold"
+                        Margin="0,10,0,4" />
+                      <TextBlock
+                        x:Name="CustomAnalogInputs"
+                        TextWrapping="Wrap" />
+                      <TextBlock
+                        x:Name="CustomAnalogOutputs"
+                        TextWrapping="Wrap"
+                        Margin="0,4,0,0" />
+                      <TextBlock
+                        x:Name="CustomAnalogComparatorPins"
+                        TextWrapping="Wrap"
+                        Margin="0,4,0,0" />
+                      <TextBlock
+                        x:Name="CustomAnalogLegacyHint"
+                        Visibility="Collapsed"
+                        TextWrapping="Wrap"
+                        Foreground="{DynamicResource DiagnosticWarning}"
+                        Margin="0,8,0,4" />
+                    </StackPanel>
                     <CheckBox
                       x:Name="AnalogEnabled"
                       Content="启用模拟 IP"
                       Checked="Analog_Changed"
                       Unchecked="Analog_Changed" />
-                    <TextBlock
-                      Text="ADC 外部输入"
-                      FontWeight="SemiBold"
-                      Margin="0,10,0,4" />
-                    <WrapPanel
-                      x:Name="AnalogChannels" />
-                    <TextBlock
-                      Text="仅使用内部通道时，外部输入留空。"
-                      Foreground="{DynamicResource Muted}"
-                      TextWrapping="Wrap" />
-                    <TextBlock
-                      Text="DAC 输出与比较器"
-                      FontWeight="SemiBold"
-                      Margin="0,10,0,4" />
-                    <WrapPanel>
+                    <StackPanel
+                      x:Name="ManagedAnalogFields">
+                      <TextBlock
+                        Text="ADC 外部输入"
+                        FontWeight="SemiBold"
+                        Margin="0,10,0,4" />
+                      <WrapPanel
+                        x:Name="AnalogChannels" />
+                      <TextBlock
+                        Text="仅使用内部通道时，外部输入留空。"
+                        Foreground="{DynamicResource Muted}"
+                        TextWrapping="Wrap" />
+                      <TextBlock
+                        Text="DAC 输出与比较器"
+                        FontWeight="SemiBold"
+                        Margin="0,10,0,4" />
+                      <WrapPanel>
+                        <CheckBox
+                          x:Name="AnalogDac0"
+                          Margin="0,2,12,2"
+                          Checked="Analog_Changed"
+                          Unchecked="Analog_Changed" />
+                        <CheckBox
+                          x:Name="AnalogDac1"
+                          Margin="0,2,12,2"
+                          Checked="Analog_Changed"
+                          Unchecked="Analog_Changed" />
+                      </WrapPanel>
                       <CheckBox
-                        x:Name="AnalogDac0"
-                        Margin="0,2,12,2"
+                        x:Name="AnalogComparator"
+                        Content="CMP 比较器"
+                        Margin="0,4"
                         Checked="Analog_Changed"
                         Unchecked="Analog_Changed" />
-                      <CheckBox
-                        x:Name="AnalogDac1"
-                        Margin="0,2,12,2"
-                        Checked="Analog_Changed"
-                        Unchecked="Analog_Changed" />
-                    </WrapPanel>
-                    <CheckBox
-                      x:Name="AnalogComparator"
-                      Content="CMP 比较器"
-                      Margin="0,4"
-                      Checked="Analog_Changed"
-                      Unchecked="Analog_Changed" />
-                    <TextBlock
-                      x:Name="AnalogComparatorPins"
-                      Foreground="{DynamicResource Muted}"
-                      TextWrapping="Wrap" />
-                    <TextBlock
-                      Text="DAC 初始值和启动方式可在 DAC0 / DAC1 中设置。ADC2 与 DAC1 共用 DMA 资源。"
-                      Foreground="{DynamicResource Muted}"
-                      TextWrapping="Wrap"
-                      Margin="0,8,0,0" />
+                      <TextBlock
+                        x:Name="AnalogComparatorPins"
+                        Foreground="{DynamicResource Muted}"
+                        TextWrapping="Wrap" />
+                      <TextBlock
+                        Text="DAC 初始值和启动方式可在 DAC0 / DAC1 中设置。ADC2 与 DAC1 共用 DMA 资源。"
+                        Foreground="{DynamicResource Muted}"
+                        TextWrapping="Wrap"
+                        Margin="0,8,0,0" />
+                    </StackPanel>
                   </StackPanel>
                   <StackPanel
                     x:Name="TimerInspector"
@@ -1292,6 +1348,13 @@
                       Foreground="{DynamicResource Muted}"
                       TextWrapping="Wrap"
                       Margin="0,4" />
+                    <Button
+                      x:Name="SetupAnalogGuideButton"
+                      Content="查看模拟外设接入步骤"
+                      Click="ShowAnalogGuide_Click"
+                      Visibility="Collapsed"
+                      HorizontalAlignment="Left"
+                      Margin="0,2,0,6" />
                     <StackPanel
                       x:Name="SetupFields" />
                   </StackPanel>

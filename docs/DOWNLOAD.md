@@ -12,6 +12,8 @@ CH32V203 新增独立包和 WCH-Link / SDI 下载配置，按具体型号核对 
 
 AG32 内置双映像下载记录连接与写入阶段。仅在已指定探针序列号、OpenOCD 明确以退出码 1 停在 `init`、日志完整且错误属于 DAP 连接或设备枚举失败时，按相同参数重连一次。两次输出保存在同一日志；未绑定序列号、已完成连接、开始擦写、超时、取消、日志截断或工具崩溃均不自动重试。此机制不替代实板稳定性验证。
 
+AG32VF303KCU6、AG32VF303CCT6、AG32VF303VCT6、AG32VH303RCT6、AG32VF407RGT6、AG32VF407VGT6 和 AG32VH407VGT6 支持 CMSIS-DAP 或 J-Link SWD 下载。请按芯片丝印选准确料号，AG32 的 DEVICE_ID 不能区分同容量器件的封装。写入前读取芯片系列 ID、物理 Flash 容量、读保护和未压缩逻辑布局。256 KiB 器件的逻辑起始地址为 `0x80027000`，1 MiB 器件为 `0x800E7000`。旧器件包和已创建工程保留原配置，由新版引擎识别原厂目标配置及旧包原始占位脚本。实板下载记录为 AG32VF303CCT6 / CMSIS-DAP，其余型号的下载支持目前为离线验证。
+
 AI/MCP 的 OpenOCD 入口使用 `firmware_download_plan` 只读预检已成功编译的唯一固件，再使用 `firmware_download` 指定预检返回的芯片型号、完整 SHA-256、探针与速度。宿主会对本次真实烧录单独请求授权，审批后仍重新核对固件与芯片；不自动编译、不接受任意文件路径。内置 Agent 和外部 stdio 客户端使用同一套工具。
 
 STC 串口 ISP 在 MCP 中使用独立的 `stc_isp_plan` 与 `stc_isp_download`；预检不创建快照或打开 COM 口。下载工具要求复述 HEX 哈希、准确型号、COM 口、波特率与时钟选项，并明确承认原程序会按芯片协议被擦除（可能整片擦除）、没有原程序备份和 Flash 读回校验。授权后才创建单份固件快照并再次核对，详情见 [STC ISP](STC-ISP.md)。
@@ -30,7 +32,7 @@ OpenOCD 擦写/校验语义参考：[Flash Commands](https://openocd.org/doc/htm
 
 CubeMX 下载目录包含已有 F1/F4 包中的 244 个基础型号，容量和目标保护脚本从固定版本的 StudioX 器件包生成，不按型号字符串猜测容量。`tools/New-Stm32DownloadCatalog.ps1` 生成 Engine 嵌入资源 `Resources/stm32-download.json`，其中记录来源包 SHA-256；包的 SDK/Keil PDSC 来源见 `examples/packs/st.stm32-series/*-provenance.json`。可识别例如 STM32F407ZG / STM32F407ZGT6 的明确订货号，含 `(E-G)` 的不确定容量名称不启用下载。CubeMX 改换型号后需重新导入元数据。
 
-框架向所有工程类型开放，但并非任意芯片都支持三种烧录器。没有 `openOcd` 定义的器件包保持下载不可用，包括旧 `studiox.preview.ag32vf303 0.1.0` 包。已核实的 AG32VF303CCT6 提供 DAP-Link (CMSIS-DAP) 与 J-Link（V9 及以上）两种 SWD 入口，继续使用 AGM 专用 OpenOCD、156 KiB 应用区和 100 KiB 未压缩逻辑布局。旧工程保存的 `agm-blaster` 选择在读取时兼容为 `cmsis-dap`，不改写工程内的器件包。其余 AG32 型号在各自完成目标身份验证前不开放下载。详见 AG32 适配记录（本地记录）。
+框架向所有工程类型开放，但并非任意芯片都支持三种烧录器。没有 `openOcd` 定义的器件包保持下载不可用，包括旧 `studiox.preview.ag32vf303 0.1.0` 包。已核实的 AG32VF303CCT6 提供 DAP-Link (CMSIS-DAP) 与 J-Link（V9 及以上）两种 SWD 入口，继续使用 AGM 专用 OpenOCD、156 KiB 应用区和 100 KiB 未压缩逻辑布局。旧工程保存的 `agm-blaster` 选择在读取时兼容为 `cmsis-dap`，不改写工程内的器件包。其余六款 AG32 的下载范围和当前验证记录见上文。
 
 AG32 的 J-Link 通路使用 AGM OpenOCD 的 `interface/jlink.cfg`；Windows 须让 libusb 能访问 J-Link 对应接口。V9 标注表示支持的选择范围，软件不会从 USB 名称猜测实物版本。探针配置与命令解析已离线检查，新增 J-Link 通路仍需实板验收。
 

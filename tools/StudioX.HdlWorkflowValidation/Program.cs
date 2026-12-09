@@ -6,6 +6,11 @@ var repository = Path.GetFullPath(args[0]);
 var output = Path.GetFullPath(args[1]);
 var original = Path.GetFullPath(args[2]);
 var root = Path.Combine(output, "含 空格", "fixture");
+if (args.Length == 4 && args[3] == "--waveform-only")
+{
+    await WaveformChecks.RunAsync(repository, output, original);
+    return;
+}
 if (args.Length == 4 && args[3] == "--hardware-only")
 {
     await WorkflowHardwareChecks.RunAsync(Path.Combine(repository, "artifacts/tool-runtime"), root, output);
@@ -114,6 +119,35 @@ Check(result.Waveform.NanosecondsPerTick == .001m && result.Waveform.EndTick == 
 Check(result.Waveform.Signals.Any(signal => signal.Changes.Any(change => change.Value == "x")) &&
     result.Waveform.Signals.Any(signal => signal.Changes.Any(change => change.Value == "z")), "未知态与高阻态保留");
 Check(result.Waveform.Signals.Any(signal => signal.Name.Contains("count") && signal.Width == 2), "总线与层级信号保留");
+var selectedSignals = await simulation.ListWaveformSignalsAsync(root, config with { WaveformSignals = ["stale"] });
+Check(selectedSignals.Contains("rst") && selectedSignals.Contains("dut.count") && !selectedSignals.Contains("stale"),
+    "信号选择器读取真实 testbench 及实例层级");
+var draftSignals = await simulation.ListWaveformSignalsAsync(root, config,
+    new Dictionary<string, string> { [config.TestbenchFile] = testbench.Replace("reg unknown;", "reg UnsavedSignal = 0;") });
+Check(draftSignals.Contains("UnsavedSignal") && File.ReadAllText(bench) == testbench, "读取信号使用未保存的源码草稿");
+
+var missing = false;
+try
+{
+    await simulation.RunAsync(root, config with
+    {
+        WaveformSignals = ["Rst", "dut.missing"]
+    });
+}
+catch (StudioXException error) when (error.Code == "HDL_SIM_SIGNAL")
+{
+    missing = error.Message.Contains("「Rst」", StringComparison.Ordinal) &&
+        error.Message.Contains("「dut.missing」", StringComparison.Ordinal);
+}
+Check(missing, "错误按 testbench 相对路径列出不存在的记录信号");
+
+await File.WriteAllTextAsync(bench, testbench.Replace("$finish;", "$stop;"));
+var stopped = await simulation.RunAsync(root, config with { WaveformSignals = ["rst", "dut.count"] });
+Check(stopped.Waveform.EndTick == result.Waveform.EndTick &&
+    stopped.Waveform.Signals.Any(signal => signal.Name.StartsWith("tb_logic.dut.count", StringComparison.Ordinal)) &&
+    !File.ReadAllText(stopped.LogPath).Contains("Current simulation time is", StringComparison.Ordinal),
+    "$stop 在 IDE 中自动结束并保存筛选后的波形");
+await File.WriteAllTextAsync(bench, testbench);
 var limited = await simulation.RunAsync(root, config with { DurationNanoseconds = 2 });
 Check(limited.Warnings.Any(warning => warning.Contains("时间上限")), "达到时间上限提示断言可能未完成");
 await File.WriteAllTextAsync(bench, testbench.Replace("reset failed", "intentional failure").Replace("q!==0 || parity!==0", "1"));
@@ -135,6 +169,7 @@ await Reject(async () => await simulation.RunAsync(root, config with { Testbench
 var invalidVcd = Path.Combine(output, "invalid.vcd");
 await File.WriteAllTextAsync(invalidVcd, "$scope module t $end\n$var wire 1 ! q $end\n$enddefinitions $end\n#10\n0!\n#9\n1!");
 await Reject(() => Task.FromResult(VcdReader.Read(invalidVcd)), "倒退 VCD 时间被拒绝");
+await WaveformChecks.RunAsync(repository, output, original);
 await WorkflowMcpChecks.RunAsync(Path.Combine(repository, "artifacts/tool-runtime"), root, output, Check);
 await JsonStore.WriteAsync(Path.Combine(output, "result.json"), new { passed = checks.Count, checks, root, image, simulation = result.VcdPath });
 Console.WriteLine("Fixture: " + root);

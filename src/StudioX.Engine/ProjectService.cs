@@ -71,8 +71,13 @@ public sealed partial class ProjectService(Func<string, CancellationToken, Task>
             device is not null && Ag32DeviceCatalog.Find(deviceId) is { CanMap: true } profile && profile.Matches(device);
     }
 
-    public async Task<ProjectManifest> CreateAsync(InstalledPack pack, string deviceId, string templateId, string name,
-        string destination, CancellationToken cancellationToken = default, bool enableAg32Logic = false)
+    public Task<ProjectManifest> CreateAsync(InstalledPack pack, string deviceId, string templateId, string name,
+        string destination, CancellationToken cancellationToken = default, bool enableAg32Logic = false) =>
+        CreateCoreAsync(pack, deviceId, templateId, name, destination, cancellationToken, enableAg32Logic, null);
+
+    private async Task<ProjectManifest> CreateCoreAsync(InstalledPack pack, string deviceId, string templateId, string name,
+        string destination, CancellationToken cancellationToken, bool enableAg32Logic,
+        Func<string, CancellationToken, Task>? configureProject)
     {
         _ = Plan(pack, deviceId, templateId, name, enableAg32Logic);
         var target = Path.GetFullPath(destination);
@@ -143,12 +148,13 @@ public sealed partial class ProjectService(Func<string, CancellationToken, Task>
             }
             if (plan.Project.Logic is { } logic)
             {
-                await WriteAg32LogicScaffoldAsync(staging, plan.Project.DeviceId, logic, cancellationToken);
+                var verilogTemplate = template.Ag32Sources is { } logicSources
+                    ? PathBoundary.Resolve(pack.RootDirectory, logicSources.VerilogFile) : null;
+                await WriteAg32LogicScaffoldAsync(staging, plan.Project.DeviceId, logic, verilogTemplate, cancellationToken);
                 if (template.Ag32Sources is { } ag32Sources)
                 {
                     await WriteAg32LogicPinMapAsync(PathBoundary.Resolve(pack.RootDirectory, ag32Sources.PinMapFile),
                         PathBoundary.Resolve(staging, logic.PinMapFile), cancellationToken);
-                    File.Copy(PathBoundary.Resolve(pack.RootDirectory, ag32Sources.VerilogFile), PathBoundary.Resolve(staging, logic.VerilogFile), overwrite: true);
                     await File.AppendAllTextAsync(Path.Combine(staging, "logic", "README.md"),
                         "\n此模板已提供可综合的内部 GPIO4_0 → FPGA → GPIO4_1 回环，不占用封装脚。可在此基础上编辑 user_logic.v 和 pins.ve；FreeRTOS 运行在 MCU，逻辑电路独立运行。\n", cancellationToken);
                 }
@@ -221,6 +227,10 @@ public sealed partial class ProjectService(Func<string, CancellationToken, Task>
                 await Ag32SystemSupport.WriteAsync(staging, Ag32SystemSupport.Render(ve, null, []), systemMapping.PinMapFile, ve, null, cancellationToken);
             }
             await TemplateLoopStyle.PrepareEntryAsync(staging, cancellationToken);
+            if (configureProject is not null)
+            {
+                await configureProject(staging, cancellationToken);
+            }
             var gitignore = ".build/\nbuild/\ncmake-build-*/\n.studiox/debug.json\n.studiox/breakpoints.json\n*.user\n";
             if (plan.Project.PinMapping is not null || plan.Project.Logic is not null)
             {
@@ -342,23 +352,45 @@ public sealed partial class ProjectService(Func<string, CancellationToken, Task>
         return project;
     }
 
-    private static async Task WriteAg32LogicScaffoldAsync(string staging, string deviceId, Ag32LogicProjectSettings logic, CancellationToken token)
+    private static async Task WriteAg32LogicScaffoldAsync(string staging, string deviceId, Ag32LogicProjectSettings logic,
+        string? verilogTemplate, CancellationToken token)
     {
         var profile = Ag32DeviceCatalog.Require(deviceId);
         var directory = Path.Combine(staging, "logic");
         Directory.CreateDirectory(directory);
-        // 不假设用户开发板的布线：错误的物理引脚映射可能与 MCU 外设复用冲突。
-        await File.WriteAllTextAsync(PathBoundary.Resolve(staging, logic.VerilogFile),
-            "// 编辑起点。先填写 .ve，按映射信号定义端口与逻辑。\n" +
-            "// 顶部编译会生成顶层接口并联合构建 MCU 与 FPGA。\n" +
-            "module user_logic;\nendmodule\n", token);
+        const string portGuide = """
+            // AGM 转换器自动连接下列内部输入。封装引脚只需为外部信号配置。
+            // sys_clock：系统时钟，频率由 logic/pins.ve 中的 SYSCLK 决定。
+            // bus_clock：总线时钟，频率由 BUSCLK 决定。
+            // resetn：系统复位，低电平有效。
+            // stop：来自 MCU 的 Stop 控制信号。
+            // RTL 仿真时，在 sim/tb_user_logic.v 中实例化本模块并驱动所用输入。
+
+            """;
+        const string emptyLogic = """
+            module user_logic (
+                input wire sys_clock,
+                input wire bus_clock,
+                input wire resetn,
+                input wire stop
+            );
+                // 在此编写自定义逻辑。
+            endmodule
+
+            """;
+        var source = verilogTemplate is null ? emptyLogic : await File.ReadAllTextAsync(verilogTemplate, token);
+        await File.WriteAllTextAsync(PathBoundary.Resolve(staging, logic.VerilogFile), portGuide + "\n" + source, token);
+
+        var testbench = PathBoundary.Resolve(staging, Hdl.HdlSimulationSettings.DefaultTestbenchFile);
+        Directory.CreateDirectory(Path.GetDirectoryName(testbench)!);
+        await File.WriteAllBytesAsync(testbench, [], token);
         await File.WriteAllTextAsync(Path.Combine(directory, "README.md"),
             "# AG32 逻辑/Verilog 特殊模式\n\n" +
             $"此目录独立于 `src/main.c` 的 MCU 固件。`user_logic.v` 只是编辑起点，不能直接综合下载；`pins.ve` 用于定义逻辑信号、MCU 功能与物理引脚的映射。当前目标为 {profile.DeviceId} 的 {profile.TargetDevice}（{profile.PackageName}）。\n\n" +
             "在 AG32 页面配置源文件、包含目录、宏和附加 SDC。顶部编译 / F7 联合运行 MCU GCC、VE 转换、内置原生 mapper 和 Supra 布局布线，生成两段独立镜像。无需外部 Quartus；Supra 许可须导入本机用户目录。\n\n" +
             "构建设置在 `.studiox/ag32-logic-build.json`，源文件路径相对工程。顶层 pins.v 和接口模板生成在 `.build/ag32-logic/<运行编号>/`；按模板核对 user_logic 的接口，不手工维护生成的顶层。失败保留原始日志，成功才建立可下载凭据。\n\n" +
             "顶部下载先构建，在日志中展示 MCU 与逻辑两段镜像的地址和 SHA-256，再分别写入校验、复位运行。当前实板身份检查仅开放已验证的 CCT6。\n\n" +
-            "RTL 仿真在 AG32 页面配置 testbench；内置 Icarus 输出可缩放、筛选的 VCD 数字波形，支持 #delay、断言和 X/Z。仿真设置在 `.studiox/hdl-simulation.json`。新建模板需要连接 DUT 并添加激励和断言；当前不包含 SDF 布局后延时仿真。\n\n" +
+            "RTL 仿真的空白 testbench 已放在 sim/tb_user_logic.v。编写测试后从 AG32 页面运行；内置 Icarus 输出可缩放、筛选的 VCD 数字波形，支持 #delay、断言和 X/Z。仿真设置在 `.studiox/hdl-simulation.json`。新建模板需要连接 DUT 并添加激励和断言；当前不包含 SDF 布局后延时仿真。\n\n" +
             "配置 `pins.ve` 前请检查板级原理图、封装引脚和 MCU 外设复用。这里未预设任何物理引脚。\n", token);
     }
 }

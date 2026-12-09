@@ -15,6 +15,9 @@ public sealed partial class Ag32Setup : IEquatable<Ag32Setup>
     private static readonly Lazy<Dictionary<string, Ag32SetupField[]>> Fields = new(BuildCatalog);
     public static IReadOnlyDictionary<string, Ag32SetupField[]> Catalog => Fields.Value;
 
+    public static bool IsAnalogUnit(string unit) => unit.StartsWith("ADC", StringComparison.Ordinal) ||
+        unit.StartsWith("DAC", StringComparison.Ordinal) || unit.StartsWith("CMP", StringComparison.Ordinal);
+
     private static Dictionary<string, Ag32SetupField[]> BuildCatalog()
     {
         var fields = new Dictionary<string, Ag32SetupField[]>(StringComparer.Ordinal);

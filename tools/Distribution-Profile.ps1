@@ -92,7 +92,7 @@ function Write-StudioXInstallerComponents([string]$PayloadDirectory, [string]$Ou
     foreach ($relative in $directories)
     {
         # 组件是整目录保留，不能按单个文件 onlyifdoesntexist 拼出混合工具链。
-        $lines.Add('Source: "{#PayloadDirectory}\' + $relative + '\*"; DestDir: "{app}\' + $relative + '"; Flags: ignoreversion recursesubdirs createallsubdirs uninsneveruninstall; Check: ShouldInstallDevelopmentDirectory(''' + $relative + ''')')
+        $lines.Add('Source: "{#PayloadDirectory}\' + $relative + '\*"; DestDir: "{app}\' + $relative + '"; Flags: ignoreversion recursesubdirs createallsubdirs uninsneveruninstall solidbreak; Check: ShouldInstallDevelopmentDirectory(''' + $relative + ''')')
     }
     $lines.Add('[Code]')
     $lines.Add('procedure SnapshotDevelopmentDirectories;')

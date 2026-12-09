@@ -46,6 +46,7 @@ public sealed class FileIcon : FrameworkElement
                 ".dts" or ".dtsi" or ".overlay" => ("DT", "#78C8B9"),
                 ".v" or ".sv" => ("V", "#78C8B9"),
                 ".ve" => ("VE", "#78C8B9"),
+                StudioX.Engine.Ag32ConfigurationFile.Extension => ("AG", "#BE92EA"),
                 ".py" or ".pyw" or ".pyi" => ("PY", "#E4B957"),
                 ".json" => ("{}", "#E4B957"),
                 ".xml" or ".svd" => ("<>", "#53C59A"),

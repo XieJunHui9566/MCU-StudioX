@@ -12,6 +12,8 @@ public sealed class HdlWorkflowService(ToolsetCatalog catalog, string licenseDir
     public Task SaveBuildAsync(string root, Ag32NativeBuildSettings settings, CancellationToken token = default) => build.SaveSettingsAsync(root, settings, token);
     public Task<HdlSimulationSettings> ReadSimulationAsync(string root, CancellationToken token = default) => simulation.ReadSettingsAsync(root, token);
     public Task SaveSimulationAsync(string root, HdlSimulationSettings settings, CancellationToken token = default) => simulation.SaveSettingsAsync(root, settings, token);
+    public Task<string[]> ListWaveformSignalsAsync(string root, HdlSimulationSettings settings, IReadOnlyDictionary<string, string>? drafts,
+        CancellationToken token = default) => simulation.ListWaveformSignalsAsync(root, settings, drafts, token);
     public Task<HdlSimulationResult> SimulateAsync(string root, HdlSimulationSettings settings, CancellationToken token = default,
         IProgress<string>? progress = null, IProgress<string>? output = null) => simulation.RunAsync(root, settings, token, progress, output);
     public Task CreateTestbenchAsync(string root, string relative, string top, CancellationToken token = default) => simulation.CreateTestbenchAsync(root, relative, top, token);

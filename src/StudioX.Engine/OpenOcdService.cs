@@ -145,6 +145,10 @@ public sealed partial class OpenOcdService(ToolsetCatalog catalog)
             throw new StudioXException("DOWNLOAD_CHANGED", "编译后的固件已被替换或修改，请重新编译后下载。");
         }
         var imageByteCount = FirmwareImage.Validate(bytes, source.Format, device);
+        if (project.PinMapping is null && project.Logic is null && Ag32DeviceCatalog.Find(device.Id) is { } profile)
+        {
+            _ = Ag32PinMappingTargetScript.RequireCompatible(root, profile, configuration.OpenOcd.TargetScript);
+        }
         var application = new DownloadImagePreview(source.RelativePath, source.Format, source.Sha256,
             bytes.LongLength, device.FlashOrigin, "application");
         var mapping = await ValidatePinMappingImageAsync(root, project, configuration, token);
@@ -295,6 +299,20 @@ public sealed partial class OpenOcdService(ToolsetCatalog catalog)
     {
         configuration = Ag32ProbeConfiguration.Normalize(configuration);
         options = Ag32ProbeConfiguration.NormalizeOptions(configuration.Device, options);
+        if (Ag32DeviceCatalog.Find(configuration.Device.Id) is not null)
+        {
+            var profile = RequirePinMappingTarget(configuration);
+            configuration = configuration with
+            {
+                TargetScriptText = Ag32PinMappingTargetScript.RequireCompatible(projectDirectory, profile, configuration.OpenOcd.TargetScript)
+            };
+        }
+        return CreateArgumentsCore(projectDirectory, configuration, options, tools, image, format);
+    }
+
+    private static string[] CreateArgumentsCore(string projectDirectory, DownloadConfiguration configuration, DownloadOptions options,
+        ResolvedToolset tools, string image, string format)
+    {
         var probe = Validate(configuration.OpenOcd, options);
         // CH592 应用区为 448 KiB；CH595 的物理 Flash 为 256 KiB，但程序区仅前 240 KiB。
         // 在启动 OpenOCD 前核对包与下载配置，避免越过程序区或错用其他芯片脚本。

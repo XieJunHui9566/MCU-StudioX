@@ -16,6 +16,7 @@ public partial class Ag32PinPlanningView
     private bool ShowSetup(string? unit)
     {
         SetupEnabled.Visibility = Visibility.Visible;
+        SetupAnalogGuideButton.Visibility = Visibility.Collapsed;
         if (unit is null || !Ag32Setup.Catalog.TryGetValue(unit, out var fields) || Snapshot is null)
         {
             SetupInspector.Visibility = Visibility.Collapsed;
@@ -29,6 +30,18 @@ public partial class Ag32PinPlanningView
             var timer = Ag32TimerInitialization.IsGeneral(unit);
             SetupEnabled.Content = new TextBlock { Text = timer || unit is "RTC" or "CAN0" || unit.StartsWith("UART") || unit.StartsWith("SPI") || unit.StartsWith("TIMER") ? "配置高级参数" : $"启用 {unit}" };
             SetupEnabled.IsChecked = setupDraft.Units.ContainsKey(unit);
+            if (UsesCustomLogic && Ag32Setup.IsAnalogUnit(unit))
+            {
+                var legacyEnabled = SetupEnabled.IsChecked == true;
+                SetupEnabled.Visibility = legacyEnabled ? Visibility.Visible : Visibility.Collapsed;
+                SetupEnabled.IsEnabled = legacyEnabled;
+                SetupHint.Text = legacyEnabled
+                    ? $"请关闭此处的旧 {unit} 图形设置，然后在顶层 Verilog 接入模拟 IP。"
+                    : $"{unit} 可在当前工程使用。请在顶层 Verilog 接入模拟 IP，再从 C 调用 SDK。";
+                SetupAnalogGuideButton.Visibility = Visibility.Visible;
+                return true;
+            }
+
             var missingController = unit == HyperRamModule && !Ag32PeripheralSupport.HyperRamControllerAvailable;
             SetupEnabled.IsEnabled = !missingController || SetupEnabled.IsChecked == true;
             if (missingController)
@@ -248,7 +261,7 @@ public partial class Ag32PinPlanningView
                 };
                 SetupFields.Children.Add(preset);
             }
-            if (unit.StartsWith("ADC") || unit.StartsWith("DAC") || unit.StartsWith("CMP"))
+            if (Ag32Setup.IsAnalogUnit(unit))
             {
                 var reserve = new Button { Content = "预留当前模拟输入 / 输出", HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 6, 0, 0) };
                 reserve.Click += (_, _) => ReserveSetupAnalog(unit);

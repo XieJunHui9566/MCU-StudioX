@@ -134,9 +134,11 @@ internal sealed class CodeComparisonView : Grid
     {
         var background = (TryFindResource("Background") as SolidColorBrush)?.Color ?? Colors.Black;
         var dark = background.R * .299 + background.G * .587 + background.B * .114 < 140;
+        var language = CodeLanguage.ForFile(path);
         foreach (var editor in new[] { Before, After })
         {
-            editor.SyntaxHighlighting = CodeLanguage.Get(CodeLanguage.ForFile(path), dark);
+            EditorLigatures.Apply(editor, language);
+            editor.SyntaxHighlighting = CodeLanguage.Get(language, dark);
             editor.TextArea.SelectionForeground = null;
             editor.TextArea.TextView.Redraw();
         }

@@ -9,6 +9,15 @@ public partial class Ag32PinPlanningView
 {
     private const string AnalogModule = "ADC / DAC / 比较器";
     private Ag32AnalogPin[] analogPinout = [];
+    private bool UsesCustomLogic => Snapshot?.VerilogSourcePath is not null;
+
+    public event EventHandler? OpenVerilogRequested;
+
+    private void EditAnalogVerilog_Click(object sender, RoutedEventArgs e) =>
+        OpenVerilogRequested?.Invoke(this, EventArgs.Empty);
+
+    private void ShowAnalogGuide_Click(object sender, RoutedEventArgs e) =>
+        UartPort.SelectedItem = AnalogModule;
 
     private void LoadAnalog(Ag32PinPlanSnapshot snapshot)
     {
@@ -40,9 +49,15 @@ public partial class Ag32PinPlanningView
         }
         SetDac(AnalogDac0, "DAC0", draft.Dac0);
         SetDac(AnalogDac1, "DAC1", draft.Dac1);
+        CustomAnalogInputs.Text = string.Join("、", analogPinout.Where(p => p.AdcChannel is not null)
+            .Select(p => $"ADC_IN{p.AdcChannel} (PIN_{p.Pin})"));
+        CustomAnalogOutputs.Text = string.Join("、", new[] { AnalogDac0.Content, AnalogDac1.Content }
+            .OfType<TextBlock>().Select(text => text.Text));
         AnalogComparator.IsChecked = draft.Comparator;
-        AnalogComparatorPins.Text = "可选输入脚：" + string.Join("、", analogPinout.Where(p => p.ComparatorInput is not null)
+        var comparatorPins = string.Join("、", analogPinout.Where(p => p.ComparatorInput is not null)
             .Select(p => $"{p.ComparatorInput} (PIN_{p.Pin})"));
+        AnalogComparatorPins.Text = "可选输入脚：" + comparatorPins;
+        CustomAnalogComparatorPins.Text = "比较器输入 · " + comparatorPins;
 
         void SetDac(CheckBox box, string dac, bool selected)
         {
@@ -55,8 +70,19 @@ public partial class Ag32PinPlanningView
 
     private void SetAnalogEditable(bool editable)
     {
-        AnalogEnabled.IsEnabled = editable;
-        var enabled = editable && AnalogEnabled.IsChecked == true;
+        var custom = UsesCustomLogic;
+        var legacyEnabled = custom && AnalogEnabled.IsChecked == true;
+        CustomAnalogGuide.Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
+        EditAnalogVerilogButton.IsEnabled = custom && !busy;
+        var legacyInstances = custom && setupDraft.Units.Keys.Any(Ag32Setup.IsAnalogUnit);
+        CustomAnalogLegacyHint.Visibility = legacyEnabled || legacyInstances ? Visibility.Visible : Visibility.Collapsed;
+        CustomAnalogLegacyHint.Text = legacyEnabled
+            ? "此工程带有旧的图形模拟设置。关闭已启用的 ADC、DAC 和比较器实例，再取消下方的勾选后保存。"
+            : "请关闭已启用的 ADC、DAC 和比较器图形设置，再保存引脚配置。";
+        AnalogEnabled.Visibility = !custom || legacyEnabled ? Visibility.Visible : Visibility.Collapsed;
+        AnalogEnabled.IsEnabled = editable && (!custom || legacyEnabled);
+        ManagedAnalogFields.Visibility = custom ? Visibility.Collapsed : Visibility.Visible;
+        var enabled = editable && !custom && AnalogEnabled.IsChecked == true;
         foreach (CheckBox choice in AnalogChannels.Children)
         {
             var pin = analogPinout.FirstOrDefault(p => p.AdcChannel == (int)choice.Tag);

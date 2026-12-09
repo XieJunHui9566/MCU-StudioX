@@ -22,6 +22,21 @@ public sealed record MiRecord(int? Token, char Kind, string Class, MiValue Data)
         }
         return result.Append('"').ToString();
     }
+    public static string DecodeWindowsFilePath(string path, string workingDirectory)
+    {
+        if (!OperatingSystem.IsWindows() || !path.Any(c => c >= 128) || path.Any(c => c > 255) || Exists(path))
+        {
+            return path;
+        }
+        // 旧版 GDB 把 Windows 源码路径的原始字节写成 MI 八进制转义。
+        // MI 读取器保留字节值，只在解码后确实找到源码时替换路径。
+        var encoding = CodePagesEncodingProvider.Instance.GetEncoding(0);
+        var decoded = encoding?.GetString(Encoding.Latin1.GetBytes(path));
+        return decoded is not null && Exists(decoded) ? decoded : path;
+
+        bool Exists(string file) => File.Exists(Path.Combine(workingDirectory, file));
+    }
+
     private sealed class Reader(string source)
     {
         private int index;

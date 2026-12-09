@@ -27,7 +27,8 @@
         <TextBox
           x:Name="SignalFilter"
           Width="150"
-          TextChanged="FilterChanged" />
+          TextChanged="FilterChanged"
+          ToolTip="输入信号名称或位号，例如 data[3]" />
       </StackPanel>
       <StackPanel
         Orientation="Horizontal"
@@ -44,7 +45,7 @@
           ToolTip="每个水平网格的时间" />
       </StackPanel>
       <WrapPanel
-        Margin="0,0,0,6">
+        Margin="0,0,12,6">
         <Button
           x:Name="ZoomInButton"
           Content="放大"
@@ -60,6 +61,72 @@
           Content="显示全程"
           Click="Fit_Click" />
       </WrapPanel>
+      <StackPanel
+        x:Name="CursorTools"
+        Orientation="Horizontal"
+        Margin="0,0,8,6"
+        IsEnabled="False">
+        <Label
+          Content="光标"
+          Target="{Binding ElementName=CursorSelector}"
+          Foreground="{DynamicResource Text}"
+          VerticalAlignment="Center" />
+        <ComboBox
+          x:Name="CursorSelector"
+          MinWidth="64"
+          MaxDropDownHeight="300"
+          SelectionChanged="CursorSelected"
+          DisplayMemberPath="Label"
+          IsSynchronizedWithCurrentItem="False"
+          ToolTip="在信号行点击或拖动，放置当前光标" />
+        <Button
+          x:Name="AddCursorButton"
+          Content="添加"
+          Click="AddCursor_Click"
+          Margin="4,0"
+          ToolTip="添加一个测量光标并选中它" />
+        <Button
+          x:Name="RemoveCursorButton"
+          Content="删除"
+          Click="RemoveCursor_Click"
+          ToolTip="删除当前光标" />
+      </StackPanel>
+      <StackPanel
+        x:Name="MeasurementTools"
+        Orientation="Horizontal"
+        Margin="0,0,0,6"
+        IsEnabled="False">
+        <Label
+          Content="参考"
+          Target="{Binding ElementName=ReferenceSelector}"
+          Foreground="{DynamicResource Text}"
+          VerticalAlignment="Center" />
+        <ComboBox
+          x:Name="ReferenceSelector"
+          MinWidth="64"
+          MaxDropDownHeight="300"
+          Margin="0,0,10,0"
+          DisplayMemberPath="Label"
+          IsSynchronizedWithCurrentItem="False"
+          SelectionChanged="ReferenceSelected"
+          ToolTip="选择与当前光标比较时间差的参考光标" />
+        <CheckBox
+          x:Name="SnapEdges"
+          Content="吸附边沿"
+          IsChecked="True"
+          VerticalAlignment="Center"
+          Margin="0,0,8,0"
+          Checked="SnapEdgesChanged"
+          Unchecked="SnapEdgesChanged"
+          Foreground="{DynamicResource Text}"
+          ToolTip="点击或拖动时吸附到所选信号的最近跳变" />
+        <Button
+          x:Name="ClearCursorsButton"
+          Content="清除全部"
+          Click="ClearCursors_Click"
+          IsEnabled="False"
+          ToolTip="清除所有测量光标和读数" />
+      </StackPanel>
     </WrapPanel>
     <ScrollViewer
       x:Name="SignalScroll"
@@ -193,21 +260,43 @@
           ToolTip="向后移动一个时间网格" />
       </Grid>
     </Border>
-    <DockPanel
+    <StackPanel
       Grid.Row="3"
       Margin="2,4,2,0">
+      <WrapPanel
+        x:Name="SimulationEndPanel"
+        Visibility="Collapsed">
+        <TextBlock
+          x:Name="SimulationEndText"
+          VerticalAlignment="Center"
+          TextWrapping="Wrap"
+          MaxWidth="{Binding ActualWidth, ElementName=SimulationEndPanel}"
+          Margin="0,0,8,0" />
+        <Button
+          x:Name="SimulationEndAction"
+          Padding="8,2" />
+      </WrapPanel>
+      <WrapPanel>
+        <TextBlock
+          x:Name="DeltaText"
+          Text="Δt —"
+          FontWeight="SemiBold"
+          Margin="0,0,16,0"
+          ToolTip="两个光标之间的时间差" />
+        <TextBlock
+          x:Name="CursorText"
+          Margin="0,0,16,0" />
+        <TextBlock
+          x:Name="SampleText"
+          TextTrimming="CharacterEllipsis"
+          MaxWidth="320"
+          ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+      </WrapPanel>
       <TextBlock
         x:Name="StaleText"
-        DockPanel.Dock="Left"
-        Margin="0,0,10,0"
         Foreground="{DynamicResource DiagnosticWarning}"
         Visibility="Collapsed"
         Text="历史波形 · 源码或配置已变化" />
-      <TextBlock
-        x:Name="CursorText"
-        Text="尚未选择时间点"
-        TextTrimming="CharacterEllipsis"
-        ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
-    </DockPanel>
+    </StackPanel>
   </Grid>
 </UserControl>

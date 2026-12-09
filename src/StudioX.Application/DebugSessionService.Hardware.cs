@@ -77,7 +77,7 @@ public sealed partial class DebugSessionService
             }
             if (preparation.PinMapping is { } mapping)
             {
-                await VerifyImageAsync(current, PinMappingVerifyCommand(mapping),
+                await VerifyImageAsync(current, PinMappingVerifyCommand(preparation.ProjectDirectory, mapping),
                     preparation with
                     {
                         ImageByteCount = mapping.VerificationBytes
@@ -142,8 +142,13 @@ public sealed partial class DebugSessionService
         {
             return file;
         }
+        file = DecodeSourcePath(file);
         return (Path.IsPathRooted(file) ? Path.GetRelativePath(ProjectDirectory, file) : file).Replace('\\', '/');
     }
+    private string DecodeSourcePath(string file) => HardwareTarget?.IsAg32 == true && ProjectDirectory is { } project
+        ? MiRecord.DecodeWindowsFilePath(file, project)
+        : file;
+
     internal static StudioXException ExplainImageVerificationFailure(StudioXException failure, string logPath)
     {
         // MI 的 ^error 常只有「monitor command failed」；只有原始会话输出能区分传输失败和逐字节差异。

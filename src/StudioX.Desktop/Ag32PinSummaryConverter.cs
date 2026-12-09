@@ -6,12 +6,11 @@ using StudioX.Engine;
 
 public sealed class Ag32PinSummaryConverter : IValueConverter
 {
-    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is Ag32PinAssignment pin ? Describe(pin) : "";
+
+    internal static string Describe(Ag32PinAssignment pin)
     {
-        if (value is not Ag32PinAssignment pin)
-        {
-            return "";
-        }
         if (!pin.Function.StartsWith("GPIO", StringComparison.Ordinal))
         {
             return "外设复用";

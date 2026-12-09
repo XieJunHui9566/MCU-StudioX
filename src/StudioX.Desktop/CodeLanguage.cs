@@ -21,6 +21,7 @@ internal static class CodeLanguage
             ".ld" or ".lds" => "Linker",
             ".dts" or ".dtsi" or ".overlay" => "Devicetree",
             ".json" => "JSON",
+            StudioX.Engine.Ag32ConfigurationFile.Extension => "AG32 外设配置",
             ".xml" or ".svd" => "XML",
             ".v" or ".vh" or ".sv" or ".svh" => "Verilog",
             ".ve" => "AGM Pin Map",
@@ -162,7 +163,7 @@ internal static class CodeLanguage
             {
                 rules.Add(Rule("Variable", @"\$\{[^}]+\}|\$<[^>]+>"));
             }
-            if (language == "JSON")
+            if (language is "JSON" or "AG32 外设配置")
             {
                 Keywords("Keyword", "true false null");
             }

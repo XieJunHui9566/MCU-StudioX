@@ -29,6 +29,9 @@ public partial class Ag32PinMappingView : UserControl
     public event EventHandler? SchematicRequested;
     public event EventHandler? WorkflowRequested;
     public event EventHandler? OpenRequested;
+    public event EventHandler? ExportConfigurationRequested;
+    public event EventHandler? ImportConfigurationFileRequested;
+    public event EventHandler? ImportConfigurationProjectRequested;
     public event EventHandler? LicenseRequested;
     public event EventHandler? DownloadToolsRequested;
     public event EventHandler? LicenseGuideRequested;
@@ -50,6 +53,8 @@ public partial class Ag32PinMappingView : UserControl
         LicenseButton.IsEnabled = !busy;
         Planner.Visibility = (enabled || customLogic) && !missingSource ? Visibility.Visible : Visibility.Collapsed;
         var visible = Planner.Visibility == Visibility.Visible;
+        ImportConfigurationButton.Visibility = ExportConfigurationButton.Visibility = Planner.Visibility;
+        ImportConfigurationButton.IsEnabled = ExportConfigurationButton.IsEnabled = visible && !busy;
         if (plannerVisible != visible)
         {
             plannerVisible = visible;
@@ -63,6 +68,15 @@ public partial class Ag32PinMappingView : UserControl
     private void Schematic_Click(object sender, RoutedEventArgs e) => SchematicRequested?.Invoke(this, EventArgs.Empty);
     private void Workflow_Click(object sender, RoutedEventArgs e) => WorkflowRequested?.Invoke(this, EventArgs.Empty);
     private void Open_Click(object sender, RoutedEventArgs e) => OpenRequested?.Invoke(this, EventArgs.Empty);
+    private void ImportConfiguration_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = ImportConfigurationButton.ContextMenu;
+        menu.PlacementTarget = ImportConfigurationButton;
+        menu.IsOpen = true;
+    }
+    private void ImportConfigurationFile_Click(object sender, RoutedEventArgs e) => ImportConfigurationFileRequested?.Invoke(this, EventArgs.Empty);
+    private void ImportConfigurationProject_Click(object sender, RoutedEventArgs e) => ImportConfigurationProjectRequested?.Invoke(this, EventArgs.Empty);
+    private void ExportConfiguration_Click(object sender, RoutedEventArgs e) => ExportConfigurationRequested?.Invoke(this, EventArgs.Empty);
     private void License_Click(object sender, RoutedEventArgs e) => LicenseRequested?.Invoke(this, EventArgs.Empty);
     private void DownloadTools_Click(object sender, RoutedEventArgs e) => DownloadToolsRequested?.Invoke(this, EventArgs.Empty);
     private void LicenseGuide_Click(object sender, RoutedEventArgs e) => LicenseGuideRequested?.Invoke(this, EventArgs.Empty);

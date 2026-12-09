@@ -1,6 +1,7 @@
 namespace StudioX.Desktop;
 
 using System.Windows;
+using StudioX.Foundation;
 
 public partial class MainWindow
 {
@@ -8,28 +9,78 @@ public partial class MainWindow
     private void InitializeHdlWorkflow()
     {
         HdlWorkflow.WaveformRequested += (_, _) => ShowDocument(HdlWaveformTab);
+        HdlWaveformPage.SimulationEndAction.Click += async (_, _) =>
+        {
+            if (HdlWorkflow.Result is not { } result)
+            {
+                return;
+            }
+            if (result.ReachedTimeLimit)
+            {
+                ShowDocument(HdlWorkflowTab);
+                HdlWorkflow.FocusTimeField(HdlWorkflow.Duration);
+            }
+            else if (result.StopLocation is { } stop)
+
+            {
+                await RunAsync(token => NavigateHdlSourceAsync($"{stop.File}:{stop.Line}.1", token));
+            }
+            else
+
+            {
+                await RunAsync(token => OpenSourceAsync(result.Settings.TestbenchFile, token));
+            }
+        };
         HdlWorkflow.ResultMarkedStale += (_, _) => HdlWaveformPage.MarkStale();
         HdlWorkflow.SaveBuildRequested += async (_, _) => await RunAsync(SaveHdlBuildSettingsAsync);
+        HdlWorkflow.SelectSignalsRequested += async (_, _) => await RunAsync(SelectHdlSignalsAsync);
         HdlWorkflow.RunRequested += async (_, _) => await RunAsync(async token =>
         {
             var root = RequireProject();
+            if (HdlWorkflow.ReadSimulation() is not { } settings)
+            {
+                return;
+            }
             await SaveAllSourcesAsync(root, token);
-            var settings = HdlWorkflow.ReadSimulation();
             await services.HdlWorkflow.SaveSimulationAsync(root, settings, token);
             ClearHdlResult("正在运行 RTL testbench，可使用顶部停止按钮取消…");
             try
             {
                 var result = await RunBuildOutputOperationAsync("RTL 仿真",
                     (progress, output) => services.HdlWorkflow.SimulateAsync(root, settings, token, progress, output),
-                    _ => true, _ => "RTL 仿真完成，波形已显示。", token);
+                    _ => true, HdlWorkflowView.EndSummary, token);
                 if (projectDirectory == root)
                 {
                     HdlWorkflow.ShowResult(result);
                     HdlWaveformPage.SetWaveform(result.Waveform);
+                    HdlWaveformPage.SimulationEndText.Text = HdlWorkflowView.EndSummary(result);
+                    HdlWaveformPage.SimulationEndAction.Content = result.ReachedTimeLimit ? "调整仿真时长"
+                        : result.StopLocation is null ? "编辑 testbench" : "定位结束语句";
+                    HdlWaveformPage.SimulationEndPanel.Visibility = Visibility.Visible;
                     ShowDocument(HdlWaveformTab);
                 }
                 Log("RTL 仿真日志：" + result.LogPath);
-                Status.Text = "RTL 仿真完成，波形已显示。";
+                Status.Text = HdlWorkflowView.EndSummary(result);
+            }
+            catch (StudioXException error) when (error.Code == "HDL_SIM_TIMEOUT")
+            {
+                if (projectDirectory == root)
+                {
+                    ClearHdlResult("");
+                    HdlWorkflow.ShowTimeIssue(error.Message.Split('\n')[0], HdlWorkflow.Timeout);
+                    Status.Text = "仿真器运行超时。";
+                }
+                Log(error.Message);
+            }
+            catch (StudioXException error) when (error.Code is "HDL_SIM_SIGNAL" or "HDL_SIM_WAVE_LIMIT")
+            {
+                if (projectDirectory == root)
+                {
+                    ClearHdlResult("");
+                    HdlWorkflow.ShowSignalIssue(error.Message);
+                    Status.Text = "请调整记录信号后重试。";
+                }
+                Log(error.Message);
             }
             catch (Exception error)
             {
@@ -43,8 +94,21 @@ public partial class MainWindow
         HdlWorkflow.EditBenchRequested += async (_, _) => await RunAsync(token => OpenSourceAsync(HdlWorkflow.TestbenchFile.Text.Trim(), token));
         HdlWorkflow.CreateBenchRequested += async (_, _) => await RunAsync(async token =>
         {
-            var relative = HdlWorkflow.TestbenchFile.Text.Trim();
-            await services.HdlWorkflow.CreateTestbenchAsync(RequireProject(), relative, HdlWorkflow.TestbenchTop.Text.Trim(), token);
+            var root = RequireProject();
+            var path = PathBoundary.Resolve(root, HdlWorkflow.TestbenchFile.Text.Trim());
+            var relative = Path.GetRelativePath(root, path).Replace('\\', '/');
+            if (FindEditor(relative)?.IsDirty == true)
+
+            {
+                throw new StudioXException("HDL_SIM_BENCH_DIRTY", "testbench 有未保存的修改，请先保存或选择其他文件。");
+            }
+            await services.HdlWorkflow.CreateTestbenchAsync(root, relative, HdlWorkflow.TestbenchTop.Text.Trim(), token);
+            if (FindEditor(relative) is { IsDirty: false } editor)
+
+            {
+                EditorSynchronizer.Apply(editor, await services.Files.ReadAsync(root, relative, token));
+            }
+            await RefreshProjectTreeAsync(relative, token: token);
             await OpenSourceAsync(relative, token);
         });
         HdlWorkflow.LogRequested += async (_, _) => await RunAsync(async token =>
@@ -71,9 +135,42 @@ public partial class MainWindow
         };
     }
 
+    private async Task SelectHdlSignalsAsync(CancellationToken token)
+    {
+        var root = RequireProject();
+        if (HdlWorkflow.ReadSimulation() is not { } settings)
+        {
+            return;
+        }
+        var drafts = editorDocuments.Where(document => document.IsDirty && !Path.IsPathRooted(document.Source.RelativePath))
+            .ToDictionary(document => document.Source.RelativePath.Replace('\\', '/'), document => document.Buffer.Text, StringComparer.OrdinalIgnoreCase);
+        Status.Text = "正在读取当前 testbench 的信号…";
+        var signals = await services.HdlWorkflow.ListWaveformSignalsAsync(root, settings, drafts, token);
+        if (projectDirectory != root)
+
+        {
+            return;
+        }
+        if (signals.Length == 0)
+        {
+            const string message = "当前 testbench 中没有可选择的数字信号。请检查顶层名称和信号声明。";
+            HdlWorkflow.ShowSignalIssue(message);
+            Status.Text = message;
+            return;
+        }
+        var dialog = new HdlSignalPickerWindow(signals, settings.WaveformSignals ?? []) { Owner = this };
+        if (dialog.ShowDialog() == true)
+
+        {
+            HdlWorkflow.SetWaveformSignals(dialog.SelectedSignals);
+        }
+        Status.Text = "";
+    }
+
     private void ClearHdlResult(string message)
     {
         HdlWorkflow.ClearResult(message);
+        HdlWaveformPage.SimulationEndPanel.Visibility = Visibility.Collapsed;
         HdlWaveformTab.Visibility = Visibility.Collapsed;
         HdlWaveformPage.SetWaveform(null);
     }

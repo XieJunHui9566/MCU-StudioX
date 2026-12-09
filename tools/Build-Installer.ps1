@@ -6,6 +6,7 @@ param(
     [switch]$ExcludePlugins,
     [ValidateSet('full', 'light', 'base')][string]$DistributionProfile = 'full',
     [string]$DistributionCatalogDirectory,
+    [string]$ReviewedDevelopmentComponents,
     [string]$CompilerPath = (Join-Path $PSScriptRoot '../.artifacts/installer-tools/InnoSetup-7.1.0/ISCC.exe')
 )
 $ErrorActionPreference = 'Stop'
@@ -61,7 +62,24 @@ if ($DistributionProfile -eq 'light' -and @('runtime/toolsets', 'runtime/hdl', '
 {
     throw 'Light installer payload contains development tools.'
 }
-foreach ($id in $(if ($DistributionProfile -eq 'full')
+if ($ReviewedDevelopmentComponents)
+{
+    $review = Get-Content -LiteralPath $ReviewedDevelopmentComponents -Raw | ConvertFrom-Json
+    if ($review.formatVersion -ne 1 -or ($DistributionProfile -eq 'full' -and !$review.components.Count))
+    {
+        throw 'A reviewed full installer payload needs a component manifest.'
+    }
+    $expected = @($review.components | ForEach-Object { "$($_.id)/$($_.version)/$($_.fingerprint)" } | Sort-Object)
+    $actual = @(Get-StudioXBundledComponents $payload | ForEach-Object { "$($_.id)/$($_.version)/$($_.fingerprint)" } | Sort-Object)
+    if (($expected -join [Environment]::NewLine) -cne ($actual -join [Environment]::NewLine) -or
+        (Test-Path -LiteralPath (Join-Path $payload 'runtime/toolsets/microchip.xc8')) -or
+        (Test-Path -LiteralPath (Join-Path $payload 'runtime/toolsets/microchip.ipe')) -or
+        (Test-Path -LiteralPath (Join-Path $payload 'runtime/toolsets/microchip.mdb')))
+    {
+        throw 'Reviewed component inventory differs from the public payload or includes a private PIC component.'
+    }
+}
+foreach ($id in $(if ($DistributionProfile -eq 'full' -and !$ReviewedDevelopmentComponents)
         {
             @('agm.agrv', 'arm.gnu', 'riscv.xpack', 'wch.riscv')
         }

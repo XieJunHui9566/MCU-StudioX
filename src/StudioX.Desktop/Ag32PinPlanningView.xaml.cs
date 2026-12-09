@@ -136,10 +136,10 @@ public partial class Ag32PinPlanningView : UserControl
         var busError = UpdateBusPresentation();
         var timerError = UpdateTimerPresentation();
         var systemError = UpdateSystemPresentation(editable);
-        if (Snapshot?.VerilogSourcePath is not null)
+        if (UsesCustomLogic)
 
         {
-            systemError ??= Ag32PinPlanService.CustomLogicConflict(GetAnalog(), setupDraft);
+            systemError = Ag32PinPlanService.CustomLogicConflict(GetAnalog(), setupDraft) ?? systemError;
         }
         if (conflicts.Length == 0)
         {

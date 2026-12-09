@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using StudioX.Application;
+using StudioX.Engine;
 using StudioX.Foundation;
 
 public partial class MainWindow
@@ -36,6 +37,12 @@ public partial class MainWindow
             return item;
         }
         var open = Add("打开", "Enter", OpenExplorerEntryAsync);
+        var importAg32 = Add("导入 AG32 外设配置…", "", async (entry, token) =>
+        {
+            var root = RequireProject();
+            var path = services.Files.GetEntryPath(root, entry.RelativePath);
+            await ImportAg32ConfigurationAsync(root, await Ag32ConfigurationFile.ReadAsync(path, token), token);
+        });
         menu.Items.Add(new Separator());
         var file = Add("新建文件…", "", (entry, token) => CreateExplorerEntryAsync(entry, false, token));
         var folder = Add("新建文件夹…", "", (entry, token) => CreateExplorerEntryAsync(entry, true, token));
@@ -75,6 +82,9 @@ public partial class MainWindow
                 explorerMenuEntry = SelectedProjectEntry ?? RootProjectEntry;
             }
             var entry = explorerMenuEntry;
+            importAg32.Visibility = entry is { IsDirectory: false } && Ag32ConfigurationFile.IsConfigurationFile(entry.RelativePath) &&
+                currentProjectManifest is { } project && Ag32DeviceCatalog.Find(project.DeviceId)?.CanMap == true
+                ? Visibility.Visible : Visibility.Collapsed;
             var available = entry is { IsLink: false } && projectDirectory is not null && pendingOperation.IsCompleted && !closing;
             foreach (var item in menu.Items.OfType<MenuItem>())
             {
@@ -304,6 +314,10 @@ public partial class MainWindow
         var accumulated = "";
         foreach (var part in path.Split('/'))
         {
+            if (node.Tag is not ProjectEntry { IsDirectory: true, IsLink: false })
+            {
+                return null;
+            }
             node.IsExpanded = true;
             await LoadChildrenAsync(node, token);
             accumulated = accumulated.Length == 0 ? part : accumulated + "/" + part;
@@ -324,7 +338,8 @@ public partial class MainWindow
         {
             foreach (var child in parent.Items.OfType<TreeViewItem>())
             {
-                if (child is { IsExpanded: true, Tag: ProjectEntry entry })
+                // WPF 双击普通文件也可能改变 IsExpanded，刷新时只保存目录展开状态。
+                if (child is { IsExpanded: true, Tag: ProjectEntry { IsDirectory: true, IsLink: false } entry })
                 {
                     expanded.Add(entry.RelativePath);
                     Capture(child);
@@ -336,7 +351,7 @@ public partial class MainWindow
         foreach (var path in expanded.OrderBy(path => path.Length))
         {
             var adjusted = renamedFrom is not null && ProjectFileService.ContainsPath(renamedFrom, path) ? selected + path[renamedFrom.Length..] : path;
-            if (await FindProjectNodeAsync(adjusted, token) is { } node)
+            if (await FindProjectNodeAsync(adjusted, token) is { Tag: ProjectEntry { IsDirectory: true, IsLink: false } } node)
             {
                 node.IsExpanded = true;
                 await LoadChildrenAsync(node, token);

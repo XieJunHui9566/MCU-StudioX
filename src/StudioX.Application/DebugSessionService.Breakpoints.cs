@@ -43,7 +43,7 @@ public sealed partial class DebugSessionService
         {
             return null;
         }
-        var file = location.File.Replace('\\', '/');
+        var file = DecodeSourcePath(location.File).Replace('\\', '/');
         if (Path.IsPathFullyQualified(file))
         {
             var relative = Path.GetRelativePath(ProjectDirectory!, file).Replace('\\', '/');

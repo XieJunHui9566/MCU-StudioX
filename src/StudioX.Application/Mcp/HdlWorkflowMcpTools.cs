@@ -53,6 +53,9 @@ internal sealed class HdlWorkflowMcpTools(McpSessionContext context) : StudioXMc
             result.VcdPath,
             result.LogPath,
             result.Warnings,
+            result.Settings.DurationNanoseconds,
+            result.ReachedTimeLimit,
+            result.StopLocation,
             result.Waveform.NanosecondsPerTick,
             result.Waveform.EndTick,
             signals = result.Waveform.Signals.Select(signal => new { signal.Name, signal.Width, changes = signal.Changes.Length })

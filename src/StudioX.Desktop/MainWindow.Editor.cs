@@ -85,6 +85,7 @@ public partial class MainWindow
         view.Effect = null;
         editorGlow?.Configure(dark && editorSettings.SoftGlow, editorSettings.GlowStrength, editorSettings.FontSize);
         var language = CodeLanguage.ForFile(activeDocument?.RelativePath ?? "");
+        EditorLigatures.Apply(SourceEditor, language);
         try
         {
             SourceEditor.SyntaxHighlighting = CodeLanguage.Get(language, dark);
@@ -178,7 +179,7 @@ public partial class MainWindow
         await LoadChildrenAsync(root, token);
         foreach (var child in root.Items.OfType<TreeViewItem>())
         {
-            if (expandSource && child.Tag is ProjectEntry { RelativePath: "src" })
+            if (expandSource && child.Tag is ProjectEntry { RelativePath: "src", IsDirectory: true, IsLink: false })
             {
                 child.IsExpanded = true;
                 await LoadChildrenAsync(child, token);
@@ -201,23 +202,19 @@ public partial class MainWindow
     }
     private Task LoadChildrenAsync(TreeViewItem parent, CancellationToken token = default)
     {
-        if (loadedProjectDirectories.Contains(parent))
+        if (parent.Tag is not ProjectEntry { IsDirectory: true, IsLink: false } entry || loadedProjectDirectories.Contains(parent))
         {
             return Task.CompletedTask;
         }
         if (!loadingProjectDirectories.TryGetValue(parent, out var loading))
         {
-            loading = LoadChildrenCoreAsync(parent, token);
+            loading = LoadChildrenCoreAsync(parent, entry, token);
             loadingProjectDirectories[parent] = loading;
         }
         return loading.WaitAsync(token);
     }
-    private async Task LoadChildrenCoreAsync(TreeViewItem parent, CancellationToken token)
+    private async Task LoadChildrenCoreAsync(TreeViewItem parent, ProjectEntry entry, CancellationToken token)
     {
-        if (parent.Tag is not ProjectEntry entry)
-        {
-            return;
-        }
         if (projectTreeCancellation is null || projectDirectory is not { } directory)
         {
             return;

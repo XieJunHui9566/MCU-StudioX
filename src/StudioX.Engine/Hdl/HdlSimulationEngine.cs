@@ -16,8 +16,13 @@ public sealed class HdlSimulationEngine(ToolsetCatalog catalog)
         }
         var path = PathBoundary.Resolve(root, relative);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        // 只创建新文件，模板中的失败断言防止未连接 DUT 的空测试被误认为通过。
-        await using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        // 新工程带空白 testbench。对文件独占检查后再写入，保护已有测试。
+        await using var stream = new FileStream(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
+        if (stream.Length != 0)
+
+        {
+            throw new StudioXException("HDL_SIM_BENCH_EXISTS", "testbench 已有内容。请选择其他文件名或直接编辑当前文件。");
+        }
         await using var writer = new StreamWriter(stream);
         await writer.WriteAsync(($"`timescale 1ns/1ps\nmodule {top};\n" +
             "  // 在此声明激励信号，实例化待测模块，并连接端口。\n" +
@@ -42,7 +47,7 @@ public sealed class HdlSimulationEngine(ToolsetCatalog catalog)
             return await JsonStore.ReadAsync<HdlSimulationSettings>(path, token);
         }
         var logic = await new Ag32NativeBuildService(catalog).ReadSettingsAsync(root, token);
-        return new(1, logic.Sources, logic.IncludeDirectories, logic.Defines, "sim/tb_user_logic.v", "tb_user_logic");
+        return new(1, logic.Sources, logic.IncludeDirectories, logic.Defines, HdlSimulationSettings.DefaultTestbenchFile, HdlSimulationSettings.DefaultTestbenchTop);
     }
 
     public async Task SaveSettingsAsync(string root, HdlSimulationSettings settings, CancellationToken token = default)
@@ -56,12 +61,43 @@ public sealed class HdlSimulationEngine(ToolsetCatalog catalog)
     {
         if (settings.FormatVersion != 1 || settings.Sources is null || settings.IncludeDirectories is null || settings.Defines is null ||
             string.IsNullOrWhiteSpace(settings.TestbenchFile) || string.IsNullOrWhiteSpace(settings.TestbenchTop) ||
-            settings.DurationNanoseconds is < 1 or > 1000000000 || settings.TimeoutSeconds is < 1 or > 300)
+            settings.DurationNanoseconds is < 1 or > HdlSimulationSettings.MaximumDurationNanoseconds ||
+            settings.TimeoutSeconds is < 1 or > HdlSimulationSettings.MaximumTimeoutSeconds)
         {
-            throw new StudioXException("HDL_SIM_SETTINGS", "请指定 testbench 顶层、1–1,000,000,000 ns 仿真时间及 1–300 秒超时。");
+            throw new StudioXException("HDL_SIM_SETTINGS", "请指定 testbench 顶层、1 ns 至 1 小时的仿真时长上限和 1 至 3600 秒的运行超时。");
+        }
+        if (settings.WaveformSignals?.Any(signal => !HdlSimulationSignals.IsRelativeName(signal)) == true)
+        {
+            throw new StudioXException("HDL_SIM_SETTINGS", "记录信号必须使用相对 testbench 顶层的 Verilog 名称，每行一个，例如 led 或 dut.counter。");
         }
         HdlSchematicInputs.Validate(root, settings.Inputs);
     }
+
+    public Task<string[]> ListWaveformSignalsAsync(string projectDirectory, HdlSimulationSettings settings,
+        IReadOnlyDictionary<string, string>? drafts = null, CancellationToken token = default) => Task.Run(async () =>
+    {
+        var root = Path.GetFullPath(projectDirectory);
+        await HdlSchematicInputs.RequireProjectAsync(root, token);
+        settings = settings with
+        {
+            WaveformSignals = null
+        };
+        Validate(root, settings);
+        var tools = await catalog.ResolveAsync("hdl.iverilog", "14.0.0", "iverilog", token);
+        var run = Directory.CreateTempSubdirectory("studiox-hdl-signals-").FullName;
+        try
+        {
+            await HdlSchematicInputs.SnapshotAsync(root, Path.Combine(run, "source"), settings.Inputs, token, drafts);
+            var library = IcarusToolPath.ForLibraryDirectory(tools.ResourceDirectory("ivl"));
+            var arguments = await CaptureArgumentsAsync(settings, library, run, token);
+            await ExecuteAsync(tools, "iverilog", arguments, run, settings.TimeoutSeconds, "读取 testbench 信号", token);
+            return HdlSimulationSignals.Read(Path.Combine(run, "simulation.vvp"), settings.TestbenchTop, token);
+        }
+        finally
+        {
+            Directory.Delete(run, recursive: true);
+        }
+    }, token);
 
     public Task<HdlSimulationResult> RunAsync(string projectDirectory, HdlSimulationSettings settings, CancellationToken token = default,
         IProgress<string>? progress = null, IProgress<string>? output = null) =>
@@ -81,25 +117,12 @@ public sealed class HdlSimulationEngine(ToolsetCatalog catalog)
         var settingsPath = PathBoundary.Resolve(root, HdlSimulationSettings.RelativePath);
         hashes[HdlSimulationSettings.RelativePath] = File.Exists(settingsPath) ? await Ag32NativeBuildService.HashAsync(settingsPath, token) : "";
         var logPath = Path.Combine(run, "simulation.log");
-        var capture = "`timescale 1ns/1ps\nmodule studiox_capture;\ninitial begin\n$dumpfile(\"wave.vcd\");\n$dumpvars(0, " +
-            settings.TestbenchTop + ");\n$dumplimit(33554432);\n#" + settings.DurationNanoseconds.ToString(CultureInfo.InvariantCulture) +
-            ";\n$display(\"STUDIOX_SIMULATION_TIME_LIMIT\");\n$finish;\nend\nendmodule\n";
-        await File.WriteAllTextAsync(Path.Combine(run, "capture.v"), capture, token);
         var library = IcarusToolPath.ForLibraryDirectory(tools.ResourceDirectory("ivl"));
-        var arguments = new List<string> { "-B", library, "-g2012", "-gspecify", "-Wall", "-s", settings.TestbenchTop,
-            "-s", "studiox_capture", "-o", "simulation.vvp" };
-        foreach (var directory in settings.IncludeDirectories)
-        {
-            arguments.AddRange(["-I", directory == "." ? "source" : "source/" + directory]);
-        }
-        foreach (var define in settings.Defines)
-        {
-            arguments.AddRange(["-D", define]);
-        }
-        arguments.AddRange(settings.Inputs.Sources.Select(file => "source/" + file));
-        arguments.Add("capture.v");
-        await ExecuteAsync(tools.Tool("iverilog"), arguments, "编译 testbench");
-        await ExecuteAsync(tools.Tool("vvp"), ["-M", library, "simulation.vvp"], "RTL 事件仿真");
+        var arguments = await CaptureArgumentsAsync(settings, library, run, token);
+        await ExecuteAsync(tools, "iverilog", arguments, run, settings.TimeoutSeconds, "编译 testbench", token,
+            logPath, progress, output, settings.TestbenchTop);
+        await ExecuteAsync(tools, "vvp", ["-n", "-M", library, "simulation.vvp"], run, settings.TimeoutSeconds,
+            "RTL 事件仿真", token, logPath, progress, output);
         var current = hashes.Where(pair => pair.Key != HdlSimulationSettings.RelativePath).ToDictionary();
         if (!await HdlSchematicInputs.IsCurrentAsync(root, current, settings.Inputs, token) ||
             (File.Exists(settingsPath) ? await Ag32NativeBuildService.HashAsync(settingsPath, token) : "") != hashes[HdlSimulationSettings.RelativePath])
@@ -114,7 +137,7 @@ public sealed class HdlSimulationEngine(ToolsetCatalog catalog)
         var lines = await File.ReadAllLinesAsync(logPath, token);
         if (lines.Any(line => line.Contains("Dump file limit", StringComparison.OrdinalIgnoreCase)))
         {
-            throw new StudioXException("HDL_SIM_WAVE_LIMIT", "VCD 已达到 32 MiB 上限，请缩短仿真时间。原始日志：" + logPath);
+            throw new StudioXException("HDL_SIM_WAVE_LIMIT", "波形超过 32 MiB。请用「选择信号」只记录需要的信号，或缩短仿真时间。原始日志：" + logPath);
         }
         var warnings = new List<string>();
         for (var index = 0; index < lines.Length; index++)
@@ -130,11 +153,16 @@ public sealed class HdlSimulationEngine(ToolsetCatalog catalog)
             }
             warnings.Add(message);
         }
-        if (lines.Any(line => line.Contains("STUDIOX_SIMULATION_TIME_LIMIT", StringComparison.Ordinal)))
+        var reachedTimeLimit = lines.Contains("STUDIOX_SIMULATION_TIME_LIMIT", StringComparer.Ordinal);
+        if (reachedTimeLimit)
         {
             warnings.Add("已达到仿真时间上限；这不代表 testbench 中的全部断言已执行。");
         }
-        var report = new HdlSimulationResult(root, settings, VcdReader.Read(vcd), vcd, logPath, hashes, tools.Fingerprint, warnings.ToArray());
+        var report = new HdlSimulationResult(root, settings, VcdReader.Read(vcd), vcd, logPath, hashes, tools.Fingerprint, warnings.ToArray())
+        {
+            ReachedTimeLimit = reachedTimeLimit,
+            StopLocation = reachedTimeLimit ? null : FindStopLocation(lines, hashes)
+        };
         // VCD 是事件的唯一持久副本，索引只存摘要，避免端口别名让 JSON 成倍膨胀。
         await JsonStore.WriteAsync(Path.Combine(run, "result.json"), new
         {
@@ -145,26 +173,93 @@ public sealed class HdlSimulationEngine(ToolsetCatalog catalog)
             report.Inputs,
             report.ToolFingerprint,
             report.Warnings,
+            report.ReachedTimeLimit,
+            report.StopLocation,
             report.Waveform.NanosecondsPerTick,
             report.Waveform.EndTick,
             signals = report.Waveform.Signals.Select(signal => new { signal.Name, signal.Width, changes = signal.Changes.Length })
         }, token);
         return report;
+    }
 
-        async Task ExecuteAsync(string executable, IReadOnlyList<string> args, string phase)
+    private static HdlSimulationStop? FindStopLocation(string[] lines, Dictionary<string, string> inputs)
+    {
+        // 只导航到本次快照中的工程文件。$finish(0) 等情形可能没有源码位置。
+        for (var index = lines.Length - 1; index >= 0; index--)
         {
-            progress?.Report(phase);
-            using var writer = new StreamWriter(logPath, true) { AutoFlush = true };
-            writer.WriteLine("[" + phase + "]");
-            var result = await new ProcessRunner().RunAsync(new(executable, args, run, TimeSpan.FromSeconds(settings.TimeoutSeconds),
-                ToolsetEnvironment.Create(tools), RemoveEnvironment: ["IVERILOG_ICONFIG", "IVERILOG_VPI_MODULE_PATH", "VVP_DUMPER"],
-                Output: new LogProgress(writer, output), StreamCompleteOutput: true), token);
-            writer.WriteLine($"exit={result.ExitCode}; timeout={result.TimedOut}");
-            if (!result.Success)
+            var match = Regex.Match(lines[index], @"^source[/\\](?<file>.+):(?<line>[0-9]+): (?<task>\$(?:stop|finish)) called at ");
+            if (!match.Success)
             {
-                throw new StudioXException("HDL_SIM_FAILED", phase + $"失败（退出码 {result.ExitCode}，超时 {result.TimedOut}）。原始日志：" + logPath + "\n" + result.StandardError + "\n" + result.StandardOutput);
+                continue;
+            }
+            var file = match.Groups["file"].Value.Replace('\\', '/');
+            var source = inputs.Keys.FirstOrDefault(path => path.Replace('\\', '/').Equals(file, StringComparison.OrdinalIgnoreCase));
+            if (source is not null && int.TryParse(match.Groups["line"].Value, out var number) && number > 0)
+
+            {
+                return new(match.Groups["task"].Value, source, number);
             }
         }
+        return null;
+    }
+
+    private static async Task<List<string>> CaptureArgumentsAsync(HdlSimulationSettings settings, string library, string run, CancellationToken token)
+    {
+        var recorded = settings.WaveformSignals is { Length: > 0 } signals
+            ? string.Join(", ", signals.Distinct(StringComparer.Ordinal).Select(signal => $"{settings.TestbenchTop}.{signal}"))
+            : settings.TestbenchTop;
+        var capture = "`timescale 1ns/1ps\nmodule studiox_capture;\ninitial begin\n$dumpfile(\"wave.vcd\");\n$dumpvars(0, " +
+            recorded + ");\n$dumplimit(33554432);\n#(64'd" + settings.DurationNanoseconds.ToString(CultureInfo.InvariantCulture) +
+            ");\n$display(\"\\nSTUDIOX_SIMULATION_TIME_LIMIT\");\n$finish;\nend\nendmodule\n";
+        await File.WriteAllTextAsync(Path.Combine(run, "capture.v"), capture, token);
+        var arguments = new List<string> { "-B", library, "-g2012", "-gspecify", "-Wall", "-s", settings.TestbenchTop,
+            "-s", "studiox_capture", "-o", "simulation.vvp" };
+        foreach (var directory in settings.IncludeDirectories)
+        {
+            arguments.AddRange(["-I", directory == "." ? "source" : "source/" + directory]);
+        }
+        foreach (var define in settings.Defines)
+        {
+            arguments.AddRange(["-D", define]);
+        }
+        arguments.AddRange(settings.Inputs.Sources.Select(file => "source/" + file));
+        arguments.Add("capture.v");
+        return arguments;
+    }
+
+    private static async Task ExecuteAsync(ResolvedToolset tools, string executable, IReadOnlyList<string> args,
+        string run, int timeout, string phase, CancellationToken token, string? logPath = null,
+        IProgress<string>? progress = null, IProgress<string>? output = null, string? captureTop = null)
+    {
+        progress?.Report(phase);
+        using var writer = logPath is null ? null : new StreamWriter(logPath, true) { AutoFlush = true };
+        writer?.WriteLine("[" + phase + "]");
+        var result = await new ProcessRunner().RunAsync(new(tools.Tool(executable), args, run, TimeSpan.FromSeconds(timeout),
+            ToolsetEnvironment.Create(tools), RemoveEnvironment: ["IVERILOG_ICONFIG", "IVERILOG_VPI_MODULE_PATH", "VVP_DUMPER"],
+            Output: writer is null ? output : new LogProgress(writer, output), StreamCompleteOutput: true), token);
+        writer?.WriteLine($"exit={result.ExitCode}; timeout={result.TimedOut}");
+        if (result.Success)
+        {
+            return;
+        }
+
+        var diagnostics = result.StandardError + "\n" + result.StandardOutput;
+        var log = logPath is null ? "" : "\n原始日志：" + logPath;
+        if (result.TimedOut)
+
+        {
+            throw new StudioXException("HDL_SIM_TIMEOUT", $"{phase}已超过 {timeout} 秒实际运行时间。请检查零延迟循环，或调大「运行超时」后重试。" + log + "\n" + diagnostics);
+        }
+        if (captureTop is not null)
+        {
+            var missing = HdlSimulationSignals.Missing(diagnostics, captureTop);
+            if (missing.Length != 0)
+            {
+                var names = string.Join("、", missing.Select(name => $"「{name}」"));
+                throw new StudioXException("HDL_SIM_SIGNAL", $"testbench 中找不到记录信号 {names}。请用「选择信号」重新选择。" + log);
+            }
+        }
+        throw new StudioXException("HDL_SIM_FAILED", phase + $"失败（退出码 {result.ExitCode}，超时 {result.TimedOut}）。" + log + "\n" + diagnostics);
     }
 
     private sealed class LogProgress(StreamWriter writer, IProgress<string>? output) : IProgress<string>
@@ -173,7 +268,7 @@ public sealed class HdlSimulationEngine(ToolsetCatalog catalog)
         {
             lock (writer)
             {
-                writer.WriteLine(value);
+                writer.Write(value);
             }
             output?.Report(value);
         }

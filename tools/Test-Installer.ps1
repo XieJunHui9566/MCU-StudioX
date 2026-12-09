@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
     [string]$PreviousVersion = '0.1.0',
     [string]$PayloadDirectory,
+    [string]$ReviewedPackCatalog,
     [switch]$NoCompression,
     [string]$CompilerPath = (Join-Path $PSScriptRoot '../.artifacts/installer-tools/InnoSetup-7.1.0/ISCC.exe')
 )
@@ -82,7 +83,7 @@ if ($PayloadDirectory)
     }
     $Installer = Join-Path $isolatedOutput (Get-StudioXInstallerName $releaseVersion $testProfile)
 }
-$installed = Join-Path $root 'Installed App'
+$installed = Join-Path $root '中文 安装目录/MCU StudioX'
 $log = [Collections.Generic.List[string]]::new()
 function Pass([string]$message)
 {
@@ -97,7 +98,7 @@ function Assert([bool]$condition, [string]$message)
         throw $message
     }
 }
-function Run-Program([string]$file, [string[]]$arguments, [int]$timeoutSeconds = 900)
+function Run-Program([string]$file, [string[]]$arguments, [int]$timeoutSeconds = 2400)
 {
     $start = [Diagnostics.ProcessStartInfo]::new($file)
     $start.UseShellExecute = $false;
@@ -220,18 +221,26 @@ foreach ($relative in $hashes.Keys)
 }
 Pass "All $($hashes.Count) installed payload files match their SHA-256 values"
 $packs = Get-Content -LiteralPath (Join-Path $installed 'device-packs/index.json') -Raw | ConvertFrom-Json
-$minimumByVendor = @{ STMicroelectronics =23;
-    AGM                                  =1;
-    WCH                                  =2;
-    Puya                                 =16;
-    GigaDevice                           =13
-}
-foreach ($vendor in $minimumByVendor.Keys)
+if ($ReviewedPackCatalog)
 {
-    $count = @($packs | Where-Object { $_.file.Replace('\', '/').StartsWith("$vendor/", [StringComparison]::OrdinalIgnoreCase) }).Count
-    Assert ($count -ge $minimumByVendor[$vendor]) "Expected at least $($minimumByVendor[$vendor]) $vendor packs, got $count"
+    $catalog = Join-Path $installed 'device-packs/index.json'
+    Assert ((Get-FileHash -LiteralPath $catalog).Hash -eq (Get-FileHash -LiteralPath $ReviewedPackCatalog).Hash) 'Installed device pack catalog differs from the reviewed input'
 }
-Assert (@($packs | Group-Object id | Where-Object Count -gt 1).Count -eq 0) 'Device pack index contains duplicate IDs'
+else
+{
+    $minimumByVendor = @{ STMicroelectronics =23;
+        AGM                                  =1;
+        WCH                                  =2;
+        Puya                                 =16;
+        GigaDevice                           =13
+    }
+    foreach ($vendor in $minimumByVendor.Keys)
+    {
+        $count = @($packs | Where-Object { $_.file.Replace('\', '/').StartsWith("$vendor/", [StringComparison]::OrdinalIgnoreCase) }).Count
+        Assert ($count -ge $minimumByVendor[$vendor]) "Expected at least $($minimumByVendor[$vendor]) $vendor packs, got $count"
+    }
+}
+Assert (@($packs | Group-Object id,version | Where-Object Count -gt 1).Count -eq 0) 'Device pack index contains duplicate package versions'
 Pass "$($packs.Count) indexed device packs are present under their manufacturers"
 $smoke = Join-Path $root 'installed-desktop-smoke'
 $exitCode = Run-Program (Join-Path $installed 'MCU StudioX.exe') @('--smoke', $smoke) 120

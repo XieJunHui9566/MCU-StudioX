@@ -93,6 +93,9 @@ public static class OpenOcdDebugPlanner
         var openocd = new List<string> { "-s", scripts, "-c", "bindto 127.0.0.1", "-c", (profile.IsWch ? "gdb_port " : "gdb port ") + port.ToString(CultureInfo.InvariantCulture),
             "-c", (profile.IsWch ? "tcl_port " : "tcl port ") + (tclPort?.ToString(CultureInfo.InvariantCulture) ?? "disabled"),
             "-c", profile.IsWch ? "telnet_port disabled" : "telnet port disabled", "-f", interfaceFile, "-c", "transport select " + probe.Transport };
+        // AGM 的 Windows GDB 和 OpenOCD 从工程工作目录读取快照，避免通过 MI 发送非 ASCII 绝对路径。
+        var elfPath = profile.IsAg32 ? Path.GetRelativePath(project, elf) : Path.GetFullPath(elf);
+        elfPath = elfPath.Replace('\\', '/');
         // CMSIS-DAP 保留 OpenOCD 默认 auto 后端，兼容 v2 USB bulk 与 v1 HID；不固定 USB VID/PID。
         if (configuration.Options.Serial is { Length: > 0 } serial)
         {
@@ -139,11 +142,11 @@ public static class OpenOcdDebugPlanner
              // 不套用 F407 的比较器数量；OpenOCD 按实际目标资源插入，资源耗尽时保留原始诊断。
              "-gdb-set remote hardware-breakpoint-limit unlimited",
              .. (profile.IsWch ? new[] { "-gdb-set architecture riscv:rv32", "-gdb-set mem inaccessible-by-default off" } : Array.Empty<string>()),
-             "-file-exec-and-symbols " + MiRecord.Quote(Path.GetFullPath(elf).Replace('\\', '/')),
+             "-file-exec-and-symbols " + MiRecord.Quote(elfPath),
              "-target-select extended-remote 127.0.0.1:" + port.ToString(CultureInfo.InvariantCulture),
              "-interpreter-exec console \"monitor halt\"", "-interpreter-exec console \"monitor studiox_check_target\"",
              .. (profile.IsRp2350 ? new[] { "-interpreter-exec console \"monitor studiox_rp2350_readonly\"" } : Array.Empty<string>()),
-             "-interpreter-exec console " + MiRecord.Quote("monitor verify_image " + TclQuote(Path.GetFullPath(elf).Replace('\\', '/')) + " 0 elf")]);
+             "-interpreter-exec console " + MiRecord.Quote("monitor verify_image " + TclQuote(elfPath) + " 0 elf")]);
     }
     private static string TclQuote(string value) => "\"" + value.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("$", "\\$").Replace("[", "\\[").Replace("]", "\\]") + "\"";
 }

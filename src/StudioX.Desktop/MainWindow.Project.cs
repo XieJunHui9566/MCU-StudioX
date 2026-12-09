@@ -233,6 +233,7 @@ public partial class MainWindow
         SetProjectDetailsMode(null);
         ShowDocument(PackagesTab);
         PackageStatus.Text = "正在读取器件目录…";
+        ClearNewProjectAg32Configuration();
         await RefreshPacksAsync(token);
         SelectPack(null);
         DeviceSearch.Clear();
@@ -244,6 +245,7 @@ public partial class MainWindow
     private void UpdateProjectActions(bool busy)
     {
         projectActionsBusy = busy;
+        RefreshNewProjectAg32Configuration();
         var available = projectDirectory is not null && !busy;
         VerifyProjectComponentsButton.IsEnabled = available;
         BuildButton.IsEnabled = BuildMenu.IsEnabled = available && ProjectCapabilities.For(currentProjectManifest).Build;

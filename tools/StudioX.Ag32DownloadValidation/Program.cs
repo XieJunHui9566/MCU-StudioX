@@ -8,6 +8,10 @@ if (args is ["--connection-recovery", var sourceProject, var validationOutput])
 {
     return await ConnectionRecoveryChecks.RunAsync(sourceProject, validationOutput);
 }
+if (args is ["--series", var packDirectory, var seriesRuntime, var seriesOutput])
+{
+    return await SeriesDownloadChecks.RunAsync(packDirectory, seriesRuntime, seriesOutput);
+}
 if (args is ["--preview-existing", var existingProject, var existingRuntime, var previewOutput])
 {
     return await ExistingProjectChecks.RunAsync(existingProject, existingRuntime, previewOutput);

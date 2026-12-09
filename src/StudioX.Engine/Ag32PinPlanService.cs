@@ -434,8 +434,23 @@ public sealed class Ag32PinPlanService(ToolsetCatalog tools)
         }
     }
 
-    public static string? CustomLogicConflict(Ag32AnalogSettings analog, Ag32Setup setup) =>
-        analog.Enabled || setup.Units.ContainsKey("HyperRAM") || setup.Value("RTC", "Clock").StartsWith("LOCAL", StringComparison.Ordinal)
-            ? "ADC/DAC/比较器、HyperRAM 和 RTC LOCAL 使用独立厂商 IP 入口。要保存自定义 Verilog 映射，请关闭相应图形宏。"
-            : null;
+    public static string? CustomLogicConflict(Ag32AnalogSettings analog, Ag32Setup setup)
+    {
+        if (analog.Enabled || setup.Units.Keys.Any(Ag32Setup.IsAnalogUnit))
+
+        {
+            return "此工程使用自定义 Verilog。请关闭「模拟外设」中已启用的图形模拟设置，再保存。ADC、DAC 和比较器的接入步骤可在「ADC / DAC / 比较器」查看。";
+        }
+        if (setup.Units.ContainsKey("HyperRAM"))
+
+        {
+            return "此工程使用自定义 Verilog。请关闭「系统外设 → 存储与配置 → HyperRAM」中的图形设置，并在顶层 Verilog 接入 HyperRAM 控制器。";
+        }
+        if (setup.Value("RTC", "Clock").StartsWith("LOCAL", StringComparison.Ordinal))
+
+        {
+            return "此工程使用自定义 Verilog。请在「RTC」中改用其它时钟源，或关闭图形 RTC 设置后在顶层 Verilog 接入 RTC 逻辑。";
+        }
+        return null;
+    }
 }

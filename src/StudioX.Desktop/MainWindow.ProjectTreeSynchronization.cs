@@ -122,7 +122,8 @@ public partial class MainWindow
         {
             if (movedNodes.TryGetValue(rename.Path, out var moved) &&
                 (loadedProjectDirectories.Contains(moved) || moved.IsSelected || selected is not null && ProjectFileService.ContainsPath(rename.Path, selected)) &&
-                await FindProjectNodeAsync(ProjectFileService.ParentDirectory(rename.Path), token) is { } target)
+                await FindProjectNodeAsync(ProjectFileService.ParentDirectory(rename.Path), token) is
+                { Tag: ProjectEntry { IsDirectory: true, IsLink: false } } target)
             {
                 await LoadChildrenAsync(target, token);
                 target.IsExpanded = moved.IsExpanded || selected is not null && ProjectFileService.ContainsPath(rename.Path, selected) || target.IsExpanded;

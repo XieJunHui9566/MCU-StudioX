@@ -214,7 +214,9 @@ public partial class MainWindow
         mirrorEditor.FontFamily = SourceEditor.FontFamily;
         mirrorEditor.FontSize = SourceEditor.FontSize;
         var color = (Color)ColorConverter.ConvertFromString(currentTheme.Colors["Background"]);
-        mirrorEditor.SyntaxHighlighting = CodeLanguage.Get(CodeLanguage.ForFile(candidate.Source.RelativePath), color.R + color.G + color.B < 420);
+        var language = CodeLanguage.ForFile(candidate.Source.RelativePath);
+        EditorLigatures.Apply(mirrorEditor, language);
+        mirrorEditor.SyntaxHighlighting = CodeLanguage.Get(language, color.R + color.G + color.B < 420);
         RefreshInactiveCode();
         candidate.Tab.Content = mirrorEditor;
         mirrorEditor.CaretOffset = Math.Clamp(candidate.CaretOffset, 0, candidate.Buffer.TextLength);

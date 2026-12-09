@@ -93,7 +93,16 @@ public sealed class VerilogAssistanceService(ToolsetCatalog catalog)
         var suggestions = new List<CodeSuggestion>();
         var names = new HashSet<string>(StringComparer.Ordinal);
 
-        if (marker == '$')
+        if (document.DefparamPath(start) is { } instancePath)
+        {
+            var files = await GetFilesAsync(root, path, text, documents, token);
+            foreach (var (name, detail, kind) in DefparamCandidates(document, offset, instancePath, files, token))
+
+            {
+                Add(name, detail, kind);
+            }
+        }
+        else if (marker == '$')
 
         {
             foreach (var name in SystemTasks)
@@ -285,6 +294,49 @@ public sealed class VerilogAssistanceService(ToolsetCatalog catalog)
         {
             Files = files
         };
+    }
+
+    private static IEnumerable<(string Name, string Detail, int Kind)> DefparamCandidates(VerilogDocument document,
+        int offset, string[] path, HdlEditorAnalysis.Snapshot snapshot, CancellationToken token)
+    {
+        if (document.Symbols.FirstOrDefault(symbol => symbol.Kind == 5 && Visible(symbol, offset)) is not { } owner)
+
+        {
+            yield break;
+        }
+
+        var modules = ParseFiles(snapshot, token)
+            .SelectMany(file => file.Parsed.Symbols.Where(symbol => symbol.Kind == 5 && symbol.Role == "module")
+                .Select(symbol => (Document: file.Parsed, Module: symbol)))
+            .ToLookup(entry => entry.Module.Name.Text, StringComparer.Ordinal);
+        var scopes = new[] { (Document: document, Module: owner) };
+        foreach (var name in path)
+        {
+            scopes = scopes.SelectMany(scope => scope.Document.Instances(scope.Module, modules.Contains, token))
+                .Where(instance => instance.Name == name)
+                .SelectMany(instance => modules[instance.Module]).Distinct().ToArray();
+            if (scopes.Length == 0)
+
+            {
+                yield break;
+            }
+        }
+        foreach (var scope in scopes)
+        {
+            if (path.Length != 0)
+            {
+                foreach (var member in scope.Module.Members.Where(member => member.Role == "parameter"))
+
+                {
+                    yield return (member.Name.Text, "parameter · " + scope.Module.Name.Text, 21);
+                }
+            }
+            foreach (var instance in scope.Document.Instances(scope.Module, modules.Contains, token))
+
+            {
+                yield return (instance.Name, "实例 · " + instance.Module, 6);
+            }
+        }
     }
 
     private static IEnumerable<(string Path, string Text, VerilogDocument Parsed)> ParseFiles(HdlEditorAnalysis.Snapshot snapshot, CancellationToken token)

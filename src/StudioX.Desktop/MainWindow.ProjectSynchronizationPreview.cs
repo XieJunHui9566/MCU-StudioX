@@ -51,11 +51,14 @@ public partial class MainWindow
             Directory.CreateDirectory(Path.Combine(root, ".studiox"));
             Directory.CreateDirectory(Path.Combine(root, "device"));
             Directory.CreateDirectory(Path.Combine(root, "src/nested"));
+            Directory.CreateDirectory(Path.Combine(root, "logic"));
             Directory.CreateDirectory(Path.Combine(root, "device/sdk/include"));
             await File.WriteAllTextAsync(Path.Combine(root, "CMakeLists.txt"), "# offline fixture\n");
             await File.WriteAllTextAsync(Path.Combine(root, "device/sdk/include/system.h"), "#pragma once\n");
             await File.WriteAllTextAsync(Path.Combine(root, "src/main.c"), "int main(void) { return 0; }\n");
             await File.WriteAllTextAsync(Path.Combine(root, "src/nested/helper.c"), "int helper(void) { return 1; }\n");
+            await File.WriteAllTextAsync(Path.Combine(root, "logic/led_twinkle.v"), "module led_twinkle; endmodule\n");
+            await File.WriteAllTextAsync(Path.Combine(root, "logic/pins.ve"), "SYSCLK 200\n");
             await JsonStore.WriteAsync(Path.Combine(root, ".studiox/project.json"), new ProjectManifest(1, "file-sync-fixture", "offline.pack", "1.0.0", "offline",
                 "offline-device", "plain", "offline.tools", "1.0.0", "gcc"));
             var device = new DeviceDefinition("offline-device", "Offline", "arm", 0x08000000, 65536, 0x20000000, 16384,
@@ -65,6 +68,21 @@ public partial class MainWindow
         }
         var project = await Fixture("中文 文件同步");
         await OpenProjectAsync(project, CancellationToken.None);
+        string[] logicFiles = ["logic/led_twinkle.v", "logic/pins.ve"];
+        foreach (var path in logicFiles)
+        {
+            var file = (await FindProjectNodeAsync(path))!;
+            file.IsExpanded = true; // 模拟 WPF 双击文件后留下的状态。
+        }
+        await RefreshProjectTreeAsync(logicFiles[1]);
+        foreach (var path in logicFiles)
+        {
+            var file = (await FindProjectNodeAsync(path))!;
+            Check(!file.IsExpanded && !file.HasItems, path + " remains a leaf after preserving directory expansion");
+            await LoadChildrenAsync(file);
+            Check(await FindProjectNodeAsync(path + "/invalid") is null && !file.HasItems, path + " cannot be traversed as a directory");
+        }
+        Check(SelectedProjectEntry?.RelativePath == logicFiles[1], "refresh retains the selected file");
         var originalSession = projectChangeSession!;
         originalSession.Changed += observedBatches.Enqueue;
         var main = activeEditor!;

@@ -277,7 +277,7 @@ public sealed partial class Ag32PinMappingBuildService(ToolsetCatalog catalog, s
         {
             throw new StudioXException("AG32_MAPPING_STALE", "核对映射期间 VE 或器件配置发生变化，请重新编译。");
         }
-        return new(imagePath, receipt.ImageSha256, receipt.ImageBytes, sourceHash, tools.Fingerprint);
+        return new(imagePath, receipt.ImageSha256, receipt.ImageBytes, sourceHash, tools.Fingerprint, profile.LogicImageAddress!.Value);
     }
 
     public Task<Ag32PinMappingImage> RequireImageAsync(string projectDirectory, CancellationToken token = default)

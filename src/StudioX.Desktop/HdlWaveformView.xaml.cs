@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using StudioX.Engine.Hdl;
+using MeasurementCursor = StudioX.Desktop.HdlWaveformSurface.MeasurementCursor;
 
 /// <summary>将 VCD 时间窗口映射到可用宽度，横向滚动只改变窗口起点。</summary>
 public partial class HdlWaveformView : UserControl
@@ -13,12 +14,13 @@ public partial class HdlWaveformView : UserControl
     private decimal? wheelAnchor;
     private int wheelDelta;
     private bool updating;
+    private bool updatingMeasurement;
 
     public HdlWaveformView()
     {
         InitializeComponent();
         Timebase.DisplayMemberPath = nameof(TimeScale.Label);
-        Surface.CursorChanged += text => CursorText.Text = text;
+        Surface.MeasurementChanged += UpdateMeasurement;
     }
 
     public void SetWaveform(HdlWaveform? value)
@@ -28,7 +30,7 @@ public partial class HdlWaveformView : UserControl
         Surface.SetWaveform(value, SignalFilter.Text);
         SignalScroll.ScrollToTop();
         StaleText.Visibility = Visibility.Collapsed;
-        CursorText.Text = "尚未选择时间点";
+        CursorTools.IsEnabled = MeasurementTools.IsEnabled = value is not null;
         var scales = new List<TimeScale>();
         if (value is not null)
         {
@@ -51,6 +53,65 @@ public partial class HdlWaveformView : UserControl
     }
 
     public void MarkStale() => StaleText.Visibility = Visibility.Visible;
+
+    private void CursorSelected(object sender, SelectionChangedEventArgs e)
+    {
+        if (!updatingMeasurement && CursorSelector.SelectedItem is MeasurementCursor cursor)
+        {
+            Surface.SelectCursor(cursor);
+        }
+    }
+
+    private void ReferenceSelected(object sender, SelectionChangedEventArgs e)
+    {
+        if (!updatingMeasurement && ReferenceSelector.SelectedItem is MeasurementCursor cursor)
+        {
+            Surface.SelectReference(cursor);
+        }
+    }
+
+    private void SnapEdgesChanged(object sender, RoutedEventArgs e)
+    {
+        if (Surface is not null)
+        {
+            Surface.SnapToEdges = ((CheckBox)sender).IsChecked == true;
+        }
+    }
+
+    private void ClearCursors_Click(object sender, RoutedEventArgs e) => Surface.ClearCursors();
+    private void AddCursor_Click(object sender, RoutedEventArgs e) => Surface.AddCursor();
+    private void RemoveCursor_Click(object sender, RoutedEventArgs e) => Surface.RemoveActiveCursor();
+
+    private void UpdateMeasurement()
+    {
+        updatingMeasurement = true;
+        if (!ReferenceEquals(CursorSelector.ItemsSource, Surface.MeasurementCursors))
+        {
+            CursorSelector.ItemsSource = ReferenceSelector.ItemsSource = Surface.MeasurementCursors;
+        }
+        var active = Surface.ActiveCursor;
+        var reference = Surface.ReferenceCursor;
+        CursorSelector.SelectedItem = active;
+        ReferenceSelector.SelectedItem = reference;
+        ReferenceSelector.IsEnabled = Surface.MeasurementCursors.Count > 1;
+        updatingMeasurement = false;
+        var scale = waveform?.NanosecondsPerTick ?? 0;
+        string Readout(MeasurementCursor? cursor)
+        {
+            if (cursor is null)
+            {
+                return "";
+            }
+            return cursor.Position is { } position
+                ? $"{cursor.Label} {HdlWaveformSurface.FormatTime(position.Tick * scale)}{(position.Snapped ? " (吸附)" : "")}"
+                : $"{cursor.Label} —";
+        }
+        DeltaText.Text = active?.Position is { Tick: var a } && reference?.Position is { Tick: var b }
+            ? "Δt " + HdlWaveformSurface.FormatTime(Math.Abs(b - a) * scale) : "Δt —";
+        CursorText.Text = $"{Readout(active)}     {Readout(reference)}";
+        SampleText.Text = Surface.ActiveSample;
+        ClearCursorsButton.IsEnabled = Surface.HasCursors || (waveform is not null && Surface.MeasurementCursors.Count != 2);
+    }
 
     private void TimebaseChanged(object sender, SelectionChangedEventArgs e)
     {

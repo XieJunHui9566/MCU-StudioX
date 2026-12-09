@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 
 internal sealed partial class VerilogDocument
 {
-    internal const string Keywords = "always always_comb always_ff always_latch assign automatic begin bit case casex casez default disable do else end endcase endfunction endgenerate endinterface endmodule endpackage endtask for foreach forever function generate genvar if initial inout input int integer interface localparam logic module negedge output package parameter posedge reg repeat return signed task time typedef unsigned var wait while wire";
+    internal const string Keywords = "always always_comb always_ff always_latch assign automatic begin bit case casex casez default defparam disable do else end endcase endfunction endgenerate endinterface endmodule endpackage endtask for foreach forever function generate genvar if initial inout input int integer interface localparam logic module negedge output package parameter posedge reg repeat return signed task time typedef unsigned var wait while wire";
     private static readonly HashSet<string> Reserved = new((Keywords + " const real realtime tri uwire wand wor byte shortint longint supply0 supply1 struct union enum static string import virtual void").Split(' '), StringComparer.Ordinal);
     private static readonly HashSet<string> Declarations = new("input output inout parameter localparam wire reg logic bit integer genvar int byte shortint longint real realtime time tri uwire wand wor".Split(' '), StringComparer.Ordinal);
     private static readonly ConditionalWeakTable<string, VerilogDocument> Documents = new();

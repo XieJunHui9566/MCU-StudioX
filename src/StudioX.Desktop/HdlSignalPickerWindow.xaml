@@ -1,0 +1,88 @@
+<Window
+  x:Class="StudioX.Desktop.HdlSignalPickerWindow"
+  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+  x:ClassModifier="internal"
+  Style="{StaticResource {x:Type Window}}"
+  WindowStartupLocation="CenterOwner"
+  Title="选择记录信号"
+  Width="590"
+  Height="480"
+  MinWidth="425"
+  MinHeight="340"
+  ShowInTaskbar="False">
+  <Grid
+    Margin="18">
+    <Grid.RowDefinitions>
+      <RowDefinition
+        Height="Auto" />
+      <RowDefinition
+        Height="*" />
+      <RowDefinition
+        Height="Auto" />
+      <RowDefinition
+        Height="Auto" />
+    </Grid.RowDefinitions>
+    <StackPanel
+      Margin="0,0,0,8">
+      <Label
+        Content="筛选信号"
+        Target="{Binding ElementName=FilterText}"
+        Foreground="{DynamicResource Text}" />
+      <TextBox
+        x:Name="FilterText"
+        TextChanged="Filter_Changed"
+        ToolTip="按名称或实例路径筛选。可勾选多条信号。" />
+    </StackPanel>
+    <ListBox
+      x:Name="SignalList"
+      Grid.Row="1"
+      AutomationProperties.Name="可记录的 testbench 信号"
+      Background="{DynamicResource Background}"
+      Foreground="{DynamicResource Text}"
+      BorderBrush="{DynamicResource Border}"
+      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+      VirtualizingPanel.VirtualizationMode="Recycling">
+      <ListBox.ItemTemplate>
+        <DataTemplate>
+          <CheckBox
+            IsChecked="{Binding IsSelected, Mode=TwoWay}"
+            ToolTip="{Binding Name}"
+            Margin="2,3"
+            HorizontalAlignment="Stretch">
+            <TextBlock
+              Text="{Binding Name}"
+              TextWrapping="Wrap" />
+          </CheckBox>
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
+    <TextBlock
+      x:Name="PickerStatus"
+      Grid.Row="2"
+      TextWrapping="Wrap"
+      Foreground="{DynamicResource Muted}"
+      Margin="0,6,0,0" />
+    <WrapPanel
+      Grid.Row="3"
+      Margin="0,12,0,0"
+      HorizontalAlignment="Right">
+      <Button
+        Content="记录全部"
+        Click="RecordAll_Click"
+        Margin="0,0,8,4"
+        ToolTip="记录全部层级。长时间仿真或高速信号可能使波形超过大小上限。" />
+      <Button
+        x:Name="ApplySignalsButton"
+        Content="应用所选"
+        Style="{DynamicResource PrimaryButton}"
+        IsDefault="True"
+        Click="Apply_Click"
+        Margin="0,0,8,4" />
+      <Button
+        Content="取消"
+        IsCancel="True"
+        Margin="0,0,0,4" />
+    </WrapPanel>
+  </Grid>
+</Window>

@@ -89,14 +89,16 @@ internal static class HdlSchematicInputs
     }
 
     internal static async Task<Dictionary<string, string>> SnapshotAsync(string root, string destination,
-        HdlSchematicSettings settings, CancellationToken token)
+        HdlSchematicSettings settings, CancellationToken token, IReadOnlyDictionary<string, string>? drafts = null)
     {
         var files = CollectFiles(root, settings);
         var hashes = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var relative in files.Order(StringComparer.Ordinal))
         {
             token.ThrowIfCancellationRequested();
-            var bytes = await File.ReadAllBytesAsync(PathBoundary.Resolve(root, relative), token);
+            var bytes = drafts?.TryGetValue(relative.Replace('\\', '/'), out var text) == true
+                ? Encoding.UTF8.GetBytes(text)
+                : await File.ReadAllBytesAsync(PathBoundary.Resolve(root, relative), token);
             ValidateDependencies(relative, bytes);
             var target = PathBoundary.Resolve(destination, relative);
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);

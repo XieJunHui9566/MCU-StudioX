@@ -9,6 +9,8 @@ using StudioX.Engine.Hdl;
 public partial class HdlWorkflowView : UserControl
 {
     private bool loading;
+    private static readonly (string Label, long Nanoseconds)[] TimeUnits =
+        [("ns", 1), ("µs", 1000), ("ms", 1_000_000), ("s", 1_000_000_000)];
     public bool BuildDirty
     {
         get; private set;
@@ -19,6 +21,7 @@ public partial class HdlWorkflowView : UserControl
     }
     public event EventHandler? SaveBuildRequested;
     public event EventHandler? RunRequested;
+    public event EventHandler? SelectSignalsRequested;
     public event EventHandler? EditBenchRequested;
     public event EventHandler? CreateBenchRequested;
     public event EventHandler? LogRequested;
@@ -28,6 +31,8 @@ public partial class HdlWorkflowView : UserControl
     public HdlWorkflowView()
     {
         InitializeComponent();
+        DurationUnit.ItemsSource = TimeUnits.Select(unit => unit.Label).ToArray();
+        DurationUnit.SelectedIndex = 0;
     }
     public void Load(Ag32NativeBuildSettings build, HdlSimulationSettings simulation)
     {
@@ -41,14 +46,80 @@ public partial class HdlWorkflowView : UserControl
         SimulationDefines.Text = string.Join('\n', simulation.Defines);
         TestbenchFile.Text = simulation.TestbenchFile;
         TestbenchTop.Text = simulation.TestbenchTop;
-        Duration.Text = simulation.DurationNanoseconds.ToString(CultureInfo.InvariantCulture);
+        WaveformSignals.Text = string.Join('\n', simulation.WaveformSignals ?? []);
+        LoadDuration(simulation.DurationNanoseconds);
         Timeout.Text = simulation.TimeoutSeconds.ToString(CultureInfo.InvariantCulture);
         BuildDirty = false;
+        SignalIssue.Visibility = Visibility.Collapsed;
+        TimeIssue.Visibility = Visibility.Collapsed;
         loading = false;
     }
     public Ag32NativeBuildSettings ReadBuild() => new(1, Lines(BuildSources), Lines(BuildIncludes), Lines(BuildDefines), Lines(SdcFiles));
-    public HdlSimulationSettings ReadSimulation() => new(1, Lines(SimulationSources), Lines(SimulationIncludes), Lines(SimulationDefines),
-        TestbenchFile.Text.Trim(), TestbenchTop.Text.Trim(), long.Parse(Duration.Text, CultureInfo.InvariantCulture), int.Parse(Timeout.Text, CultureInfo.InvariantCulture));
+    internal void LoadDuration(long nanoseconds)
+    {
+        var index = Math.Max(0, Array.FindLastIndex(TimeUnits, unit => nanoseconds >= unit.Nanoseconds));
+        DurationUnit.SelectedIndex = index;
+        Duration.Text = ((decimal)nanoseconds / TimeUnits[index].Nanoseconds).ToString("0.#########", CultureInfo.CurrentCulture);
+    }
+
+    public HdlSimulationSettings? ReadSimulation()
+    {
+        var unit = TimeUnits[DurationUnit.SelectedIndex].Nanoseconds;
+        var text = Duration.Text.Trim();
+        if ((!decimal.TryParse(text, NumberStyles.AllowDecimalPoint, CultureInfo.CurrentCulture, out var duration) &&
+             !decimal.TryParse(text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out duration)) ||
+            duration <= 0 || duration > (decimal)HdlSimulationSettings.MaximumDurationNanoseconds / unit ||
+            duration * unit < 1 || decimal.Truncate(duration * unit) != duration * unit)
+        {
+            ShowTimeIssue("仿真时长上限须在 1 ns 至 1 小时之间，精确到整纳秒。", Duration);
+            return null;
+        }
+        if (!int.TryParse(Timeout.Text, out var timeout) || timeout is < 1 or > HdlSimulationSettings.MaximumTimeoutSeconds)
+        {
+            ShowTimeIssue("运行超时须为 1 至 3600 秒的整数。", Timeout);
+            return null;
+        }
+        return new(1, Lines(SimulationSources), Lines(SimulationIncludes), Lines(SimulationDefines),
+            TestbenchFile.Text.Trim(), TestbenchTop.Text.Trim(), (long)(duration * unit), timeout)
+        {
+            WaveformSignals = Lines(WaveformSignals) is { Length: > 0 } signals ? signals : null
+        };
+    }
+
+    internal void FocusTimeField(TextBox field)
+    {
+        ConfigurationPanel.IsExpanded = true;
+        SimulationTab.IsSelected = true;
+        // 保存/运行入口在此回调退出后才重新启用表单。
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (!field.IsVisible)
+            {
+                return;
+            }
+            field.Focus();
+            field.SelectAll();
+            field.BringIntoView();
+        }, System.Windows.Threading.DispatcherPriority.Input);
+    }
+
+    internal void ShowTimeIssue(string message, TextBox field)
+    {
+        TimeIssue.Text = message;
+        TimeIssue.Visibility = Visibility.Visible;
+        FocusTimeField(field);
+    }
+    public void SetWaveformSignals(string[] signals) => WaveformSignals.Text = string.Join('\n', signals);
+
+    public void ShowSignalIssue(string message)
+    {
+        SignalIssue.Text = message;
+        SignalIssue.Visibility = Visibility.Visible;
+        ConfigurationPanel.IsExpanded = true;
+        SimulationTab.IsSelected = true;
+        SignalIssue.BringIntoView();
+    }
+
     public void MarkBuildSaved() => BuildDirty = false;
     public void SetBusy(bool busy)
     {
@@ -63,9 +134,21 @@ public partial class HdlWorkflowView : UserControl
     public void ShowResult(HdlSimulationResult result)
     {
         Result = result;
-        Summary.Text = $"RTL 仿真完成 · {result.Waveform.Signals.Length} 条数字信号 · {result.Waveform.EndTick * result.Waveform.NanosecondsPerTick:0.###} ns · {result.Warnings.Length} 条警告\nVCD：{result.VcdPath}" +
+        Summary.Text = $"{EndSummary(result)} · {result.Waveform.Signals.Length} 条数字信号 · {result.Warnings.Length} 条警告\nVCD：{result.VcdPath}" +
             (result.Warnings.Length == 0 ? "" : "\n" + string.Join("\n", result.Warnings.Take(3)));
         WaveformButton.IsEnabled = LogButton.IsEnabled = true;
+    }
+
+    internal static string EndSummary(HdlSimulationResult result)
+    {
+        var actual = HdlWaveformSurface.FormatTime(result.Waveform.EndTick * result.Waveform.NanosecondsPerTick);
+        var limit = HdlWaveformSurface.FormatTime(result.Settings.DurationNanoseconds);
+        if (result.ReachedTimeLimit)
+        {
+            return $"仿真在 {actual} 达到时长上限";
+        }
+        var cause = result.StopLocation is { } stop ? $"{stop.File} 第 {stop.Line} 行的 {stop.Task}" : "testbench";
+        return $"{cause} 在 {actual} 结束仿真（设置上限 {limit}）";
     }
     private static string[] Lines(TextBox box) => box.Text.Split(['\r', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
     private void BuildChanged(object sender, TextChangedEventArgs e)
@@ -87,11 +170,22 @@ public partial class HdlWorkflowView : UserControl
     {
         if (!loading)
         {
+            SignalIssue.Visibility = Visibility.Collapsed;
+            TimeIssue.Visibility = Visibility.Collapsed;
+            MarkStale();
+        }
+    }
+    private void DurationUnitChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!loading)
+        {
+            TimeIssue.Visibility = Visibility.Collapsed;
             MarkStale();
         }
     }
     private void Waveform_Click(object sender, RoutedEventArgs e) => WaveformRequested?.Invoke(this, EventArgs.Empty);
     private void SaveBuild_Click(object sender, RoutedEventArgs e) => SaveBuildRequested?.Invoke(this, EventArgs.Empty);
+    private void SelectSignals_Click(object sender, RoutedEventArgs e) => SelectSignalsRequested?.Invoke(this, EventArgs.Empty);
     private void Run_Click(object sender, RoutedEventArgs e) => RunRequested?.Invoke(this, EventArgs.Empty);
     private void EditBench_Click(object sender, RoutedEventArgs e) => EditBenchRequested?.Invoke(this, EventArgs.Empty);
     private void CreateBench_Click(object sender, RoutedEventArgs e) => CreateBenchRequested?.Invoke(this, EventArgs.Empty);

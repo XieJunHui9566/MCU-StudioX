@@ -1,13 +1,12 @@
 namespace StudioX.Engine;
 
-using StudioX.Engine.Debugging;
 using StudioX.Foundation;
 using StudioX.Packages;
 
 /// <summary>AG32 沿用厂商 OpenOCD 目标，只规范化外部 SWD 探针的选择。</summary>
 internal static class Ag32ProbeConfiguration
 {
-    public static bool IsSupported(DeviceDefinition device) => DebugTargetProfile.Find(device)?.IsAg32 == true;
+    public static bool IsSupported(DeviceDefinition device) => Ag32DeviceCatalog.Matches(device);
 
     public static bool IsSupportedProbe(DebugProbeDefinition probe) => probe.Transport == "swd" && (probe.Id switch
     {
@@ -24,13 +23,15 @@ internal static class Ag32ProbeConfiguration
 
     public static DownloadConfiguration Normalize(DownloadConfiguration configuration)
     {
-        if (!IsSupported(configuration.Device))
+        var profile = Ag32DeviceCatalog.Find(configuration.Device.Id);
+        if (profile is null)
         {
             return configuration;
         }
         var definition = configuration.OpenOcd;
-        if (!Ag32PinMappingTargetScript.IsSupportedPath(definition.TargetScript) ||
-            definition.TargetScript != configuration.Device.OpenOcd!.TargetScript || definition.ApplicationFlashBytes != 0x27000 ||
+        if (!profile.Matches(configuration.Device) || !Ag32PinMappingTargetScript.IsSupportedPath(profile, definition.TargetScript) ||
+            configuration.Device.OpenOcd is not { } packaged || definition.TargetScript != packaged.TargetScript ||
+            definition.ApplicationFlashBytes != profile.ApplicationFlashBytes || packaged.ApplicationFlashBytes != profile.ApplicationFlashBytes ||
             definition.Probes.Count == 0 || !definition.Probes.All(IsSupportedProbe) ||
             definition.Probes.Select(probe => probe.Id == "agm-blaster" ? "cmsis-dap" : probe.Id).Distinct(StringComparer.Ordinal).Count() != definition.Probes.Count)
         {

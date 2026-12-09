@@ -31,6 +31,32 @@
         Margin="0,0,6,4"
         Padding="8,3" />
       <Button
+        x:Name="ImportConfigurationButton"
+        Content="导入配置"
+        Click="ImportConfiguration_Click"
+        ToolTip="从 .ag32cfg 文件或另一个 AG32 工程导入外设配置"
+        Margin="0,0,6,4"
+        Padding="8,3">
+        <Button.ContextMenu>
+          <ContextMenu
+            Placement="Bottom">
+            <MenuItem
+              Header="从 AG32 配置文件…"
+              Click="ImportConfigurationFile_Click" />
+            <MenuItem
+              Header="从已有 AG32 工程…"
+              Click="ImportConfigurationProject_Click" />
+          </ContextMenu>
+        </Button.ContextMenu>
+      </Button>
+      <Button
+        x:Name="ExportConfigurationButton"
+        Content="导出配置"
+        Click="ExportConfiguration_Click"
+        ToolTip="按工程名和器件型号导出 .ag32cfg 文件，包含当前图形参数"
+        Margin="0,0,6,4"
+        Padding="8,3" />
+      <Button
         x:Name="OpenButton"
         Content="编辑 pins.ve"
         Click="Open_Click"

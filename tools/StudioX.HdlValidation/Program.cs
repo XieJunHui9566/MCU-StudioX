@@ -173,5 +173,6 @@ await JsonStore.WriteAsync(Path.Combine(root, ".studiox/project.json"), manifest
 await Reject(() => service.GenerateAsync(root, settings), "非 AG32 工程不开放预览");
 await JsonStore.WriteAsync(Path.Combine(root, ".studiox/project.json"), manifest);
 await HdlMcpChecks.RunAsync(Path.Combine(repository, "artifacts/tool-runtime"), root, output, Check);
+await VerilogCompletionChecks.RunAsync(new ToolsetCatalog(Path.Combine(repository, "artifacts/tool-runtime/toolsets")), Check);
 await JsonStore.WriteAsync(Path.Combine(output, "result.json"), new { passed = checks.Count, checks, fixture = root, result.ToolVersion });
 Console.WriteLine($"PASS {checks.Count} checks\n{root}");

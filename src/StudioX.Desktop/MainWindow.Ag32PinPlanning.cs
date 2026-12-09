@@ -19,8 +19,21 @@ public partial class MainWindow
         Ag32PinMapping.Planner.ReloadRequested += ReloadAg32PinPlan_Click;
         Ag32PinMapping.Planner.SaveRequested += SaveAg32PinPlan_Click;
         Ag32PinMapping.Planner.OpenConstraintRequested += OpenAg32PinConstraint_Click;
+        Ag32PinMapping.Planner.OpenVerilogRequested += OpenAg32PlannerVerilog_Click;
         Ag32PinMapping.Planner.RecommendedClockRequested += ApplyAg32RecommendedClock_Click;
+        Ag32PinMapping.ExportConfigurationRequested += ExportAg32Configuration_Click;
+        Ag32PinMapping.ImportConfigurationFileRequested += ImportAg32ConfigurationFile_Click;
+        Ag32PinMapping.ImportConfigurationProjectRequested += ImportAg32ConfigurationProject_Click;
     }
+
+    private async void OpenAg32PlannerVerilog_Click(object? sender, EventArgs e) => await RunAsync(async token =>
+    {
+        if (projectDirectory == ag32PinPlanProject && currentProjectManifest?.Logic is { } logic)
+
+        {
+            await OpenSourceAsync(logic.VerilogFile, token);
+        }
+    });
 
     private async void OpenAg32Callback_Click(object? sender, string callback) => await RunAsync(async token =>
     {
@@ -128,10 +141,18 @@ public partial class MainWindow
         await SaveAg32PinPlanAsync(RequireProject(), token);
     });
 
-    private async Task SaveAg32PinPlanAsync(string root, CancellationToken token)
+    private Ag32PinPlanValues ReadAg32PinPlanValues()
     {
         var view = Ag32PinMapping.Planner;
-        var snapshot = view.Snapshot;
+        return new(view.GetAssignments(), view.GetClocks(), view.GetAnalog(), view.GetUarts(),
+            view.GetBuses(), view.GetTimers(), view.GetSystemPeripherals());
+    }
+
+    private async Task SaveAg32PinPlanAsync(string root, CancellationToken token, Ag32PinPlanValues? imported = null,
+        Ag32PinPlanSnapshot? previewSnapshot = null)
+    {
+        var view = Ag32PinMapping.Planner;
+        var snapshot = previewSnapshot ?? view.Snapshot;
         if (snapshot is null || ag32PinPlanProject != root)
         {
             throw new StudioXException("AG32_PIN_PLAN_PROJECT", "图形配置不属于当前工程，请重新读取 .ve。");
@@ -148,8 +169,7 @@ public partial class MainWindow
             {
                 throw new StudioXException("AG32_VERILOG_DRAFT", "Verilog 有未保存修改。请先保存源码并重新读取顶层端口。");
             }
-            var assignments = view.GetAssignments();
-            var uarts = view.GetUarts();
+            var values = imported ?? ReadAg32PinPlanValues();
             if (currentProjectManifest is { } manifest && Ag32SystemSupport.FindMain(root, manifest) is { } entryPath
                 && FindEditor(entryPath) is { IsDirty: true } entry)
 
@@ -157,7 +177,7 @@ public partial class MainWindow
                 await SaveEditorAsync(root, entry, token);
             }
             var result = await services.Ag32PinPlanning.ApplyAsync(root, snapshot,
-                assignments, view.GetClocks(), view.GetAnalog(), uarts, view.GetBuses(), view.GetTimers(), view.GetSystemPeripherals(), token);
+                values.Pins, values.Clocks, values.Analog, values.Uarts, values.Buses, values.Timers, values.System, token);
             if (projectDirectory != root)
             {
                 return;

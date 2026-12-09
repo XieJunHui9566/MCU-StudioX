@@ -11,12 +11,12 @@ public static class VcdReader
     {
         if (new FileInfo(path).Length > 32 * 1024 * 1024)
         {
-            throw Error("VCD 超过 32 MiB，请缩短时间或减少记录信号。");
+            throw WaveLimit("VCD 超过 32 MiB");
         }
         var text = File.ReadAllText(path);
         var tokens = new TokenReader(text);
         var scopes = new List<string>();
-        var signals = new List<(string Name, int Width, string Id)>();
+        var signals = new List<(string Name, int Width, string Id, (string, int, int)? Range)>();
         var changes = new Dictionary<string, List<HdlWaveChange>>(StringComparer.Ordinal);
         decimal scale = 1;
         long tick = 0;
@@ -82,7 +82,11 @@ public static class VcdReader
                         {
                             break;
                         }
-                        signals.Add((string.Join('.', scopes.Append(string.Concat(body[3..]))), width, body[2]));
+                        var name = string.Join('.', scopes.Append(string.Concat(body[3..])));
+                        // 转义标识符本身可含方括号，只有独立的范围标记才能解释为其下标。
+                        var hasRange = body.Length > 4 || !body[3].StartsWith('\\');
+                        var range = hasRange && width > 1 ? ParseRange(name, width) : null;
+                        signals.Add((name, width, body[2], range));
                         changes.TryAdd(body[2], []);
                         break;
                 }
@@ -130,7 +134,7 @@ public static class VcdReader
             }
             if (++count > 1000000)
             {
-                throw Error("VCD 超过一百万次变化，请缩短仿真时间。");
+                throw WaveLimit("VCD 超过一百万次变化");
             }
             if (events.Count > 0 && events[^1].Tick == tick)
             {
@@ -147,10 +151,33 @@ public static class VcdReader
         }
         // VCD 的端口别名共用事件数组，避免多个层级把同一百万事件复制数十份。
         var arrays = changes.ToDictionary(pair => pair.Key, pair => pair.Value.ToArray());
-        return new(scale, tick, signals.Select(signal => new HdlWaveSignal(signal.Name, signal.Width, arrays[signal.Id])).ToArray());
+        return new(scale, tick, signals.Select(signal => new HdlWaveSignal(signal.Name, signal.Width, arrays[signal.Id])
+        {
+            DeclaredRange = signal.Range
+        }).ToArray());
+    }
+
+    private static (string, int, int)? ParseRange(string name, int width)
+    {
+        var start = name.LastIndexOf('[');
+        if (start < 0 || !name.EndsWith(']'))
+        {
+            return null;
+        }
+        var range = name.AsSpan(start + 1, name.Length - start - 2);
+        var colon = range.IndexOf(':');
+        if (colon < 0 || !int.TryParse(range[..colon], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var left) ||
+            !int.TryParse(range[(colon + 1)..], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var right) ||
+            Math.Abs((long)left - right) + 1 != width)
+        {
+            return null;
+        }
+        return (name[..start], left, right);
     }
 
     private static StudioXException Error(string message) => new("HDL_VCD", message);
+    private static StudioXException WaveLimit(string reason) => new("HDL_SIM_WAVE_LIMIT",
+        reason + "。请用「选择信号」只记录需要观察的低频信号，或缩短仿真时间。");
 
     // 按需分词，避免 32 MiB 波形先膨胀成数百万个正则 Match 对象。
     private sealed class TokenReader(string text)

@@ -3138,7 +3138,37 @@
                           <Button
                             Content="导入 .mcupack…"
                             Click="ImportPack_Click" />
+                          <Button
+                            x:Name="ChooseNewProjectAg32ConfigurationButton"
+                            Content="从 .ag32cfg 导入…"
+                            Margin="8,0,0,0"
+                            Click="SelectNewProjectAg32Configuration_Click"
+                            ToolTip="读取 AG32 外设配置并选择准确器件，工程模板由你选择" />
                         </WrapPanel>
+                        <DockPanel
+                          x:Name="NewProjectAg32ConfigurationPanel"
+                          Visibility="Collapsed"
+                          Margin="0,8,0,0">
+                          <Button
+                            x:Name="RemoveNewProjectAg32ConfigurationButton"
+                            DockPanel.Dock="Right"
+                            Content="移除配置"
+                            VerticalAlignment="Top"
+                            Margin="8,0,0,0"
+                            Click="RemoveNewProjectAg32Configuration_Click" />
+                          <StackPanel>
+                            <TextBlock
+                              x:Name="NewProjectAg32ConfigurationName"
+                              TextTrimming="CharacterEllipsis"
+                              FontWeight="SemiBold"
+                              ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                            <TextBlock
+                              x:Name="NewProjectAg32ConfigurationHint"
+                              TextWrapping="Wrap"
+                              Foreground="{DynamicResource Muted}"
+                              Margin="0,3,0,0" />
+                          </StackPanel>
+                        </DockPanel>
                         <Grid>
                           <Grid.ColumnDefinitions>
                             <ColumnDefinition

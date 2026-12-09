@@ -238,6 +238,7 @@ public partial class MainWindow : Window
                     .FirstOrDefault(board => board.Id == arduinoBoardId);
             }
         }
+        SelectNewProjectAg32Device();
         await RefreshMcuFavoritesAsync(token);
     }
     private static string PackManufacturer(InstalledPack pack)
@@ -300,10 +301,17 @@ public partial class MainWindow : Window
         await PrunePackVersionsAsync(token);
         await RefreshPacksAsync(token);
         var current = PackCatalogPolicy.SelectLatestVersions(installedPacks).Single(p => p.Manifest.Id == pack.Manifest.Id);
-        SelectPack(current);
-        PackageStatus.Text = current.Manifest.Version == pack.Manifest.Version
-            ? $"已导入 {current.Manifest.DisplayName} {current.Manifest.Version}。请选择芯片和模板。"
-            : $"已选择最新的 {current.Manifest.DisplayName} {current.Manifest.Version}。请选择芯片和模板。";
+        if (newProjectAg32Configuration is null)
+        {
+            SelectPack(current);
+            PackageStatus.Text = current.Manifest.Version == pack.Manifest.Version
+                ? $"已导入 {current.Manifest.DisplayName} {current.Manifest.Version}。请选择芯片和模板。"
+                : $"已选择最新的 {current.Manifest.DisplayName} {current.Manifest.Version}。请选择芯片和模板。";
+        }
+        else
+        {
+            PackageStatus.Text = $"已导入 {pack.Manifest.DisplayName} {pack.Manifest.Version}。";
+        }
         return current;
     }
     private async void ImportPack_Click(object sender, RoutedEventArgs e)
@@ -379,6 +387,7 @@ public partial class MainWindow : Window
         CreateProjectButton.IsEnabled = false;
         UpdateAg32LogicModeOption();
         ClearIdfVersionSelection();
+        RefreshNewProjectAg32Configuration();
     }
     private static bool MatchesPuyaPackageAlias(string deviceId, string query)
     {
@@ -431,6 +440,7 @@ public partial class MainWindow : Window
         }
         UpdateAg32LogicModeOption();
         ClearIdfVersionSelection();
+        RefreshNewProjectAg32Configuration();
     }
     private void UpdateAg32LogicModeOption()
     {
@@ -461,7 +471,9 @@ public partial class MainWindow : Window
         }
         RefreshArduinoTemplateSelection();
         UpdateSelectedComponents();
+        RefreshNewProjectAg32Configuration();
         await RefreshIdfVersionsAsync();
+        RefreshNewProjectAg32Configuration();
     }
     private void ComponentSelection_Changed(object sender, RoutedEventArgs e) => UpdateSelectedComponents();
     private void UpdateSelectedComponents()
@@ -505,6 +517,12 @@ public partial class MainWindow : Window
             Status.Text = "请先明确选择器件厂商、芯片包、器件型号和模板。";
             return;
         }
+        var configuration = newProjectAg32Configuration?.File;
+        if (configuration is not null && !MatchesNewProjectAg32Device(pack, device))
+        {
+            Status.Text = "当前器件与 AG32 配置文件不匹配。";
+            return;
+        }
         var enableAg32Logic = Ag32LogicModeCheckBox.IsChecked == true;
         var name = ProjectName.Text;
         try
@@ -543,13 +561,28 @@ public partial class MainWindow : Window
                 await services.EspressifProjectVersions.EnsureSelectionAsync(idfSelection, token);
             }
             var destination = Path.Combine(dialog.FolderName, name);
-            var created = isArduino
-                ? await services.Arduino.CreateFromPackAsync(pack, device.Id, arduinoBoard!.Id, name, destination, token)
-                : isZephyr ? await services.ZephyrProjects.CreateFromPackAsync(pack, device.Id, name, destination, token)
-                    : await services.Projects.CreateAsync(pack, device.Id, template.Id, name, destination, token, enableAg32Logic);
+            ProjectManifest created;
+            if (configuration is not null)
+            {
+                Status.Text = "正在创建工程并生成 AG32 外设初始化代码…";
+                created = await services.Projects.CreateFromAg32ConfigurationAsync(pack, template.Id, name, destination,
+                    configuration, services.Toolsets, token, enableAg32Logic);
+                ClearNewProjectAg32Configuration();
+            }
+            else
+            {
+                created = isArduino
+                    ? await services.Arduino.CreateFromPackAsync(pack, device.Id, arduinoBoard!.Id, name, destination, token)
+                    : isZephyr ? await services.ZephyrProjects.CreateFromPackAsync(pack, device.Id, name, destination, token)
+                        : await services.Projects.CreateAsync(pack, device.Id, template.Id, name, destination, token, enableAg32Logic);
+            }
             Log("工程已创建，Git 仓库已初始化（main 分支）；请在工程终端设置身份并提交。");
             await OpenProjectAsync(destination, token);
-            if (created.Logic is { } logic)
+            if (configuration is not null)
+            {
+                Status.Text = "工程已创建，AG32 外设初始化代码已生成。";
+            }
+            else if (created.Logic is { } logic)
             {
                 await OpenSourceAsync(logic.VerilogFile, token);
             }

@@ -99,6 +99,7 @@
             </Grid>
           </TabItem>
           <TabItem
+            x:Name="SimulationTab"
             Header="RTL 仿真">
             <Grid
               Margin="10"
@@ -129,6 +130,28 @@
                   Margin="0,8,0,0" />
                 <TextBox
                   x:Name="TestbenchTop" />
+                <TextBlock
+                  Text="记录信号（留空记录全部）"
+                  Margin="0,8,0,0" />
+                <TextBox
+                  x:Name="WaveformSignals"
+                  AcceptsReturn="True"
+                  MinHeight="30"
+                  MaxHeight="74"
+                  VerticalScrollBarVisibility="Auto"
+                  ToolTip="每行一个信号，使用相对 testbench 顶层的名称，例如 led 或 dut.counter。长时间仿真可只记录低频信号。" />
+                <Button
+                  x:Name="SelectSignalsButton"
+                  Content="选择信号…"
+                  Click="SelectSignals_Click"
+                  HorizontalAlignment="Left"
+                  Margin="0,6,0,0" />
+                <TextBlock
+                  x:Name="SignalIssue"
+                  Visibility="Collapsed"
+                  TextWrapping="Wrap"
+                  Foreground="{DynamicResource DiagnosticError}"
+                  Margin="0,6,0,0" />
               </StackPanel>
               <StackPanel
                 Grid.Column="1">
@@ -142,22 +165,50 @@
                 <TextBox
                   x:Name="SimulationDefines" />
                 <WrapPanel
-                  Margin="0,8,0,8">
-                  <TextBlock
-                    Text="最长时间（ns）"
-                    VerticalAlignment="Center" />
-                  <TextBox
-                    x:Name="Duration"
-                    Width="110"
-                    Margin="8,0,14,0" />
-                  <TextBlock
-                    Text="超时（秒）"
-                    VerticalAlignment="Center" />
-                  <TextBox
-                    x:Name="Timeout"
-                    Width="55"
-                    Margin="8,0,0,0" />
+                  Margin="0,8,0,0">
+                  <StackPanel
+                    Orientation="Horizontal"
+                    Margin="0,0,14,4">
+                    <Label
+                      Content="仿真时长上限"
+                      Target="{Binding ElementName=Duration}"
+                      VerticalAlignment="Center" />
+                    <TextBox
+                      x:Name="Duration"
+                      MinWidth="78"
+                      Margin="4,0"
+                      ToolTip="支持小数，最小步长 1 ns，最长 1 小时" />
+                    <ComboBox
+                      x:Name="DurationUnit"
+                      MinWidth="60"
+                      AutomationProperties.Name="仿真时间单位"
+                      SelectionChanged="DurationUnitChanged" />
+                  </StackPanel>
+                  <StackPanel
+                    Orientation="Horizontal"
+                    Margin="0,0,0,4">
+                    <Label
+                      Content="运行超时（秒）"
+                      Target="{Binding ElementName=Timeout}"
+                      VerticalAlignment="Center" />
+                    <TextBox
+                      x:Name="Timeout"
+                      Width="66"
+                      Margin="4,0,0,0"
+                      ToolTip="等待仿真器的实际时间，范围 1 至 3600 秒" />
+                  </StackPanel>
                 </WrapPanel>
+                <TextBlock
+                  Text="testbench 执行 $finish 或 $stop 时会提前结束。"
+                  TextWrapping="Wrap"
+                  Foreground="{DynamicResource Muted}"
+                  Margin="0,0,0,8" />
+                <TextBlock
+                  x:Name="TimeIssue"
+                  Visibility="Collapsed"
+                  TextWrapping="Wrap"
+                  Foreground="{DynamicResource DiagnosticError}"
+                  Margin="0,0,0,8" />
                 <WrapPanel>
                   <Button
                     x:Name="RunButton"
@@ -169,7 +220,8 @@
                     Content="编辑 testbench"
                     Click="EditBench_Click" />
                   <Button
-                    Content="新建 testbench 模板"
+                    Content="生成 testbench 模板"
+                    ToolTip="创建新文件或填充空白 testbench"
                     Click="CreateBench_Click"
                     Margin="8,0,0,0" />
                 </WrapPanel>
