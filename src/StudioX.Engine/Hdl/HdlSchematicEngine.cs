@@ -15,9 +15,29 @@ public sealed class HdlSchematicEngine(string runtimeDirectory)
         {
             return await JsonStore.ReadAsync<HdlSchematicSettings>(path, token);
         }
-        var entry = project.Logic!.VerilogFile;
+        return await ReadDesignAsync(projectDirectory, project.Logic!.VerilogFile, token);
+    }
+
+    public async Task<HdlSchematicSettings> ReadDesignAsync(string root, CancellationToken token = default)
+    {
+        var project = await HdlSchematicInputs.RequireProjectAsync(root, token);
+        return await ReadDesignAsync(root, project.Logic!.VerilogFile, token);
+    }
+
+    private static async Task<HdlSchematicSettings> ReadDesignAsync(string root, string entry, CancellationToken token)
+    {
+        // 首次预览继承设计文件和预处理选项。已有独立预览设置仅在用户显式选择后更新。
+        var design = await Ag32NativeBuildService.ReadDesignAsync(root, entry, token);
+        if (File.Exists(PathBoundary.Resolve(root, Ag32NativeBuildSettings.RelativePath)))
+        {
+            return design.Inputs;
+        }
         var include = Path.GetDirectoryName(entry)?.Replace('\\', '/');
-        return new(1, HdlSchematicInputs.DiscoverSources(projectDirectory, entry), [string.IsNullOrEmpty(include) ? "." : include], [], "");
+        return design.Inputs with
+        {
+            IncludeDirectories = [string.IsNullOrEmpty(include) ? "." : include],
+            TopModule = ""
+        };
     }
 
     public async Task SaveSettingsAsync(string projectDirectory, HdlSchematicSettings settings, CancellationToken token = default)
@@ -36,24 +56,26 @@ public sealed class HdlSchematicEngine(string runtimeDirectory)
         progress?.Report("校验 Yosys 综合工具…");
         var frontend = await ResolveFrontendAsync(token);
         var executable = frontend.Executable;
-        var runDirectory = PathBoundary.Resolve(root, ".build/hdl-schematic/" + Guid.NewGuid().ToString("N"));
+        var runDirectory = HdlSchematicInputs.CreateRunDirectory(root, "hdl-schematic");
         var sourceDirectory = Path.Combine(runDirectory, "source");
         Directory.CreateDirectory(sourceDirectory);
         var hashes = await HdlSchematicInputs.SnapshotAsync(root, sourceDirectory, settings, token);
         var netlist = Path.Combine(runDirectory, "netlist.json");
         var log = Path.Combine(runDirectory, "yosys.log");
         var script = Path.Combine(runDirectory, "preview.ys");
-        var includeMap = HdlSchematicInputs.PrepareIncludes(sourceDirectory, settings, hashes.Keys, token);
+        var includeMap = HdlSchematicInputs.PrepareIncludes(sourceDirectory, settings, hashes.Keys, token, useSourcePaths: true);
         var includeFlags = string.Join(" ", includeMap.Keys.Select(directory => "-I" + directory));
         var defineFlags = string.Join(" ", settings.Defines.Select(define => "-D" + define));
+        var optimize = settings.PreserveLogic ? "" : "opt\n";
         var commands = "read_verilog -sv -nodpi " + includeFlags + " " + defineFlags + " " + string.Join(" ", settings.Sources.Select(Quote)) + "\n"
             + "hierarchy -check " + (settings.TopModule.Length == 0 ? "-auto-top" : "-top " + settings.TopModule) + "\n"
-            + "proc\nopt\n" + (settings.Flatten ? "flatten\nopt\n" : "")
-            + "memory_collect\nopt_clean\ncheck\nwrite_json ../netlist.json\n";
+            + (settings.PreserveLogic ? "proc -noopt\n" : "proc\n") + optimize
+            + (settings.Flatten ? "flatten\n" + optimize : "")
+            + "memory_collect\n" + (settings.PreserveLogic ? "" : "opt_clean\n") + "check\nwrite_json ../netlist.json\n";
         await File.WriteAllTextAsync(script, commands, token);
         progress?.Report("Verilog 综合与网表生成");
-        var result = await new ProcessRunner().RunAsync(new(executable, ["-Q", "-T", "-l", "../yosys.log", "-s", "../preview.ys"],
-            sourceDirectory, Timeout.InfiniteTimeSpan, Output: output), token);
+        var result = await YosysRunner.RunAsync(new(executable, ["-Q", "-T", "-l", "../yosys.log", "-s", "../preview.ys"],
+            sourceDirectory, Timeout.InfiniteTimeSpan, Output: output), runDirectory, null, frontend.Digest, "netlist.json", "yosys.log", token);
         await File.WriteAllTextAsync(Path.Combine(runDirectory, "process.log"), result.StandardOutput + "\n" + result.StandardError, token);
         if (!result.Success || !File.Exists(netlist))
         {
@@ -64,18 +86,32 @@ public sealed class HdlSchematicEngine(string runtimeDirectory)
         {
             throw new StudioXException("HDL_SOURCE_CHANGED", "综合期间源码或工程配置发生变化，请重新生成。此次结果未作为当前电路显示。日志：" + log);
         }
-        var modules = YosysNetlistReader.Read(await File.ReadAllTextAsync(netlist, token)).Select(module => module with
+        progress?.Report("解析 RTL 网表…");
+        var modules = await YosysNetlistReader.ReadFileAsync(netlist, token);
+        var aliases = includeMap.Where(pair => pair.Key.StartsWith("../includes/", StringComparison.Ordinal)).ToDictionary();
+        if (aliases.Count != 0)
         {
-            Source = RestoreSource(module.Source, includeMap),
-            Cells = module.Cells.Select(cell => cell with { Source = RestoreSource(cell.Source, includeMap) }).ToArray(),
-            Ports = module.Ports.Select(port => port with { Source = RestoreSource(port.Source, includeMap) }).ToArray(),
-            Signals = module.Signals.Select(signal => signal with { Source = RestoreSource(signal.Source, includeMap) }).ToArray(),
-        }).ToArray();
+            modules = modules.Select(module => module with
+            {
+                Source = RestoreSource(module.Source, aliases),
+                Cells = module.Cells.Select(cell => cell with { Source = RestoreSource(cell.Source, aliases) }).ToArray(),
+                Ports = module.Ports.Select(port => port with { Source = RestoreSource(port.Source, aliases) }).ToArray(),
+                Signals = module.Signals.Select(signal => signal with { Source = RestoreSource(signal.Source, aliases) }).ToArray(),
+            }).ToArray();
+        }
         var top = modules.SingleOrDefault(module => module.IsTop)
             ?? throw new StudioXException("HDL_TOP", "网表没有唯一顶层模块，请在预览配置中指定模块名。日志：" + log);
+        var warnings = new List<string>();
+        await foreach (var line in File.ReadLinesAsync(log, token))
+
+        {
+            if (line.StartsWith("Warning:", StringComparison.Ordinal))
+            {
+                warnings.Add(line);
+            }
+        }
         var report = new HdlSchematicResult(root, top.Name, modules, HdlSchematicInputs.Digest(hashes, settings), hashes,
-            netlist, log, frontend.Version, DateTimeOffset.UtcNow, settings,
-            (await File.ReadAllLinesAsync(log, token)).Where(line => line.StartsWith("Warning:", StringComparison.Ordinal)).ToArray());
+            netlist, log, frontend.Version, DateTimeOffset.UtcNow, settings, warnings.ToArray());
         await JsonStore.WriteAsync(Path.Combine(runDirectory, "report.json"), report, token);
         return report;
     }
@@ -83,7 +119,7 @@ public sealed class HdlSchematicEngine(string runtimeDirectory)
     public Task<bool> IsCurrentAsync(HdlSchematicResult result, CancellationToken token = default) =>
         HdlSchematicInputs.IsCurrentAsync(result.ProjectDirectory, result.InputHashes, result.Settings, token);
 
-    internal async Task<(string Executable, string Version)> ResolveFrontendAsync(CancellationToken token)
+    internal async Task<(string Executable, string Version, string Digest)> ResolveFrontendAsync(CancellationToken token)
     {
         var toolRoot = PathBoundary.Resolve(runtimeDirectory, "hdl/yosys");
         var manifestPath = PathBoundary.Resolve(toolRoot, "runtime.json");
@@ -100,7 +136,7 @@ public sealed class HdlSchematicEngine(string runtimeDirectory)
                 throw new StudioXException("HDL_TOOL_HASH", "内置 Yosys 的 SHA-256 与运行时清单不一致。");
             }
         }
-        return (executable, manifest.RootElement.GetProperty("version").GetString()!);
+        return (executable, manifest.RootElement.GetProperty("version").GetString()!, manifest.RootElement.GetProperty("sha256").GetString()!);
     }
 
     internal static string Quote(string value) => "\"" + value.Replace("\\", "/").Replace("\"", "\\\"") + "\"";

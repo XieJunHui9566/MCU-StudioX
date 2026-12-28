@@ -66,8 +66,7 @@ public partial class MainWindow
     private void ShowFreeRtos_Click(object sender, RoutedEventArgs e)
     {
         ShowDebugLayout();
-        savedBottomHeight = Math.Clamp(ActualHeight * .43, 280, 410);
-        ShowBottom(2);
+        ShowBottom(2, Math.Clamp(ActualHeight * .43, 280, 410));
         DebugTools.ShowFreeRtos();
     }
 }

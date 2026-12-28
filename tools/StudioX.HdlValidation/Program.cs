@@ -72,12 +72,21 @@ async Task Reject(Func<Task> action, string message, string? contains = null)
     }
     throw new InvalidOperationException(message + " 未拒绝");
 }
+var benchPath = Path.Combine(root, "logic/tb_preview.v");
+await File.WriteAllTextAsync(benchPath, "module tb_preview; initial #1 $finish; endmodule");
+var designPath = Path.Combine(root, Ag32NativeBuildSettings.RelativePath);
+await JsonStore.WriteAsync(designPath, new Ag32NativeBuildSettings(1, ["logic/user_logic.v"], ["logic"], ["READY=1"], []));
+var inherited = await service.ReadSettingsAsync(root);
+Check(inherited.TopModule == "user_logic" && inherited.Defines.SequenceEqual(["READY=1"]) && inherited.Sources.Length == 1,
+    "首次预览使用联合构建的源文件、宏和顶层");
+File.Delete(designPath);
 var settings = (await service.ReadSettingsAsync(root)) with { TopModule = "user_logic", Defines = ["READY=1"] };
 Check(settings.Sources.Length == 2, "发现同目录多文件 Verilog");
 await service.SaveSettingsAsync(root, settings);
 var before = Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(entry)));
 var result = await service.GenerateAsync(root, settings);
 Check(result.Modules.Length == 2 && result.TopModule == "user_logic", "真实 Yosys 保留参数化子模块");
+HdlNetlistChecks.Run(result, Check);
 var top = result.Modules.Single(module => module.IsTop);
 Check(top.Cells.Any(cell => HdlDiagramLayout.IsSequential(cell.Type)), "计数器综合为触发器");
 Check(result.Modules.SelectMany(module => module.Cells).Any(cell => cell.Type == "$and"), "与门来自真实网表");
@@ -116,6 +125,33 @@ Check(await service.IsCurrentAsync(result), "结果快照与工程一致");
 Check(Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(entry))) == before, "综合未改变用户源码");
 var flattened = await service.GenerateAsync(root, settings with { Flatten = true });
 Check(flattened.Modules.Length == 1 && flattened.Modules[0].Cells.Length > top.Cells.Length, "可展开子模块综合");
+await File.WriteAllTextAsync(entry, """
+module user_logic(input [7:0] a, b, output [7:0] y);
+  wire [7:0] unused_product = a * b;
+  assign y = a + b;
+endmodule
+""");
+var optimized = await service.GenerateAsync(root, settings);
+var preserved = await service.GenerateAsync(root, settings with { PreserveLogic = true });
+Check(optimized.Modules.Single(m => m.IsTop).Cells.All(c => c.Type != "$mul") &&
+    preserved.Modules.Single(m => m.IsTop).Cells.Any(c => c.Type == "$mul"), "保留优化前逻辑可定位无扇出乘法器");
+await File.WriteAllTextAsync(entry, """
+module user_logic(input clk, input [1023:0] a, b, output reg [1023:0] q);
+  genvar i;
+  generate for (i=0; i<1024; i=i+1) begin: lanes
+    always @(posedge clk) q[i] <= (a[i] ^ b[i]) & ~q[i];
+  end endgenerate
+endmodule
+""");
+var (large, prepared) = await service.GeneratePreviewAsync(root, settings, default, null, null);
+var layout = prepared.Single(m => m.ModuleName == large.TopModule);
+var largeModule = large.Modules.Single(m => m.IsTop);
+Check(largeModule.Cells.Length >= 3072 && layout.Nodes.Length == largeModule.Cells.Length + largeModule.Ports.Length &&
+    layout.Wires.Count(w => w.SourceNode == "port:clk") == 1024 &&
+    layout.Wires.Where(w => w.TargetNode == "port:q").Sum(w => w.Bits.Length) == 1024 &&
+    layout.Wires.All(w => w.Points.All(p => p.X >= 0 && p.X <= layout.Width && p.Y >= 0 && p.Y <= layout.Height)),
+    $"真实 Yosys 反馈阵列 {largeModule.Cells.Length} 单元、{layout.Wires.Length} 连线，时钟扇出与输出逐位完整");
+await File.WriteAllTextAsync(entry, source);
 var extraHeader = Path.Combine(root, "logic/new.vh");
 await File.WriteAllTextAsync(extraHeader, "// added header\n");
 Check(!await service.IsCurrentAsync(result), "新增依赖文件使旧图失效");
@@ -131,8 +167,10 @@ Check(blackbox.Modules.Any(module => module.IsBlackBox), "显式黑盒保留模�
 Directory.CreateDirectory(Path.Combine(root, "logic/common defs"));
 await File.WriteAllTextAsync(Path.Combine(root, "logic/common defs/flags.vh"), "`define FLAG 1'b1\n");
 await File.WriteAllTextAsync(entry, "`include \"flags.vh\"\nmodule user_logic(output y); assign y = `FLAG; endmodule\n");
-var spaced = await service.GenerateAsync(root, settings with { IncludeDirectories = ["logic/common defs"] });
+var spaced = await service.GenerateAsync(root, settings with { IncludeDirectories = ["logic", "logic/common defs"] });
 Check(spaced.Modules.Single(module => module.IsTop).Ports[0].Bits.SequenceEqual(new[] { "1" }), "带空格的包含目录真实解析成功");
+Check(File.ReadAllText(Path.Combine(Path.GetDirectoryName(result.NetlistPath)!, "source/logic/user_logic.v")) == source,
+    "后续预览不修改历史源码快照");
 await File.WriteAllTextAsync(entry, "module user_logic(input a, output y); assign y = missing_signal; endmodule\n");
 var warning = await service.GenerateAsync(root, settings);
 Check(warning.Warnings.Length > 0, "未驱动信号的原始警告可见");

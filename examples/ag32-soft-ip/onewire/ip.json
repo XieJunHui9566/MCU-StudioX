@@ -1,0 +1,166 @@
+{
+  "formatVersion": 3,
+  "id": "onewire",
+  "version": "1.0.0",
+  "title": "1-Wire 单总线",
+  "binding": "OneWire",
+  "parameters": [
+    {
+      "name": "MHZ",
+      "label": "系统时钟",
+      "minimum": 8,
+      "maximum": 255,
+      "defaultValue": 200
+    },
+    {
+      "name": "SAMPLE",
+      "label": "采样点",
+      "minimum": 12,
+      "maximum": 14,
+      "defaultValue": 14
+    },
+    {
+      "name": "POWER",
+      "label": "强上拉",
+      "minimum": 0,
+      "maximum": 1,
+      "defaultValue": 0
+    }
+  ],
+  "inputs": [
+    {
+      "name": "dq",
+      "width": 1
+    }
+  ],
+  "outputs": [
+    {
+      "name": "level",
+      "width": 1
+    },
+    {
+      "name": "present",
+      "width": 1
+    },
+    {
+      "name": "drive_low",
+      "width": 1
+    },
+    {
+      "name": "spu",
+      "width": 1
+    },
+    {
+      "name": "busy",
+      "width": 1
+    },
+    {
+      "name": "valid",
+      "width": 1
+    },
+    {
+      "name": "fault",
+      "width": 1
+    },
+    {
+      "name": "done",
+      "width": 1
+    }
+  ],
+  "windowBytes": 4,
+  "registers": [
+    {
+      "name": "data",
+      "width": 32,
+      "access": "RW",
+      "offset": 0,
+      "reset": 0,
+      "fields": [
+        {
+          "name": "data",
+          "lsb": 0,
+          "width": 8
+        },
+        {
+          "name": "power",
+          "lsb": 23,
+          "width": 1
+        },
+        {
+          "name": "present",
+          "lsb": 24,
+          "width": 1
+        },
+        {
+          "name": "rejected",
+          "lsb": 25,
+          "width": 1
+        },
+        {
+          "name": "level",
+          "lsb": 26,
+          "width": 1
+        },
+        {
+          "name": "absent",
+          "lsb": 27,
+          "width": 1
+        },
+        {
+          "name": "line_error",
+          "lsb": 28,
+          "width": 1
+        },
+        {
+          "name": "ready",
+          "lsb": 29,
+          "width": 1
+        },
+        {
+          "name": "valid",
+          "lsb": 30,
+          "width": 1
+        },
+        {
+          "name": "busy",
+          "lsb": 31,
+          "width": 1
+        }
+      ],
+      "writeFields": [
+        {
+          "name": "data",
+          "lsb": 0,
+          "width": 8
+        },
+        {
+          "name": "opcode",
+          "lsb": 8,
+          "width": 3
+        },
+        {
+          "name": "clear",
+          "lsb": 29,
+          "width": 1
+        },
+        {
+          "name": "ack",
+          "lsb": 30,
+          "width": 1
+        },
+        {
+          "name": "start",
+          "lsb": 31,
+          "width": 1
+        }
+      ]
+    }
+  ],
+  "resources": {
+    "lut": 149,
+    "m9k": 0,
+    "parameter": "POWER",
+    "lutPerUnit": 37,
+    "m9kPerUnit": 0
+  }
+}

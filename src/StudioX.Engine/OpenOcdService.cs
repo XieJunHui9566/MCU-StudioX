@@ -10,10 +10,41 @@ using StudioX.Packages;
 /// <summary>OpenOCD 单次下载会话；用户明确启动后才接触硬件。</summary>
 public sealed partial class OpenOcdService(ToolsetCatalog catalog)
 {
+    private const long MaximumImageBytes = 64 * 1024 * 1024;
     private readonly SemaphoreSlim gate = new(1, 1);
+    /// <summary>选型、工程、自动化共用。器件包显式提供的配置优先，空探针列表不由 IDE 补开。</summary>
+    public static DownloadConfiguration? ResolvePackConfiguration(string packId, DeviceDefinition device)
+    {
+        if (device.OpenOcd is not { } definition)
+        {
+            return DapTargetCatalog.Find(packId, device);
+        }
+        if (definition.Probes.Count == 0)
+        {
+            return null;
+        }
+        definition = definition with
+        {
+            Probes = definition.Probes.Select(p => p.Id == "cmsis-dap" ? p with { DisplayName = "DAP-Link (CMSIS-DAP)" } : p).ToArray()
+        };
+        var first = definition.Probes[0];
+        return Ag32ProbeConfiguration.Normalize(new(device, definition, new(first.Id, first.DefaultSpeedKhz)));
+    }
+
+    public static string UnavailableMessage(ProjectManifest project) => project.Kind == ProjectKind.CubeMx
+        ? Stm32DownloadCatalog.FindProfile(project.DeviceId) is null
+            ? CubeMxIdentity.DescribeTarget(project.DeviceId)
+            : $"无法确认当前 .ioc 与导入的 {project.DeviceId} 一致，已暂停下载和调试。请在「文件」中重新导入 CubeMX 工程。"
+        : $"{project.DeviceId}（{project.PackId} {project.PackVersion}）缺少匹配的 Flash 驱动或芯片身份校验配置，未连接烧录器。可编译后使用厂商工具下载。";
+
     public async Task<DownloadConfiguration?> ConfigurationAsync(string projectDirectory, CancellationToken token = default)
     {
         var project = await ProjectService.ReadAsync(projectDirectory, token);
+        return await ConfigurationAsync(projectDirectory, project, token);
+    }
+
+    private static async Task<DownloadConfiguration?> ConfigurationAsync(string projectDirectory, ProjectManifest project, CancellationToken token)
+    {
         if (project.Kind is ProjectKind.Zephyr or ProjectKind.MicroPython or ProjectKind.Arduino or ProjectKind.Pic)
         {
             return null;
@@ -26,24 +57,31 @@ public sealed partial class OpenOcdService(ToolsetCatalog catalog)
             {
                 return null;
             }
+            try
+            {
+                await CubeMxImportService.EnsureCurrentAsync(projectDirectory, project, token);
+            }
+            catch (Exception error) when (error is StudioXException or IOException or UnauthorizedAccessException)
+            {
+                // 外部工具可能正在替换 .ioc。仍允许打开、编辑和重新导入，健康检查显示具体诊断。
+                return null;
+            }
             configuration = imported;
         }
         else
         {
             var pack = await JsonStore.ReadAsync<PackManifest>(PathBoundary.Resolve(projectDirectory, "device/manifest.json"), token);
-            var packDevice = pack.Devices.Single(d => d.Id == project.DeviceId);
-            if (packDevice.OpenOcd is not { Probes.Count: > 0 } packDefinition)
+            if (pack.Id != project.PackId || pack.Version != project.PackVersion ||
+                pack.Devices.SingleOrDefault(d => d.Id == project.DeviceId) is not { } packDevice)
+            {
+                throw new StudioXException("DOWNLOAD_DEVICE", $"工程锁定的 {project.PackId} {project.PackVersion} / {project.DeviceId} 与器件清单不一致。");
+            }
+            if (ResolvePackConfiguration(pack.Id, packDevice) is not { } resolved)
             {
                 return null;
             }
-            // 保留包声明的兼容范围和协议，统一 DAP 在界面上的名称。
-            packDefinition = packDefinition with
-            {
-                Probes = packDefinition.Probes.Select(p => p.Id == "cmsis-dap" ? p with { DisplayName = "DAP-Link (CMSIS-DAP)" } : p).ToArray()
-            };
-            configuration = new(packDevice, packDefinition, new(packDefinition.Probes[0].Id, packDefinition.Probes[0].DefaultSpeedKhz));
+            configuration = resolved;
         }
-        configuration = Ag32ProbeConfiguration.Normalize(configuration);
         var device = configuration.Device;
         var definition = configuration.OpenOcd;
         if (device.ToolsetId != project.ToolsetId || device.ToolsetVersion != project.ToolsetVersion || device.CompilerId != project.CompilerId)
@@ -62,11 +100,12 @@ public sealed partial class OpenOcdService(ToolsetCatalog catalog)
 
     public async Task SaveOptionsAsync(string projectDirectory, DownloadOptions options, CancellationToken token = default)
     {
-        if ((await ProjectService.ReadAsync(projectDirectory, token)).Kind == ProjectKind.Zephyr)
+        var project = await ProjectService.ReadAsync(projectDirectory, token);
+        if (project.Kind == ProjectKind.Zephyr)
         {
             throw ZephyrProjectService.RuntimeUnavailable();
         }
-        var configuration = await ConfigurationAsync(projectDirectory, token) ?? throw Unsupported();
+        var configuration = await ConfigurationAsync(projectDirectory, project, token) ?? throw Unsupported(project);
         options = Ag32ProbeConfiguration.NormalizeOptions(configuration.Device, options);
         Validate(configuration.OpenOcd, options);
         await JsonStore.WriteAsync(PathBoundary.Resolve(projectDirectory, ".studiox/download.json"), options, token);
@@ -100,7 +139,7 @@ public sealed partial class OpenOcdService(ToolsetCatalog catalog)
         {
             throw ZephyrProjectService.RuntimeUnavailable();
         }
-        var configuration = await ConfigurationAsync(root, token) ?? throw Unsupported();
+        var configuration = await ConfigurationAsync(root, project, token) ?? throw Unsupported(project);
         options = Ag32ProbeConfiguration.NormalizeOptions(configuration.Device, options);
         Validate(configuration.OpenOcd, options);
         var device = configuration.Device;
@@ -123,19 +162,13 @@ public sealed partial class OpenOcdService(ToolsetCatalog catalog)
         {
             throw new StudioXException("DOWNLOAD_TARGET", "工程包含多个可执行固件目标，无法自动确定下载对象；请保留一个应用固件目标后重试。");
         }
-        if (project.CubeMx is { } cube)
+        if (project.Kind == ProjectKind.CubeMx)
         {
-            var ioc = await File.ReadAllLinesAsync(PathBoundary.Resolve(root, cube.IocFile), token);
-            var currentDevice = ioc.FirstOrDefault(line => line.StartsWith("Mcu.CPN=", StringComparison.Ordinal))?[8..]
-                ?? ioc.FirstOrDefault(line => line.StartsWith("Mcu.Name=", StringComparison.Ordinal))?[9..];
-            if (!string.Equals(currentDevice?.Trim(), project.DeviceId, StringComparison.OrdinalIgnoreCase))
-            {
-                throw new StudioXException("DOWNLOAD_DEVICE", "CubeMX 的芯片型号已改变，请重新导入工程后下载。");
-            }
+            await CubeMxImportService.EnsureCurrentAsync(root, project, token);
         }
         var source = receipt.Images[0];
         var sourceImage = PathBoundary.Resolve(root, source.RelativePath);
-        if (!File.Exists(sourceImage) || new FileInfo(sourceImage).Length > 64 * 1024 * 1024)
+        if (!File.Exists(sourceImage) || new FileInfo(sourceImage).Length > MaximumImageBytes)
         {
             throw new StudioXException("DOWNLOAD_IMAGE", "固件不存在或超过 64 MiB，请重新编译。");
         }
@@ -144,7 +177,11 @@ public sealed partial class OpenOcdService(ToolsetCatalog catalog)
         {
             throw new StudioXException("DOWNLOAD_CHANGED", "编译后的固件已被替换或修改，请重新编译后下载。");
         }
-        var imageByteCount = FirmwareImage.Validate(bytes, source.Format, device);
+        var imageByteCount = FirmwareImage.Validate(bytes, source.Format, device, out var dualBank);
+        if (project.Kind == ProjectKind.CubeMx)
+        {
+            configuration = CubeMxDeviceCatalog.BindImage(configuration, dualBank);
+        }
         if (project.PinMapping is null && project.Logic is null && Ag32DeviceCatalog.Find(device.Id) is { } profile)
         {
             _ = Ag32PinMappingTargetScript.RequireCompatible(root, profile, configuration.OpenOcd.TargetScript);
@@ -180,14 +217,49 @@ public sealed partial class OpenOcdService(ToolsetCatalog catalog)
             await File.WriteAllBytesAsync(mappingImage, mappingBytes, token);
             snapshots.Add(new(validated.Images[1], mappingImage, (ulong)mappingBytes.LongLength));
         }
+        var commandImage = validated.Configuration.RequiresPrivateImageDirectory(image) ? Path.GetFileName(image) : image;
         var arguments = snapshots.Count == 1
-            ? CreateArguments(root, validated.Configuration, options, validated.Tools, image, validated.Format)
+            ? CreateArguments(root, validated.Configuration, options, validated.Tools, commandImage, validated.Format)
             : CreatePinMappingArguments(root, validated.Configuration, options, validated.Tools, snapshots);
         return new(validated.Configuration, options, validated.Tools, validated.SourceImage, image, arguments, Path.Combine(session, "openocd.log"))
         {
             ImageByteCount = validated.ImageByteCount,
             Images = snapshots
         };
+    }
+
+    // 下载和调试只使用本次校验后的副本。工程快照与日志留在原位置，私有工作目录随进程会话释放。
+    internal static async Task<ToolWorkspace?> StageImageAsync(DownloadConfiguration configuration, string source,
+        string expectedSha256, CancellationToken token)
+    {
+        if (!configuration.RequiresPrivateImageDirectory(source))
+        {
+            return null;
+        }
+        token.ThrowIfCancellationRequested();
+        var workspace = new ToolWorkspace();
+        try
+        {
+            var path = PathBoundary.Resolve(workspace.DirectoryPath, Path.GetFileName(source));
+            await using var input = File.OpenRead(source);
+            await using var copy = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920, FileOptions.Asynchronous);
+            if (input.Length > MaximumImageBytes)
+            {
+                throw new StudioXException("DOWNLOAD_CHANGED", "固件快照超过 64 MiB，请重新编译。");
+            }
+            await input.CopyToAsync(copy, token);
+            copy.Position = 0;
+            if (!Convert.ToHexString(await SHA256.HashDataAsync(copy, token)).Equals(expectedSha256, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new StudioXException("DOWNLOAD_CHANGED", "固件快照内容已变化，请重新编译。");
+            }
+            return workspace;
+        }
+        catch
+        {
+            workspace.Dispose();
+            throw;
+        }
     }
 
     public Task<DownloadReport> DownloadAsync(string projectDirectory, DownloadOptions options, IProgress<string>? output = null, CancellationToken token = default)
@@ -230,16 +302,24 @@ public sealed partial class OpenOcdService(ToolsetCatalog catalog)
             }
             try
             {
-                var result = await new ProcessRunner().RunAsync(new(prepared.Tools.Tool("openocd"), prepared.Arguments, root, TimeSpan.FromMinutes(5),
-                    ToolsetEnvironment.Create(prepared.Tools), RemoveEnvironment: ToolsetEnvironment.AmbientVariables, Output: capture), token);
+                using var workspace = await StageImageAsync(prepared.Configuration, prepared.Image, prepared.Images[0].Preview.Sha256, token);
+                var workingDirectory = workspace?.DirectoryPath ?? prepared.Configuration.OpenOcdWorkingDirectory(root);
+                var result = await new ProcessRunner().RunAsync(new(prepared.Tools.Tool("openocd"), prepared.Arguments, workingDirectory, TimeSpan.FromMinutes(5),
+                    ToolsetEnvironment.Create(prepared.Tools), RemoveEnvironment: ToolsetEnvironment.AmbientVariables, Output: capture)
+                {
+                    RequiresDeviceAccess = true
+                }, token);
                 capture.Report($"\nexit={result.ExitCode}, timeout={result.TimedOut}, truncated={result.OutputTruncated}\n");
                 if (OpenOcdDownloadDiagnostics.CanRetryConnection(prepared, result))
                 {
                     capture.Report("\n连接阶段失败，尚未开始写入；等待 USB 释放后按相同序列号、速度和映像重连一次。\n");
                     await Task.Delay(750, token);
                     // 只重试已退出的连接失败，不循环下载；取消、超时和写入阶段均不能到达这里。
-                    result = await new ProcessRunner().RunAsync(new(prepared.Tools.Tool("openocd"), prepared.Arguments, root, TimeSpan.FromMinutes(5),
-                        ToolsetEnvironment.Create(prepared.Tools), RemoveEnvironment: ToolsetEnvironment.AmbientVariables, Output: capture), token);
+                    result = await new ProcessRunner().RunAsync(new(prepared.Tools.Tool("openocd"), prepared.Arguments, workingDirectory, TimeSpan.FromMinutes(5),
+                        ToolsetEnvironment.Create(prepared.Tools), RemoveEnvironment: ToolsetEnvironment.AmbientVariables, Output: capture)
+                    {
+                        RequiresDeviceAccess = true
+                    }, token);
                     capture.Report($"\n重连结果：exit={result.ExitCode}, timeout={result.TimedOut}, truncated={result.OutputTruncated}\n");
                 }
                 var success = result.Success && (result.StandardOutput + result.StandardError).Contains("STUDIOX_DOWNLOAD_VERIFIED", StringComparison.Ordinal);
@@ -382,7 +462,7 @@ public sealed partial class OpenOcdService(ToolsetCatalog catalog)
 
     private static string TclString(string text) => "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("$", "\\$").Replace("[", "\\[").Replace("]", "\\]") + "\"";
 
-    private static StudioXException Unsupported() => new("DOWNLOAD_UNSUPPORTED", "当前器件尚无匹配的下载配置；器件包需提供 OpenOCD 配置，CubeMX 当前支持目录中的 STM32F1/F4 型号。");
+    private static StudioXException Unsupported(ProjectManifest project) => new("DOWNLOAD_UNSUPPORTED", UnavailableMessage(project));
     private sealed class DownloadOutput(StringBuilder log, IProgress<string>? forward) : IProgress<string>
     {
         public void Report(string value)

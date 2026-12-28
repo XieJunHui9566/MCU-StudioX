@@ -8,7 +8,7 @@ PIC 按准确型号的片上资源开放 PICkit3/MDB。启动时先构建调试�
 
 新增「调试 → OpenOCD 变量绘图」：复用当前调试会话读取 SRAM 全局变量并绘制波形，无需串口输出。操作、采样约束和离线验证范围见 [OpenOCD 绘图](OPENOCD-PLOT.md)。
 
-工具栏「调试」按钮直接启动实机调试，当前接入器件目录内 STM32F1 / STM32F4 共 23 个子系列、244 个基础型号，使用 ST-Link 或 DAP-Link (CMSIS-DAP) / SWD、内置 OpenOCD 与 ARM GDB。器件包新建工程和 CubeMX CMake 导入工程共用该能力；HAL、SPL 及各自的 FreeRTOS 模板均可使用源码调试。寄存器、栈帧和变量在连接后从目标读取。开发用离线模拟保留在命令行验证入口中，界面明确标明「未连接芯片」。
+工具栏「调试」使用 ST-Link 或 DAP-Link (CMSIS-DAP) / SWD、内置 OpenOCD 与 ARM GDB。STM32F1 / STM32F4 的 23 个子系列、244 个基础型号可用于器件包工程和 CubeMX CMake 导入工程。CubeMX 导入另有 [15 个系列的扩展目录](CUBEMX_IMPORT.md#器件识别与硬件入口)，按具体型号、内核、浮点能力和存储布局匹配 Cortex-M0、M0+、M3、M4、M7、M33。寄存器、栈帧和变量在连接后从目标读取。SCB 故障现场采集仅对 M3、M4、M7 开放。
 
 **STM32 实板验收目前仅覆盖 F407；其他 STM32 型号通过配置和协议离线检查，待有板后补充实测。** 完整覆盖与验证记录见 STM32 调试扩展验收（本地记录）。未收录型号不会凭 STM32 前缀自动放行，架构或 Flash/RAM 布局与目录不匹配也会在启动前拒绝。
 
@@ -26,7 +26,7 @@ AG32VF303CCT6 当前使用 `studiox.preview.ag32vf303 0.1.3` 包，可选 **DAP-
 
 附加校验禁用 OpenOCD 的 RAM 工作区，使用主机读回比较，避免校验算法覆盖正在运行程序的全局变量。参见 [OpenOCD 工作区配置](https://openocd.org/doc/html/CPU-Configuration.html)。
 
-1. 打开支持调试的工程，选择对应烧录器：STM32F1/F4 使用 ST-Link 或 DAP-Link (CMSIS-DAP)，CH32V203 / V307 使用 WCH-Link / WCH-LinkE，AG32 使用 DAP-Link（CMSIS-DAP）或 J-Link（V9 及以上）。调试与下载使用同一份工程设置，速度和序列号在工具栏设置中修改；更换烧录器清除旧序列号并恢复新烧录器的默认速度。编译需要包含调试信息。
+1. 打开支持调试的工程，选择对应烧录器。目录内 STM32 使用 ST-Link 或 DAP-Link (CMSIS-DAP)，CH32V203 / V307 使用 WCH-Link / WCH-LinkE，AG32 使用 DAP-Link（CMSIS-DAP）或 J-Link（V9 及以上）。调试与下载使用同一份工程设置，速度和序列号在工具栏设置中修改。更换烧录器清除旧序列号并恢复新烧录器的默认速度。编译需要包含调试信息。
 2. 使用「下载」按钮把当前工程写入板卡。**调试按钮自身不下载或擦除固件**；它先做增量编译，再连接并暂停目标，检查器件和板上程序是否与当前 ELF 一致。不一致时退出并提示先下载。
 3. 点击「调试」或 Ctrl+F5，连接成功后使用断点、运行、暂停、单步、调用栈、变量、只读内存与反汇编窗口。初次连接停在板上程序当前执行位置；如需从头执行，设置 main 内断点，再点「复位」「运行」。
 4. 点击「结束」会移除调试器断点、分离目标、退出 GDB，并等待 OpenOCD 确认目标恢复运行，再释放 OpenOCD 和探针。如果清理或恢复运行无法确认，会明确报错，不显示成功结束。
@@ -36,6 +36,14 @@ DAP 使用内置 `interface/cmsis-dap.cfg`，保留 OpenOCD 的自动后端选�
 工程内源码/头文件/构建脚本的摘要及 ELF 摘要写入构建凭据，调试启动前核对；会话使用独立 ELF 快照。当前摘要不覆盖工程外引用文件，请先重新编译外部依赖。板上校验只读取装载映像，不修改 Flash、OTP 或选项字节。日志位于工程 `.build/download-*/debug-session.log`。
 
 下载和调试通过用户级文件锁互斥，同一时间只允许一个 StudioX 探针会话。调试端口动态分配且只绑定回环地址；只连接本次 OpenOCD 明确报告已监听的端口。会话进程加入 Windows Job Object，IDE 异常退出时回收子进程。异常断线仍可能使目标暂停，界面不会声称芯片已恢复；重新连接后可复位或运行。
+
+### STM32F103 与 ST-Link
+
+器件包和 CubeMX 工程共用已核对的 F103 调试配置。ST-Link 调试按配置速度和随包 F1 脚本初始值 1000 kHz 的较小者运行，避免下载默认值覆盖初始速度。下载配置和序列号保持不变。中文路径下，器件包调试使用相对工程目录的 ELF 快照和目标脚本，CubeMX 仍使用独立会话目录。
+
+默认使用 ST-Link 直连接口。若 OpenOCD 明确报告固件只支持 HLA，可在连接窗口选择旧版兼容模式并重新连接。该模式仅作用于本次调试，退出时仍检查恢复运行。连接失败不会自动重试、复位、修改芯片标识或跳过固件校验。[OpenOCD 的 ST-Link 接口说明](https://openocd.org/doc/html/Debug-Adapter-Configuration.html)列出了固件限制。只有用户明确选择并接好 NRST 时才使用[复位连接](https://openocd.org/doc/html/Reset-Configuration.html)。
+
+离线验证入口为 `StudioX.DebugValidation --f103-stlink <runtime> <new-output>` 和 `--stm32-unicode <F103.mcupack> <runtime> <new-output>`。前者检查目录中所有 F103 的两套连接参数，再以 C8T6 为例用随包 OpenOCD 的 noinit 检查两个驱动、模拟身份和容量读数及 HLA 退出事件。后者编译原生中文 HAL 工程，用本地 GDB 加载符号并绑定断点，再以配置阶段就终止的脚本验证错误管道。两者都不连接实板。调试窗口可用 `--preview-ui-style <new-output> f103-stlink` 单独检查默认选项和手动重试。
 
 实机验收应通过 IDE 界面实际执行，不以命令行连接成功代替：断点命中、单步、变量/寄存器、条件与临时/日志断点，以及不重新上电的「结束 → 下载 → 再连接」。验收记录与当前通过项另存，不把未验证项计为通过。
 

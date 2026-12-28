@@ -65,10 +65,17 @@ internal static class CacheChecks
                 events.Clear();
             }
         }
-        await Resolve();
+        var first = await Resolve();
         Check(Full() && !Cached(), "first resolve verifies all content");
-        await Resolve();
+        first.Manifest.Executables.Clear();
+        first.Manifest.Sha256.Clear();
+        first.Manifest.ResourceDirectories!.Clear();
+        var second = await Resolve();
         Check(Cached() && !Full(), "unchanged resolve reuses successful result");
+        Check(second.Manifest.Executables.Count == roles.Count && second.Manifest.Sha256.Count == contents.Count &&
+            second.Manifest.ResourceDirectories!["openocdScripts"] == "support", "caller cannot change verified manifest");
+        second.Manifest.Sha256.Clear();
+        Check((await Resolve()).Manifest.Sha256.Count == contents.Count, "cache hits return independent dictionaries");
         Directory.SetLastWriteTimeUtc(Path.Combine(tree, "support"), DateTime.UtcNow.AddMinutes(-1));
         await Resolve();
         Check(Cached() && !Full(), "directory timestamp change does not invalidate verified files");
@@ -100,6 +107,7 @@ internal static class CacheChecks
         events.Clear();
         var extra = Path.Combine(tree, "unexpected.dll");
         await File.WriteAllTextAsync(extra, "extra");
+        File.SetAttributes(extra, File.GetAttributes(extra) | FileAttributes.Hidden);
         try
         {
             await Resolve();
@@ -108,7 +116,7 @@ internal static class CacheChecks
         catch (StudioXException error) when (error.Code == "TOOL_HASH")
         {
             Check(error.Message.Contains("unexpected.dll", StringComparison.Ordinal) && error.Message.Contains("test.tools / 1.0.0", StringComparison.Ordinal),
-                "unexpected-file failure identifies the component and offending path");
+                "hidden unexpected file identifies the component and offending path");
         }
         File.Move(extra, Path.Combine(root, "unexpected.dll.saved"));
         await Resolve();
@@ -133,8 +141,11 @@ internal static class CacheChecks
         await Resolve();
         events.Clear();
 
-        var environmentA = ToolsetEnvironment.Create(await Resolve());
-        var environmentB = ToolsetEnvironment.Create(await Resolve());
+        var options = ToolsetEnvironment.Create(await Resolve());
+        using var workspaceA = new ToolWorkspace();
+        using var workspaceB = new ToolWorkspace();
+        var environmentA = ToolProcessEnvironment.Create(workspaceA, Environment.ProcessPath!, options);
+        var environmentB = ToolProcessEnvironment.Create(workspaceB, Environment.ProcessPath!, options);
         Check(environmentA["PYTHONDONTWRITEBYTECODE"] == "1" && environmentA["PYTHONPYCACHEPREFIX"] != environmentB["PYTHONPYCACHEPREFIX"]
             && !Path.GetFullPath(environmentA["PYTHONPYCACHEPREFIX"]).StartsWith(tree + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase),
             "bundled processes isolate Python cache outside toolset");

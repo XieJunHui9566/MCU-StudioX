@@ -3,6 +3,7 @@ namespace StudioX.Application.Mcp;
 using System.ComponentModel;
 using System.Text.Json;
 using ModelContextProtocol.Server;
+using StudioX.Engine;
 using StudioX.Packages;
 
 /// <summary>查询已安装器件包的准确型号、模板及来源。</summary>
@@ -80,6 +81,7 @@ internal sealed class DeviceCatalogMcpTools(McpSessionContext context) : StudioX
         }
         var pack = await PackRepository.VerifyAsync(lookup.Pack!, cancellationToken).ConfigureAwait(false);
         var device = pack.Manifest.Devices.Single(item => item.Id.Equals(deviceId.Trim(), StringComparison.OrdinalIgnoreCase));
+        var download = OpenOcdService.ResolvePackConfiguration(pack.Manifest.Id, device);
         return JsonSerializer.Serialize(new
         {
             id = device.Id,
@@ -91,7 +93,7 @@ internal sealed class DeviceCatalogMcpTools(McpSessionContext context) : StudioX
                 flashBytes = device.FlashBytes,
                 ramOrigin = $"0x{device.RamOrigin:X8}",
                 ramBytes = device.RamBytes,
-                applicationFlashBytes = device.OpenOcd?.ApplicationFlashBytes
+                applicationFlashBytes = download?.OpenOcd.ApplicationFlashBytes
             },
             toolset = new
             {
@@ -104,7 +106,8 @@ internal sealed class DeviceCatalogMcpTools(McpSessionContext context) : StudioX
             defines = device.Defines.Take(60).ToArray(),
             omittedDefines = Math.Max(0, device.Defines.Count - 60),
             templates = device.Templates.Select(item => new { item.Id, item.DisplayName }).ToArray(),
-            probes = device.OpenOcd?.Probes.Select(item => new
+            downloadSource = download is null ? null : device.OpenOcd is null ? "ide-catalog" : "pack",
+            probes = download?.OpenOcd.Probes.Select(item => new
             {
                 item.Id,
                 item.DisplayName,

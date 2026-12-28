@@ -26,8 +26,7 @@ public sealed partial class ProjectHealthService(ToolsetCatalog catalog, BuildSe
         {
             root = Path.GetFullPath(directory);
             progress?.Report("核对工程清单…");
-            _ = await ReadLimitedAsync(PathBoundary.Resolve(root, ".studiox/project.json"), 1024 * 1024, token);
-            project = await ProjectService.ReadAsync(root, token);
+            project = await ProjectService.ReadForInspectionAsync(root, token);
             checks.Add(new("HEALTH_PROJECT", "工程身份与格式", HealthState.Passed,
                 $"{project.Name} · {project.Kind} · {project.DeviceId}\n器件包：{project.PackId} / {project.PackVersion}\n模板：{project.TemplateId}", "project-open"));
         }
@@ -183,6 +182,39 @@ public sealed partial class ProjectHealthService(ToolsetCatalog catalog, BuildSe
                     : "Zephyr 当前为实验工程支持，尚未开放本 IDE 的原生固件构建入口。", project.Kind == ProjectKind.MicroPython ? "micropython" : "build"));
             return Report();
         }
+        if (project.CubeMx is { } cube)
+        {
+            await CheckAsync("HEALTH_CUBEMX", "CubeMX 器件与生成配置", "project-open", HealthAction.None, async () =>
+            {
+                var identity = await CubeMxImportService.EnsureCurrentAsync(root, project, token);
+                if (identity.KeepUserCode != true)
+                {
+                    checks.Add(new("HEALTH_CUBEMX_KEEP", "CubeMX 用户代码保留选项", HealthState.Warning,
+                        "未确认启用 Keep User Code。重新生成前请备份，在 CubeMX 中启用保留用户代码，并核对 USER CODE 标记。", "project-open"));
+                }
+                foreach (var file in new[] { cube.ToolchainFile, "cmake/stm32cubemx/CMakeLists.txt" })
+                {
+                    if (!File.Exists(PathBoundary.Resolve(root, file)))
+                    {
+                        throw new StudioXException("CUBEMX_LAYOUT", $"缺少 {file}。请在 CubeMX 选择 CMake 并完成代码生成。");
+                    }
+                }
+                return $"{identity.IocFile} · {identity.Device} · " + CubeMxIdentity.DescribeTarget(identity.Device);
+            });
+            var files = new ProjectFileService();
+            try
+            {
+                if (files.FileExists(root, Editing.CubeMxSourceProtection.MainPath) &&
+                    Editing.CubeMxSourceProtection.Warning(await files.ReadAsync(root, Editing.CubeMxSourceProtection.MainPath, token)) is { } warning)
+                {
+                    checks.Add(new("HEALTH_CUBEMX_LOOP", "CubeMX 主循环覆盖风险", HealthState.Warning, warning, "project-open"));
+                }
+            }
+            catch (Exception error) when (error is StudioXException or IOException or UnauthorizedAccessException)
+            {
+                checks.Add(new("HEALTH_CUBEMX_LOOP", "无法核对 CubeMX 主循环", HealthState.Warning, error.Message, "project-open"));
+            }
+        }
         await CheckAsync("HEALTH_CMAKE", "工程构建入口", "project-layout", HealthAction.CMake, async () =>
         {
             var cmake = PathBoundary.Resolve(root, "CMakeLists.txt");
@@ -330,24 +362,6 @@ public sealed partial class ProjectHealthService(ToolsetCatalog catalog, BuildSe
     private static HealthCheck Failure(string code, string title, string help, HealthAction action, Exception error, string? id = null, string? version = null)
         => new(error is StudioXException studio ? studio.Code : code, title, HealthState.Error, error.Message,
             help, action, error.ToString(), id, version);
-    private static async Task<byte[]> ReadLimitedAsync(string path, long limit, CancellationToken token)
-    {
-        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 131072, true);
-        if (stream.Length > limit)
-        {
-            throw new StudioXException("HEALTH_FILE_SIZE", "检查文件过大，未加载：" + path);
-        }
-        using var output = new MemoryStream();
-        var buffer = new byte[131072];
-        int count;
-        while ((count = await stream.ReadAsync(buffer, token)) > 0)
-        {
-            if (output.Length + count > limit)
-            {
-                throw new StudioXException("HEALTH_FILE_SIZE", "检查期间文件变大，未继续加载：" + path);
-            }
-            output.Write(buffer, 0, count);
-        }
-        return output.ToArray();
-    }
+    private static Task<byte[]> ReadLimitedAsync(string path, long limit, CancellationToken token)
+        => BoundedFile.ReadAllBytesAsync(path, limit, "HEALTH_FILE_SIZE", token);
 }

@@ -1,0 +1,26 @@
+{
+  "formatVersion": 3,
+  "id": "interlock",
+  "version": "1.0.0",
+  "title": "双路互锁与故障保持",
+  "parameters": [
+    { "name": "DEAD", "label": "换向全关断拍数", "minimum": 1, "maximum": 63, "defaultValue": 4 }
+  ],
+  "inputs": [
+    { "name": "stop0", "width": 1 },
+    { "name": "stop1", "width": 1 },
+    { "name": "stop2", "width": 1 },
+    { "name": "stop3", "width": 1 },
+    { "name": "req_a", "width": 1 },
+    { "name": "req_b", "width": 1 },
+    { "name": "rearm", "width": 1 }
+  ],
+  "outputs": [
+    { "name": "drive_a", "width": 1 },
+    { "name": "drive_b", "width": 1 },
+    { "name": "fault", "width": 1 }
+  ],
+  "registers": [],
+  "windowBytes": 0,
+  "resources": { "lut": 36, "m9k": 0, "parameter": null, "lutPerUnit": 0, "m9kPerUnit": 0 }
+}

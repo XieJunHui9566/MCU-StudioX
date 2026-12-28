@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using StudioX.Application;
 using StudioX.Application.Editing;
+using StudioX.Engine;
 
 public partial class MainWindow
 {
@@ -113,6 +114,21 @@ public partial class MainWindow
                 RemapProjectDocuments(change.PreviousPath!, change.Path);
             }
             var needsReview = false;
+            string? cubeNotice = null;
+            if (currentProjectManifest is { Kind: ProjectKind.CubeMx } cube && (batch.RequiresRescan ||
+                batch.Changes.Any(change => change.Path.EndsWith(".ioc", StringComparison.OrdinalIgnoreCase) ||
+                    change.PreviousPath?.EndsWith(".ioc", StringComparison.OrdinalIgnoreCase) == true)))
+            {
+                var configuration = await services.Downloads.ConfigurationAsync(batch.Directory, token);
+                if (!Current())
+                {
+                    return false;
+                }
+                ApplyDownloadConfiguration(configuration);
+                cubeNotice = configuration is null ? OpenOcdService.UnavailableMessage(cube)
+                    : "CubeMX 配置已变化。请等代码生成结束后重新编译。";
+                Log(cubeNotice);
+            }
             bool BuildInput(string path) => !path.StartsWith(".build/", StringComparison.OrdinalIgnoreCase) && ProjectChangePolicy.IsBuildInput(path);
             var invalidateBuild = batch.RequiresRescan || batch.Changes.Any(change => BuildInput(change.Path) && FindEditor(change.Path) is null ||
                 change.PreviousPath is { } previous && BuildInput(previous));
@@ -136,6 +152,21 @@ public partial class MainWindow
                         disk.DiskHash != editor.Source.DiskHash && BuildInput(path))
                     {
                         invalidateBuild = true;
+                        if (currentProjectManifest?.Kind == ProjectKind.CubeMx && CubeMxSourceProtection.IsGeneratedSource(editor.Source))
+                        {
+                            // 保存磁盘同步前的基线。脏缓冲区仍由 EditorSynchronizer 保留，绝不自动合并。
+                            var previous = editor.Source;
+                            await ProtectCubeMxSourceAsync(batch.Directory, previous, "CubeMX 外部更新前", token);
+                            if (!Current() || !editorDocuments.Contains(editor) || editor.Source != previous)
+                            {
+                                continue;
+                            }
+                            if (CubeMxSourceProtection.Warning(previous) is not null && CubeMxSourceProtection.Warning(disk) is null)
+                            {
+                                cubeNotice = "CubeMX 主循环的非保留区已变化，请核对 main.c。可通过「编辑 → 本地历史」查看更新前的代码。";
+                                Log(cubeNotice);
+                            }
+                        }
                     }
                     if (editorDocuments.Contains(editor) && editor.Source.RelativePath == path)
                     {
@@ -216,6 +247,10 @@ public partial class MainWindow
                 if (needsReview)
                 {
                     Status.Text = "工程文件已变化；未保存、已删除或无法读取的文档内容已保留，请核对带标记的标签。";
+                }
+                else if (cubeNotice is not null)
+                {
+                    Status.Text = cubeNotice;
                 }
                 else if (batch.Changes.Any(change => Path.GetFileName(change.Path).Equals("CMakeLists.txt", StringComparison.OrdinalIgnoreCase) ||
                     Path.GetExtension(change.Path).Equals(".cmake", StringComparison.OrdinalIgnoreCase)))

@@ -8,8 +8,20 @@ using StudioX.Foundation;
 internal sealed record EspressifAnalysisProfile(string Target, string HeaderRoot, string[] Flags, string Description, ResolvedToolset Tools)
 {
     private readonly CompilationResponseFiles responses = new();
+    private readonly Dictionary<string, string> includePaths = new(StringComparer.Ordinal);
     internal string[] ResponsePaths => responses.Paths;
-    internal bool ResponseInputsUnchanged => responses.Unchanged;
+    internal bool InputsUnchanged(CancellationToken token)
+    {
+        foreach (var (absolute, normalized) in includePaths)
+        {
+            token.ThrowIfCancellationRequested();
+            if (EspressifPathIdentity.NormalizePath(absolute).Replace('\\', '/') != normalized)
+            {
+                return false;
+            }
+        }
+        return responses.Unchanged;
+    }
     // 语言提示只需要入口元数据；跳过大型发行哈希表，完整校验仍由工具目录服务负责。
     private sealed record AnalysisTools(int FormatVersion, string Id, string Version, string Host, string CompilerId,
         Dictionary<string, string> Executables, string? Purpose, Dictionary<string, string>? ComponentVersions,
@@ -138,7 +150,19 @@ internal sealed record EspressifAnalysisProfile(string Target, string HeaderRoot
         return translated.ToArray();
     }
 
-    private static string Normalize(string value, string directory) =>
-        EspressifPathIdentity.NormalizePath(Path.GetFullPath(value, directory)).Replace('\\', '/');
-
+    private string Normalize(string value, string directory)
+    {
+        // 同一轮 SDK 加载中的翻译单元通常共用数十个 -I。以绝对路径区分不同工作目录的同名相对参数。
+        var absolute = Path.GetFullPath(value, directory);
+        if (includePaths.TryGetValue(absolute, out var saved))
+        {
+            return saved;
+        }
+        var normalized = EspressifPathIdentity.NormalizePath(absolute).Replace('\\', '/');
+        if (includePaths.Count < 4096)
+        {
+            includePaths.Add(absolute, normalized);
+        }
+        return normalized;
+    }
 }

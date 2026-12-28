@@ -1,4 +1,5 @@
 using StudioX.Application;
+using StudioX.Engine;
 using StudioX.Foundation;
 
 internal static class BoundaryChecks
@@ -31,7 +32,7 @@ internal static class BoundaryChecks
             file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/custom_target.bin" "CUSTOM_IMAGE")
             """;
         await File.WriteAllTextAsync(Path.Combine(root, "CMakeLists.txt"), cmake);
-        await File.WriteAllTextAsync(Path.Combine(root, "main.c"), "int main(void) { for (;;) {} }\n");
+        await File.WriteAllTextAsync(Path.Combine(root, "main.c"), "int main(void) { while (1) {} }\n");
         await using var services = new WorkbenchService(runtime, Path.Combine(root, "user-data"));
         async Task Reject(string code, Func<Task> action)
         {
@@ -48,9 +49,9 @@ internal static class BoundaryChecks
         {
             await services.CubeMx.InspectAsync(Path.Combine(root, "missing"));
         });
-        await Reject("CUBEMX_PATH", async () =>
+        await Reject("CUBEMX_LAYOUT", async () =>
         {
-            await services.CubeMx.InspectAsync(Path.Combine(root, "中文"));
+            await services.CubeMx.InspectAsync(Path.Combine(root, "缺少工程文件"));
         });
         await Reject("CUBEMX_PRESET", async () =>
         {
@@ -133,7 +134,47 @@ internal static class BoundaryChecks
         {
             throw new InvalidOperationException("Migration disabled incremental builds: " + incremental.Log);
         }
-        await File.WriteAllTextAsync(Path.Combine(root, "result.txt"), "PASS: invalid layout/preset/Unicode path rejection; canceled import leaves no metadata; no-presets Release; configure-only; actual custom target; preserve custom BIN; missing HEX generated separately; failed CMake retains raw diagnostic and exit code; failed cache recovery; legacy Windows cache migration; incremental build preserved.\n");
+        // 与英文目录使用相同的源码和脚本，检查中文路径下的增量构建、转换和失败失效。
+        var unicode = Path.Combine(root, "中文 工程");
+        Directory.CreateDirectory(Path.Combine(unicode, "cmake/stm32cubemx"));
+        foreach (var file in new[] { "Boundary.ioc", "CMakeLists.txt", "main.c", "cmake/gcc-arm-none-eabi.cmake", "cmake/stm32cubemx/CMakeLists.txt" })
+
+        {
+            File.Copy(Path.Combine(root, file), Path.Combine(unicode, file));
+        }
+        var project = await services.CubeMx.ImportAsync(unicode, buildType: "Release");
+        if (project != await ProjectService.ReadAsync(unicode))
+
+        {
+            throw new InvalidOperationException("Could not reopen the Unicode project.");
+        }
+        var initial = await services.Builds.BuildAsync(unicode);
+        var hex = Path.Combine(unicode, ".build", "studiox-artifacts", "custom_target.hex");
+        if (!initial.Success || !initial.Artifacts.Contains(hex) || !File.Exists(hex) ||
+            !File.ReadLines(hex).First().StartsWith(':') ||
+            await File.ReadAllTextAsync(Path.Combine(unicode, ".build/custom_target.bin")) != "CUSTOM_IMAGE")
+
+        {
+            throw new InvalidOperationException("Unicode path conversion lost custom BIN or generated HEX. " + initial.Log);
+        }
+        var unchanged = await services.Builds.BuildAsync(unicode);
+        if (!unchanged.Success || !unchanged.Log.Contains("ninja: no work to do", StringComparison.Ordinal))
+
+        {
+            throw new InvalidOperationException("Unicode path disabled incremental builds. " + unchanged.Log);
+        }
+        var options = (await services.Downloads.ConfigurationAsync(unicode))!.Options;
+        await File.AppendAllTextAsync(Path.Combine(unicode, "main.c"), "\n#error STUDIOX_EXPECTED_SOURCE_ERROR\n");
+        await Reject("DOWNLOAD_BUILD", () => services.Downloads.PreviewAsync(unicode, options));
+        var broken = await services.Builds.BuildAsync(unicode);
+        if (broken.Success || File.Exists(Path.Combine(unicode, ".build/studiox-build-receipt.json")) ||
+            !broken.Log.Contains("STUDIOX_EXPECTED_SOURCE_ERROR", StringComparison.Ordinal))
+
+        {
+            throw new InvalidOperationException("Failed Unicode build lost diagnostics or retained its receipt. " + broken.Log);
+        }
+        await Reject("DOWNLOAD_BUILD", () => services.Downloads.PreviewAsync(unicode, options));
+        await File.WriteAllTextAsync(Path.Combine(root, "result.txt"), "PASS: invalid layout/preset rejection; canceled import leaves no metadata; no-presets Release; configure-only; actual custom target; preserve custom BIN; missing HEX generated separately; failed CMake retains raw diagnostic and exit code; failed cache recovery; legacy Windows cache migration; incremental build preserved; Chinese path with spaces, reopen, conversion, incremental build and stale download rejection.\n");
         Console.WriteLine(await File.ReadAllTextAsync(Path.Combine(root, "result.txt")));
         return 0;
     }

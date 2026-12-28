@@ -110,7 +110,7 @@
             Margin="0,0,6,0" />
           <TextBlock
             Text="构建分析器"
-            FontSize="12" />
+            FontSize="{DynamicResource WorkbenchDetailSize}" />
         </StackPanel>
       </Expander.Header>
       <ScrollViewer
@@ -128,7 +128,7 @@
                   <TextBlock
                     Text="{Binding Title}"
                     TextTrimming="CharacterEllipsis"
-                    FontSize="11"
+                    FontSize="{DynamicResource WorkbenchCaptionSize}"
                     ToolTip="{Binding Description}"
                     Margin="0,0,0,7" />
                   <ItemsControl
@@ -149,17 +149,18 @@
                             <ColumnDefinition
                               Width="*" />
                             <ColumnDefinition
-                              Width="84" />
+                              Width="Auto"
+                              MinWidth="84" />
                           </Grid.ColumnDefinitions>
                           <TextBlock
                             Text="{Binding Name}"
                             TextTrimming="CharacterEllipsis"
-                            FontSize="11"
+                            FontSize="{DynamicResource WorkbenchCaptionSize}"
                             VerticalAlignment="Center"
                             Margin="0,0,5,0" />
                           <Grid
                             Grid.Column="1"
-                            Height="18">
+                            MinHeight="18">
                             <ProgressBar
                               Minimum="0"
                               Maximum="100"
@@ -192,7 +193,7 @@
                             </ProgressBar>
                             <TextBlock
                               Text="{Binding Percentage}"
-                              FontSize="10"
+                              FontSize="{DynamicResource WorkbenchCaptionSize}"
                               HorizontalAlignment="Center"
                               VerticalAlignment="Center" />
                           </Grid>
@@ -200,8 +201,9 @@
                             Grid.Row="1"
                             Grid.ColumnSpan="2"
                             Text="{Binding SizeText}"
+                            TextWrapping="Wrap"
                             Foreground="{DynamicResource Muted}"
-                            FontSize="10"
+                            FontSize="{DynamicResource WorkbenchCaptionSize}"
                             Margin="0,3,0,0"
                             TextTrimming="CharacterEllipsis" />
                         </Grid>
@@ -215,7 +217,7 @@
                     Visibility="{Binding DetailsVisibility}"
                     Template="{StaticResource MemoryExpanderTemplate}"
                     Foreground="{DynamicResource Muted}"
-                    FontSize="10"
+                    FontSize="{DynamicResource WorkbenchCaptionSize}"
                     HorizontalContentAlignment="Stretch"
                     Margin="0,0,0,5">
                     <ItemsControl
@@ -227,7 +229,7 @@
                   <TextBlock
                     Text="{Binding Diagnostic}"
                     Foreground="{DynamicResource Muted}"
-                    FontSize="11"
+                    FontSize="{DynamicResource WorkbenchCaptionSize}"
                     TextWrapping="Wrap">
                     <TextBlock.Style>
                       <Style
@@ -252,7 +254,7 @@
             x:Name="AnalysisStatus"
             Text="尚未构建"
             Foreground="{DynamicResource Muted}"
-            FontSize="10"
+            FontSize="{DynamicResource WorkbenchCaptionSize}"
             TextWrapping="Wrap"
             ToolTip="容量来自链接后的 MEMORY 表；占用含数据、堆栈预留和段内对齐，独立段间空洞不计入。不是运行时峰值；修改代码后需重新编译。" />
         </StackPanel>

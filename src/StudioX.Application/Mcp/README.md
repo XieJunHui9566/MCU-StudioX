@@ -7,8 +7,11 @@
 | 工具组 | 负责内容 | 状态所有者 |
 | --- | --- | --- |
 | `WorkspaceMcpTools` | 工程信息、源码列表、搜索、读取、局部补丁和新建 | 单次文件操作 |
-| `BuildMcpTools` | 已授权编译、读取原始日志 | 构建服务 |
+| `HardwareContextMcpTools` | [已保存的硬件配置、引脚、估算及证据时效](../../../docs/HARDWARE_CONTEXT.md) | 绑定工程，只读，不探测设备 |
+| `BuildMcpTools` | 已授权编译、[编译与 RTL 验证](../../../docs/MCP_PROJECT_VERIFY.md)、读取原始日志 | 构建服务与会话操作跟踪器 |
+| `CheckpointMcpTools` | 列出与恢复直接写入的磁盘文件 | 单会话有界存储，恢复独立授权，整组校验 |
 | `Ag32PinMappingMcpTools` | AG32 基础 VE 映射状态、显式启用与真实编译 | 映射构建服务 |
+| `Ag32InterconnectMcpTools` | [连连看、软 IP 制作与版本、增量预览、自检和三布局联合编译](../../../docs/AG32_SOFT_IP_V3.md#连连看的-mcp-接口) | 每会话一份预览与至多 32 个包快照，工程写入和个人库归档分别授权 |
 | `GitMcpTools` | 当前工程的 Git 查询与写入 | Git 服务 |
 | `ExternalProjectMcpTools` | 外部目录入口、分页浏览、定位、读取、搜索 | 浏览游标 |
 | `ExternalProjectCopyMcpTools` | 外部库复制的清单审批、暂存与提交 | 单次复制事务 |
@@ -25,7 +28,7 @@
 
 ## 共享边界
 
-- `McpSessionContext` 保存工程身份、宿主审批入口及应用服务，不持有业务设备或浏览游标。
+- `McpSessionContext` 保存工程身份、宿主审批入口及应用服务。`McpProjectBinding` 在调用前、审批前后检查目录身份。涉及检查点的磁盘写入与恢复复用工程维护租约，等待用户审批时不占用租约。
 - `McpWorkspaceAccess` 校验绑定工程；`McpWorkspacePathPolicy` 统一源码读写路径规则。
 - `ExternalProjectAccess` 保存当前会话的外部只读授权；`ExternalProjectPathPolicy` 为浏览、复制和 PDF 提供相同的路径、链接与敏感文件过滤。
 - `McpDebugAccess` 为下载和调试提供一致的工程占用检查。

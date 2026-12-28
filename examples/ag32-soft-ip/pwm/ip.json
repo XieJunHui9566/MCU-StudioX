@@ -1,0 +1,92 @@
+{
+  "formatVersion": 3,
+  "id": "pwm",
+  "version": "1.0.0",
+  "title": "高级 PWM",
+  "binding": "Pwm",
+  "parameters": [
+    {
+      "name": "SPAN",
+      "label": "周期计数",
+      "minimum": 8,
+      "maximum": 65535,
+      "defaultValue": 5000
+    },
+    {
+      "name": "CENTER",
+      "label": "中心对齐",
+      "minimum": 0,
+      "maximum": 1,
+      "defaultValue": 1
+    },
+    {
+      "name": "DEAD",
+      "label": "死区拍数",
+      "minimum": 0,
+      "maximum": 255,
+      "defaultValue": 20
+    }
+  ],
+  "inputs": [
+    {
+      "name": "brake",
+      "width": 1
+    }
+  ],
+  "outputs": [
+    {
+      "name": "high",
+      "width": 1
+    },
+    {
+      "name": "low",
+      "width": 1
+    },
+    {
+      "name": "cycle",
+      "width": 1
+    },
+    {
+      "name": "fault",
+      "width": 1
+    }
+  ],
+  "windowBytes": 4,
+  "registers": [
+    {
+      "name": "control",
+      "width": 32,
+      "access": "RW",
+      "offset": 0,
+      "reset": 0,
+      "fields": [
+        {
+          "name": "duty",
+          "lsb": 0,
+          "width": 16
+        },
+        {
+          "name": "enable",
+          "lsb": 16,
+          "width": 1
+        }
+      ]
+    }
+  ],
+  "resources": {
+    "lut": 55,
+    "m9k": 0,
+    "parameter": "DEAD",
+    "lutPerUnit": 2,
+    "m9kPerUnit": 0,
+    "scale": "bits"
+  },
+  "alternateResources": {
+    "lut": 30,
+    "m9k": 0,
+    "parameter": "SPAN",
+    "lutPerUnit": 2,
+    "m9kPerUnit": 0,
+    "scale": "bits"
+  }
+}

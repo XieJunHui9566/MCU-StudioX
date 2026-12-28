@@ -1,5 +1,6 @@
 namespace StudioX.Application;
 
+using StudioX.Engine;
 using StudioX.Engine.Debugging;
 using StudioX.Foundation;
 
@@ -42,15 +43,15 @@ public sealed partial class DebugSessionService
             peripheralDeviceId = preparation.Configuration.Device.Id;
             SessionLogPath = preparation.LogPath;
             HardwareTargetName = probe.DisplayName + " / " + preparation.Configuration.Device.Id;
-            SetState(DebugState.Starting, "连接 " + probe.DisplayName + " / OpenOCD，核对板上固件…");
+            SetState(DebugState.Starting, "检查本地 ELF 源码符号，随后连接 " + probe.DisplayName + " 并核对板上固件…");
             bound.Clear();
             pauseRequested = false;
             breakpoints = breakpoints.Where(b => !b.SessionOnly).Select(Unbound).ToArray();
             var (transport, plan) = await GdbProcessTransport.StartAsync(preparation, token);
-            var current = new GdbDebugAdapter(transport, HardwareTarget);
+            var current = transport.Adapter;
             adapter = current;
             current.Trace += Trace;
-            foreach (var command in plan.InitializeCommands)
+            foreach (var command in plan.AttachCommands)
             {
                 if (command.Contains("monitor verify_image ", StringComparison.Ordinal))
                 {
@@ -58,21 +59,28 @@ public sealed partial class DebugSessionService
                     await VerifyImageAsync(current, command, preparation, token);
                     preparation.Progress?.Report(new("verify", "板上映像与本次 ELF 完整校验一致。", true));
                 }
+                else if (command.Contains("monitor studiox_check_target", StringComparison.Ordinal))
+                {
+                    preparation.Progress?.Report(new("target", "读取目标身份与容量，核对当前工程的精确型号。"));
+                    try
+                    {
+                        await current.SendAsync(command, token);
+                    }
+                    catch (StudioXException ex) when (ex.Code == "GDB_COMMAND")
+                    {
+                        var log = MonitorDiagnostics(ex, preparation.LogPath, "monitor studiox_check_target");
+                        if (OpenOcdDownloadDiagnostics.TargetFailure(log) is not { } reason)
+
+                        {
+                            throw;
+                        }
+                        throw new StudioXException("DEBUG_TARGET_CHECK", $"{reason}。原始日志：{preparation.LogPath}", ex);
+                    }
+                    preparation.Progress?.Report(new("target", "目标身份与容量检查通过。", true));
+                }
                 else
                 {
-                    if (command.Contains("monitor studiox_check_target", StringComparison.Ordinal))
-                    {
-                        preparation.Progress?.Report(new("target", "读取目标身份与容量，核对当前工程的精确型号。"));
-                    }
                     await current.SendAsync(command, token);
-                    if (command.StartsWith("-file-exec-and-symbols ", StringComparison.Ordinal))
-                    {
-                        preparation.Progress?.Report(new("symbols", "本次 ELF 已加载到 GDB。", true));
-                    }
-                    if (command.Contains("monitor studiox_check_target", StringComparison.Ordinal))
-                    {
-                        preparation.Progress?.Report(new("target", "目标身份与容量检查通过。", true));
-                    }
                 }
             }
             if (preparation.PinMapping is { } mapping)
@@ -84,12 +92,7 @@ public sealed partial class DebugSessionService
                     }, token);
                 Trace("板上引脚映射镜像与当前 .ve 构建产物完整校验一致；未下载映射。");
             }
-            preparation.Progress?.Report(new("snapshot", "映像一致性已通过，检查源码信息并读取暂停快照。"));
-            var sources = await current.SendAsync("-file-list-exec-source-files", token);
-            if (sources.Get("files")?.Values.Any() != true)
-            {
-                throw Error("ELF 不含源码调试信息，请使用 Debug 配置重新编译。");
-            }
+            preparation.Progress?.Report(new("snapshot", "映像一致性已通过，读取暂停快照。"));
             recordPump ??= ReadRecordsAsync();
             receiver = record => records.Writer.TryWrite((current, record));
             current.RecordReceived += receiver;
@@ -149,7 +152,7 @@ public sealed partial class DebugSessionService
         ? MiRecord.DecodeWindowsFilePath(file, project)
         : file;
 
-    internal static StudioXException ExplainImageVerificationFailure(StudioXException failure, string logPath)
+    private static string MonitorDiagnostics(StudioXException failure, string logPath, string command)
     {
         // MI 的 ^error 常只有「monitor command failed」；只有原始会话输出能区分传输失败和逐字节差异。
         var diagnostics = failure.Message;
@@ -158,7 +161,7 @@ public sealed partial class DebugSessionService
             if (File.Exists(logPath))
             {
                 var text = File.ReadAllText(logPath);
-                var marker = text.LastIndexOf("monitor verify_image ", StringComparison.Ordinal);
+                var marker = text.LastIndexOf(command, StringComparison.Ordinal);
                 if (marker >= 0)
                 {
                     diagnostics += "\n" + text[marker..];
@@ -171,6 +174,12 @@ public sealed partial class DebugSessionService
         catch (UnauthorizedAccessException)
         { /* 同上。 */
         }
+        return diagnostics;
+    }
+
+    internal static StudioXException ExplainImageVerificationFailure(StudioXException failure, string logPath)
+    {
+        var diagnostics = MonitorDiagnostics(failure, logPath, "monitor verify_image ");
         var usbFailure = new[] { "error reading USB data", "error writing USB data", "CMD_INFO failed", "CMD_CONNECT failed",
             "CMD_DISCONNECT failed", "LIBUSB_ERROR", "could not read product string", "error reading adapter response" }
             .Any(marker => diagnostics.Contains(marker, StringComparison.OrdinalIgnoreCase));

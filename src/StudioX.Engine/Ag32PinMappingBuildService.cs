@@ -96,7 +96,10 @@ public sealed partial class Ag32PinMappingBuildService(ToolsetCatalog catalog, s
             progress?.Report("转换 VE 引脚与时钟配置…");
             var converter = await new ProcessRunner().RunAsync(new(tools.Tool("python"), ["-I", "-B", "-X", "utf8", tools.Tool("converter"),
                 "-d", settings.TargetDevice, .. macroArguments, "-c", "pins.hx", "pins.ve", "pins.vx", "-x", "pins.vex"], build,
-                TimeSpan.FromMinutes(2), environment, RemoveEnvironment: removeEnvironment, Output: output), token);
+                TimeSpan.FromMinutes(2), environment, RemoveEnvironment: removeEnvironment, Output: output)
+            {
+                WriteDirectories = [build]
+            }, token);
             AppendResult(log, "厂商 VE 转换", converter);
             if (!converter.Success)
             {
@@ -127,7 +130,10 @@ public sealed partial class Ag32PinMappingBuildService(ToolsetCatalog catalog, s
                 "-X", "set DESIGN_ASF {}", "-X", "set DESIGN_PRE {}", "-X", "set DESIGN_POST {}",
                 "-X", "set IP_SDC studiox-clocks.sdc", "-X", "set LOGIC_COMPRESS false",
                 "-F", PathBoundary.Resolve(tools.ResourceDirectory("platform"), "gen_logic.tcl")],
-                build, TimeSpan.FromMinutes(5), environment, RemoveEnvironment: removeEnvironment, Output: output), token);
+                build, TimeSpan.FromMinutes(5), environment, RemoveEnvironment: removeEnvironment, Output: output)
+            {
+                WriteDirectories = [build, privateRun]
+            }, token);
             AppendResult(log, "厂商 Supra 编译", supra);
             if (!supra.Success)
             {

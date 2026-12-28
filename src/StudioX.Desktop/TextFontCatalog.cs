@@ -1,5 +1,6 @@
 namespace StudioX.Desktop;
 
+using System.Collections.Concurrent;
 using System.Windows;
 using System.Windows.Media;
 using StudioX.Application;
@@ -9,13 +10,33 @@ using StudioX.Foundation;
 internal static class TextFontCatalog
 {
     private const string RequiredCharacters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-/";
-    private static readonly Lazy<Catalog> installed = new(ReadInstalled);
+    private static readonly ConcurrentQueue<string> diagnostics = new();
+    private static readonly ConcurrentDictionary<string, bool> textFamilies = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Lazy<Task<string[]>> installed = new(() => Task.Run(() => Fonts.SystemFontFamilies
+        .Select(family => family.Source).Distinct(StringComparer.OrdinalIgnoreCase)
+        .Where(IsTextName).Order(StringComparer.CurrentCultureIgnoreCase).ToArray()));
 
-    internal static IReadOnlyList<string> Families => installed.Value.Families;
-    internal static IReadOnlyList<string> Diagnostics => installed.Value.Diagnostics;
+    internal static Task<string[]> ListAsync() => installed.Value;
+    internal static bool ListingStarted => installed.IsValueCreated;
+
+    internal static IEnumerable<string> TakeDiagnostics()
+    {
+        while (diagnostics.TryDequeue(out var message))
+        {
+            yield return message;
+        }
+    }
+
+    internal static FontFamily InterfaceFont(string family)
+    {
+        // 西文字体可能完全不含汉字。显式指定简体中文后备，避免 WPF 按系统语言逐字选用其他字形。
+        const string fallback = "Microsoft YaHei UI";
+        return new FontFamily(family.Split(',', StringSplitOptions.TrimEntries).Contains(fallback, StringComparer.OrdinalIgnoreCase)
+            ? family : family + ", " + fallback);
+    }
 
     internal static bool IsTextFamily(string family) => !string.IsNullOrWhiteSpace(family) &&
-        family.Split(',').All(part => installed.Value.Names.Contains(part.Trim()));
+        family.Split(',', StringSplitOptions.TrimEntries).All(IsTextName);
 
     internal static void Validate(string family)
     {
@@ -38,34 +59,29 @@ internal static class TextFontCatalog
             FontFamily = "Consolas"
         };
 
-    private static Catalog ReadInstalled()
-    {
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var diagnostics = new List<string>();
-        foreach (var family in Fonts.SystemFontFamilies)
-        {
-            try
-            {
-                if (family.Source.Length > 100)
-                {
-                    continue;
-                }
-                TypographyService.ValidateFontFamily(family.Source);
-                var face = new Typeface(family, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
-                // 部分工程符号字体未标记 Symbol，仍需逐字检查常见文件名字符。
-                if (face.TryGetGlyphTypeface(out var glyph) && !glyph.Symbol &&
-                    RequiredCharacters.All(character => glyph.CharacterToGlyphMap.TryGetValue(character, out var index) && index != 0))
-                {
-                    names.Add(family.Source);
-                }
-            }
-            catch (Exception error) when (error is ArgumentException or InvalidOperationException or System.IO.IOException or System.IO.FileFormatException or StudioXException)
-            {
-                diagnostics.Add("字体元数据读取失败：" + family.Source + "\n" + error);
-            }
-        }
-        return new(names, names.Order(StringComparer.CurrentCultureIgnoreCase).ToArray(), diagnostics.ToArray());
-    }
+    // 启动时只核对设置里实际使用的字体。打开外观页后再枚举，复用相同的字形校验。
+    private static bool IsTextName(string name) => name.Length is > 0 and <= 100 && textFamilies.GetOrAdd(name, CheckFamily);
 
-    private sealed record Catalog(HashSet<string> Names, string[] Families, string[] Diagnostics);
+    private static bool CheckFamily(string name)
+    {
+        try
+        {
+            TypographyService.ValidateFontFamily(name);
+            var family = new FontFamily(name);
+            // WPF 会把不存在的变体映射到其他字体。比对字族名称，保留已安装字体的本地化名称。
+            if (!family.FamilyNames.Values.Contains(name, StringComparer.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+            var face = new Typeface(family, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+            // 部分工程符号字体未标记 Symbol，仍需逐字检查常见文件名字符。
+            return face.TryGetGlyphTypeface(out var glyph) && !glyph.Symbol &&
+                RequiredCharacters.All(character => glyph.CharacterToGlyphMap.TryGetValue(character, out var index) && index != 0);
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or System.IO.IOException or System.IO.FileFormatException or StudioXException)
+        {
+            diagnostics.Enqueue("字体元数据读取失败：" + name + "\n" + error);
+            return false;
+        }
+    }
 }

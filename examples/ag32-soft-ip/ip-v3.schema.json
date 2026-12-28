@@ -1,0 +1,541 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "StudioX AG32 soft IP format 3",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "formatVersion",
+    "id",
+    "version",
+    "title",
+    "parameters",
+    "inputs",
+    "outputs",
+    "registers",
+    "windowBytes",
+    "resources"
+  ],
+  "properties": {
+    "formatVersion": {
+      "const": 3
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,23}$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}$"
+    },
+    "title": {
+      "$ref": "#/$defs/label"
+    },
+    "parameters": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "$ref": "#/$defs/parameter"
+      }
+    },
+    "inputs": {
+      "$ref": "#/$defs/ports"
+    },
+    "outputs": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "width"
+        ],
+        "properties": {
+          "name": {
+            "$ref": "#/$defs/field"
+          },
+          "width": {
+            "$ref": "#/$defs/width"
+          },
+          "interrupt": {
+            "type": "boolean"
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "interrupt": {
+                  "const": true
+                }
+              },
+              "required": [
+                "interrupt"
+              ]
+            },
+            "then": {
+              "properties": {
+                "width": {
+                  "const": 1
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "registers": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "$ref": "#/$defs/register"
+      }
+    },
+    "windowBytes": {
+      "enum": [
+        0,
+        4,
+        8,
+        16,
+        32,
+        64,
+        128,
+        256,
+        512,
+        1024,
+        2048,
+        4096
+      ]
+    },
+    "resources": {
+      "$ref": "#/$defs/resources"
+    },
+    "binding": {
+      "enum": [
+        "Sync",
+        "Debounce",
+        "Edge",
+        "Registers",
+        "Encoder",
+        "Pwm",
+        "Uart485",
+        "Spi",
+        "OneWire"
+      ]
+    },
+    "statusFields": {
+      "$ref": "#/$defs/fields"
+    },
+    "commandFields": {
+      "$ref": "#/$defs/fields"
+    },
+    "alternateResources": {
+      "$ref": "#/$defs/resources"
+    }
+  },
+  "$defs": {
+    "label": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 36,
+      "pattern": "^[\\p{L}\\p{Nd} _().·-]+$",
+      "not": {
+        "pattern": "^ +$"
+      }
+    },
+    "field": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,15}$"
+    },
+    "symbol": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]{0,15}$"
+    },
+    "value": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 16777216
+    },
+    "width": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32
+        },
+        {
+          "$ref": "#/$defs/symbol"
+        }
+      ]
+    },
+    "parameter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "label",
+        "minimum",
+        "maximum",
+        "defaultValue"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/symbol"
+        },
+        "label": {
+          "$ref": "#/$defs/label"
+        },
+        "minimum": {
+          "$ref": "#/$defs/value"
+        },
+        "maximum": {
+          "$ref": "#/$defs/value"
+        },
+        "defaultValue": {
+          "$ref": "#/$defs/value"
+        }
+      }
+    },
+    "ports": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "width"
+        ],
+        "properties": {
+          "name": {
+            "$ref": "#/$defs/field"
+          },
+          "width": {
+            "$ref": "#/$defs/width"
+          }
+        }
+      }
+    },
+    "register": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "width",
+        "access",
+        "offset",
+        "reset",
+        "fields"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/field"
+        },
+        "width": {
+          "$ref": "#/$defs/width"
+        },
+        "access": {
+          "enum": [
+            "RW",
+            "WO",
+            "RO"
+          ]
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2044,
+          "multipleOf": 4
+        },
+        "reset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "fields": {
+          "$ref": "#/$defs/fields"
+        },
+        "writeFields": {
+          "$ref": "#/$defs/fields"
+        }
+      }
+    },
+    "fields": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "lsb",
+          "width"
+        ],
+        "properties": {
+          "name": {
+            "$ref": "#/$defs/field"
+          },
+          "lsb": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 31
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 32
+          }
+        }
+      }
+    },
+    "resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "lut",
+        "m9k",
+        "parameter",
+        "lutPerUnit",
+        "m9kPerUnit"
+      ],
+      "properties": {
+        "lut": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "m9k": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 256
+        },
+        "parameter": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Z][A-Z0-9_]{0,15}$"
+        },
+        "lutPerUnit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "m9kPerUnit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 256
+        },
+        "scale": {
+          "const": "bits"
+        },
+        "lutPerOwner": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        }
+      }
+    }
+  },
+  "if": {
+    "required": [
+      "binding"
+    ]
+  },
+  "then": {
+    "description": "Dedicated AG32 bindings are available only with matching bundled files.",
+    "oneOf": [
+      {
+        "properties": {
+          "binding": {
+            "const": "Sync"
+          },
+          "id": {
+            "const": "sync"
+          },
+          "windowBytes": {
+            "const": 0
+          },
+          "registers": {
+            "minItems": 0,
+            "maxItems": 0
+          }
+        }
+      },
+      {
+        "properties": {
+          "binding": {
+            "const": "Debounce"
+          },
+          "id": {
+            "const": "debounce"
+          },
+          "windowBytes": {
+            "const": 0
+          },
+          "registers": {
+            "minItems": 0,
+            "maxItems": 0
+          }
+        }
+      },
+      {
+        "properties": {
+          "binding": {
+            "const": "Edge"
+          },
+          "id": {
+            "const": "edge"
+          },
+          "windowBytes": {
+            "const": 0
+          },
+          "registers": {
+            "minItems": 0,
+            "maxItems": 0
+          }
+        }
+      },
+      {
+        "properties": {
+          "binding": {
+            "const": "Registers"
+          },
+          "id": {
+            "const": "registers"
+          },
+          "windowBytes": {
+            "const": 4096
+          },
+          "registers": {
+            "minItems": 0,
+            "maxItems": 0
+          }
+        }
+      },
+      {
+        "properties": {
+          "binding": {
+            "const": "Encoder"
+          },
+          "id": {
+            "const": "encoder"
+          },
+          "windowBytes": {
+            "const": 0
+          },
+          "registers": {
+            "minItems": 0,
+            "maxItems": 0
+          }
+        }
+      },
+      {
+        "properties": {
+          "binding": {
+            "const": "Pwm"
+          },
+          "id": {
+            "const": "pwm"
+          },
+          "windowBytes": {
+            "const": 4
+          },
+          "registers": {
+            "minItems": 1,
+            "maxItems": 1
+          }
+        }
+      },
+      {
+        "properties": {
+          "binding": {
+            "const": "Uart485"
+          },
+          "id": {
+            "const": "uart485"
+          },
+          "windowBytes": {
+            "const": 4
+          },
+          "registers": {
+            "minItems": 1,
+            "maxItems": 1
+          }
+        }
+      },
+      {
+        "properties": {
+          "binding": {
+            "const": "Spi"
+          },
+          "id": {
+            "const": "spi"
+          },
+          "windowBytes": {
+            "const": 4
+          },
+          "registers": {
+            "minItems": 1,
+            "maxItems": 1
+          }
+        }
+      },
+      {
+        "properties": {
+          "binding": {
+            "const": "OneWire"
+          },
+          "id": {
+            "const": "onewire"
+          },
+          "windowBytes": {
+            "const": 4
+          },
+          "registers": {
+            "minItems": 1,
+            "maxItems": 1
+          }
+        }
+      }
+    ]
+  },
+  "else": {
+    "if": {
+      "properties": { "registers": { "maxItems": 0 } }
+    },
+    "then": {
+      "properties": {
+        "windowBytes": { "const": 0 },
+        "outputs": { "items": { "properties": { "interrupt": { "const": false } } } }
+      },
+      "anyOf": [
+        { "properties": { "inputs": { "minItems": 1 } } },
+        { "properties": { "outputs": { "minItems": 1 } } }
+      ]
+    },
+    "else": {
+      "properties": { "windowBytes": { "minimum": 4, "maximum": 2048 } }
+    },
+    "properties": {
+      "registers": {
+        "items": {
+          "not": {
+            "required": [
+              "writeFields"
+            ]
+          }
+        }
+      },
+      "resources": {
+        "properties": {
+          "scale": false,
+          "lutPerOwner": false
+        }
+      },
+      "alternateResources": false,
+      "statusFields": false,
+      "commandFields": false
+    }
+  }
+}

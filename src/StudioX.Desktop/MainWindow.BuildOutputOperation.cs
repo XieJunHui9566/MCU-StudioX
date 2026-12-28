@@ -1,7 +1,5 @@
 namespace StudioX.Desktop;
 
-using System.Windows.Threading;
-using StudioX.Application.Output;
 using StudioX.Engine;
 
 public partial class MainWindow
@@ -15,39 +13,9 @@ public partial class MainWindow
         BuildLog.Clear();
         BeginBuildOutput();
         ReportBuildActivity(phase);
-        var lines = new OutputLineBuffer();
-        void ToolLine(string text)
-        {
-            Log(text);
-            ReportBuildToolLine(text);
-        }
-        async Task DrainAsync()
-        {
-            // 含最后一行的进程回调先于最终结论呈现，异常退出也保留不带换行的尾部。
-            await Dispatcher.InvokeAsync(() =>
-            {
-            }, DispatcherPriority.Background);
-            if (lines.Flush() is { } tail)
-            {
-                ToolLine(tail);
-            }
-        }
         try
         {
-            var report = await operation(
-                new Progress<string>(text =>
-                {
-                    Status.Text = text;
-                    ReportBuildActivity(text);
-                }),
-                new Progress<string>(text =>
-                {
-                    foreach (var line in lines.Append(text))
-                    {
-                        ToolLine(line);
-                    }
-                }));
-            await DrainAsync();
+            var report = await StreamBuildOutputAsync(operation);
             var message = summary(report);
             Log(message);
             FinishBuildOutput(message, outcome(report));
@@ -55,14 +23,12 @@ public partial class MainWindow
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-            await DrainAsync();
             Log(phase + "已取消");
             FinishBuildOutput(phase + "已取消", null);
             throw;
         }
         catch (Exception)
         {
-            await DrainAsync();
             FinishBuildOutput(phase + "失败，原始诊断见下方输出", false);
             // 外层 RunAsync 保留完整异常；此处只负责结束显示状态。
             throw;

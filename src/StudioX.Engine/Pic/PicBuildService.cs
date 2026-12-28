@@ -16,8 +16,7 @@ public sealed class PicBuildService(ToolsetCatalog catalog, string dataDirectory
         {
             throw new StudioXException("PIC_DEBUGGER", "未知 PIC 调试构建模式。");
         }
-        var source = await ProjectSourceSnapshot.HashAsync(root, true, token);
-        var sourceInputs = await ProjectSourceSnapshot.HashAsync(root, false, token);
+        var (source, sourceInputs) = await ProjectSourceSnapshot.HashPairAsync(root, token);
         var stage = PathBoundary.Resolve(dataDirectory, "pic/build-stage/" + Guid.NewGuid().ToString("N"));
         const string run = ".build/pic/latest";
         var destination = storage.Prepare("pic");
@@ -36,18 +35,24 @@ public sealed class PicBuildService(ToolsetCatalog catalog, string dataDirectory
             File.Delete(PathBoundary.Resolve(stage, "firmware.elf"));
             var binary = Path.Combine(native, ".build", "cmake");
             var environment = ToolsetEnvironment.Create(tools);
-            var arguments = new[] { "-S", native, "-B", binary, "-G", "Ninja", "-DCMAKE_MAKE_PROGRAM=" + buildTools.Tool("ninja"),
+            string[] arguments = ["-S", native, "-B", binary, "-G", "Ninja", "-DCMAKE_MAKE_PROGRAM=" + buildTools.Tool("ninja"),
                 "-DPIC_XC8_COMPILER=" + WindowsToolPath.Compatible(tools.Tool("xc8-cc")), "-DPIC_DFP=" + WindowsToolPath.Compatible(tools.ResourceDirectory("pic-dfp")), "-DPIC_DEBUGGER=" + debugger,
-                "-DPIC_EXPECTED_MCU=" + project.Pic!.CompilerTarget };
+                "-DPIC_EXPECTED_MCU=" + project.Pic!.CompilerTarget, .. ToolsetEnvironment.CMakeRegistryOptions];
             output?.Report(project.DeviceId + " · CMake + Ninja + XC8；" + (debugger == "none" ? "普通构建。" : "预留 PICkit3 调试资源。"));
             var runner = new ProcessRunner();
             var result = await runner.RunAsync(new(buildTools.Tool("cmake"), arguments, native, TimeSpan.FromMinutes(3),
-                environment, RemoveEnvironment: ToolsetEnvironment.AmbientVariables, Output: output, ContainProcessTree: true), token);
+                environment, RemoveEnvironment: ToolsetEnvironment.AmbientVariables, Output: output, ContainProcessTree: true)
+            {
+                WriteDirectories = [stage]
+            }, token);
             var log = result.StandardOutput + "\n" + result.StandardError;
             if (result.Success && !configureOnly)
             {
                 result = await runner.RunAsync(new(buildTools.Tool("cmake"), ["--build", binary, "--verbose"], native, TimeSpan.FromMinutes(3),
-                    environment, RemoveEnvironment: ToolsetEnvironment.AmbientVariables, Output: output, ContainProcessTree: true), token);
+                    environment, RemoveEnvironment: ToolsetEnvironment.AmbientVariables, Output: output, ContainProcessTree: true)
+                {
+                    WriteDirectories = [stage]
+                }, token);
                 log += "\n" + result.StandardOutput + "\n" + result.StandardError;
                 foreach (var name in new[] { "firmware.hex", "firmware.elf", "pic-inputs.json" })
                 {
@@ -112,9 +117,7 @@ public sealed class PicBuildService(ToolsetCatalog catalog, string dataDirectory
         }
         var hex = PathBoundary.Resolve(root, receipt.HexRelativePath);
         var elf = PathBoundary.Resolve(root, receipt.ElfRelativePath);
-        if (receipt.FormatVersion != 2 || !receipt.HexRelativePath.StartsWith(".build/pic/", StringComparison.Ordinal) ||
-            !receipt.HexRelativePath.EndsWith("/firmware.hex", StringComparison.Ordinal) ||
-            receipt.ElfRelativePath != Path.ChangeExtension(receipt.HexRelativePath, ".elf") ||
+        if (!MatchesOutputs(receipt) ||
             receipt.SourceSha256 != await ProjectSourceSnapshot.HashAsync(root, true, token) || receipt.ToolFingerprint != tools.Fingerprint ||
             !File.Exists(hex) || !File.Exists(elf) || receipt.HexSha256 != await HashAsync(hex, token) || receipt.ElfSha256 != await HashAsync(elf, token) ||
             project != await ProjectService.ReadAsync(root, token))
@@ -123,6 +126,11 @@ public sealed class PicBuildService(ToolsetCatalog catalog, string dataDirectory
         }
         return new(project.DeviceId, hex, receipt.HexSha256, new FileInfo(hex).Length, elf, receipt.Debugger, receipt.SourceRoot);
     }
+
+    internal static bool MatchesOutputs(PicBuildReceipt receipt) =>
+        receipt.FormatVersion == 2 && receipt.HexRelativePath?.StartsWith(".build/pic/", StringComparison.Ordinal) == true &&
+        receipt.HexRelativePath.EndsWith("/firmware.hex", StringComparison.Ordinal) &&
+        receipt.ElfRelativePath == Path.ChangeExtension(receipt.HexRelativePath, ".elf");
 
     private static async Task<string> HashAsync(string path, CancellationToken token)
     {

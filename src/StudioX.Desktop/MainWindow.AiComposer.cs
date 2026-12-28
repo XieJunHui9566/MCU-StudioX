@@ -20,7 +20,7 @@ public partial class MainWindow
         }
         var action = AiComposerKeyPolicy.Resolve(e.Key, Keyboard.Modifiers,
             Keyboard.IsKeyDown(Key.LeftShift), aiImeComposing, e.IsRepeat);
-        if (action == AiComposerKeyAction.Ignore)
+        if (action == AiComposerKeyAction.Ignore || AiPromptInput.IsReadOnly)
         {
             return;
         }
@@ -46,8 +46,15 @@ public partial class MainWindow
 
     private void AiSkills_Click(object sender, RoutedEventArgs e)
     {
+        if (AiPromptInput.IsReadOnly)
+        {
+            return;
+        }
+        var generation = aiProjectGeneration;
+        var conversation = AiConversations.Active?.Id;
         var dialog = new AiSkillsWindow(services.AiSkills, projectDirectory ?? services.DataDirectory) { Owner = this };
-        if (dialog.ShowDialog() == true && dialog.SelectedSkill is { } name)
+        if (dialog.ShowDialog() == true && dialog.SelectedSkill is { } name &&
+            generation == aiProjectGeneration && conversation == AiConversations.Active?.Id && !AiPromptInput.IsReadOnly)
         {
             AiPromptInput.Text = $"使用技能 ${name}：" + AiPromptInput.Text;
             AiPromptInput.CaretIndex = AiPromptInput.Text.Length;

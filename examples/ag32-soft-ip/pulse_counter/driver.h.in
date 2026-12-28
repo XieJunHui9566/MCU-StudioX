@@ -1,0 +1,2 @@
+static inline int {{ip}}_WriteWord(uint32_t value) { return {{write:counter}}(value); }
+static inline int {{ip}}_ReadWord(uint32_t *value) { return {{read:counter}}(value); }

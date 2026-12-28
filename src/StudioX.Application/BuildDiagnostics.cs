@@ -1,61 +1,90 @@
 namespace StudioX.Application;
 
+using System.Text;
 using System.Text.RegularExpressions;
+using StudioX.Foundation;
 
 /// <summary>从实际构建输出提取源文件位置；不推测没有行号的链接错误。</summary>
 public static partial class BuildDiagnostics
 {
-    public static IReadOnlyList<BuildDiagnostic> Parse(string project, string output)
+    public static IReadOnlyList<BuildDiagnostic> Parse(string project, string output) => Parse(project, output, default);
+
+    public static IReadOnlyList<BuildDiagnostic> Parse(string project, string output, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         var result = new List<BuildDiagnostic>();
-        var lines = Ansi().Replace(output, "").Replace("\r\n", "\n").Split('\n');
-        for (var index = 0; index < lines.Length; index++)
+        var seen = new HashSet<BuildDiagnostic>();
+        // 路径只在本份日志中复用。CMake 与编译器查找相对路径时的优先目录不同。
+        var paths = new Dictionary<(string File, bool CMake), string>();
+        var lines = output.AsSpan().EnumerateLines();
+        while (lines.MoveNext())
         {
-            var match = Compiler().Match(lines[index]);
-            var cmake = false;
-            if (!match.Success)
-            {
-                match = CMake().Match(lines[index]);
-                cmake = true;
-            }
-            if (!match.Success || !int.TryParse(match.Groups["line"].Value, out var line) || line < 1)
+            token.ThrowIfCancellationRequested();
+            var current = StripAnsi(lines.Current);
+            if (!current.Contains(':'))
             {
                 continue;
             }
-            var path = ResolvePath(project, match.Groups["file"].Value, cmake);
-            if (path is null)
+            var compiler = current.Contains("error:", StringComparison.Ordinal) || current.Contains("warning:", StringComparison.Ordinal);
+            var match = compiler ? Compiler().Match(current.TrimStart().ToString()) : Match.Empty;
+            var cmake = !match.Success;
+            if (cmake && current.StartsWith("CMake ", StringComparison.OrdinalIgnoreCase))
+            {
+                match = CMake().Match(current.ToString());
+            }
+            if (!match.Success || !int.TryParse(match.Groups["line"].ValueSpan, out var line) || line < 1)
             {
                 continue;
             }
-            var column = int.TryParse(match.Groups["column"].Value, out var parsed) ? Math.Max(0, parsed) : 0;
-            var message = match.Groups["message"].Value.Trim();
+            var file = match.Groups["file"].Value;
+            if (!paths.TryGetValue((file, cmake), out var path))
+            {
+                path = ResolvePath(project, file, cmake);
+                if (path is null)
+                {
+                    continue;
+                }
+                paths.Add((file, cmake), path);
+            }
+            var column = int.TryParse(match.Groups["column"].ValueSpan, out var parsed) ? Math.Max(0, parsed) : 0;
+            var message = match.Groups["message"].ValueSpan.Trim().ToString();
             if (cmake)
             {
-                // CMake 的正文在后续缩进行；保留具体配置错误，而非仅显示命令名。
-                for (var next = index + 1; next < lines.Length; next++)
+                // 复制当前枚举位置来预读缩进正文，不消费下一条独立诊断。
+                var next = lines;
+                var body = new StringBuilder(message);
+                while (next.MoveNext())
                 {
-                    if (lines[next].Length > 0 && !char.IsWhiteSpace(lines[next][0]))
+                    token.ThrowIfCancellationRequested();
+                    var continuation = StripAnsi(next.Current);
+                    if (continuation.IsEmpty ? body.Length > 0 : !char.IsWhiteSpace(continuation[0]))
                     {
                         break;
                     }
-                    if (lines[next].Length == 0 && message.Length > 0)
+                    var part = continuation.Trim();
+                    if (!part.IsEmpty)
                     {
-                        break;
-                    }
-                    if (!string.IsNullOrWhiteSpace(lines[next]))
-                    {
-                        message += (message.Length == 0 ? "" : "\n") + lines[next].Trim();
+                        if (body.Length > 0)
+                        {
+                            body.Append('\n');
+                        }
+                        body.Append(part);
                     }
                 }
+                message = body.ToString();
             }
-            if (message.Length == 0)
+            var warning = match.Groups["severity"].ValueSpan.StartsWith("warning", StringComparison.OrdinalIgnoreCase);
+            var diagnostic = new BuildDiagnostic(path, line, column, warning, message.Length == 0 ? current.Trim().ToString() : message);
+            if (seen.Add(diagnostic))
             {
-                message = lines[index].Trim();
+                result.Add(diagnostic);
             }
-            result.Add(new(path, line, column, match.Groups["severity"].Value.StartsWith("warning", StringComparison.OrdinalIgnoreCase), message));
         }
-        return result.Distinct().ToArray();
+        return result.ToArray();
     }
+
+    private static ReadOnlySpan<char> StripAnsi(ReadOnlySpan<char> line) =>
+        line.Contains('\x1b') ? Ansi().Replace(line.ToString(), "").AsSpan() : line;
 
     private static string? ResolvePath(string project, string file, bool cmake)
     {
@@ -79,9 +108,16 @@ public static partial class BuildDiagnostics
                 {
                     continue;
                 }
-                if (File.Exists(absolute))
+                try
                 {
-                    return relative;
+                    if (File.Exists(PathBoundary.Resolve(root, relative)))
+                    {
+                        return relative;
+                    }
+                }
+                catch (StudioXException error) when (error.Code is "PATH_LINK" or "PATH_ESCAPE" or "PATH_UNSAFE")
+                {
+                    // 不为工程外或重解析点下的路径生成可跳转标记，原始诊断仍在构建日志中。
                 }
             }
         }
@@ -91,7 +127,7 @@ public static partial class BuildDiagnostics
         return null;
     }
 
-    [GeneratedRegex(@"^\s*(?<file>.+?):(?<line>\d+)(?::(?<column>\d+))?:\s*(?<severity>fatal error|error|warning):\s*(?<message>.*)$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?<file>.+?):(?<line>\d+)(?::(?<column>\d+))?:\s*(?<severity>fatal error|error|warning):\s*(?<message>.*)$", RegexOptions.CultureInvariant)]
     private static partial Regex Compiler();
     [GeneratedRegex(@"^CMake (?<severity>Error|Warning)(?: \([^)]*\))? at (?<file>.+?):(?<line>\d+)(?: \([^)]*\))?:\s*(?<message>.*)$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex CMake();

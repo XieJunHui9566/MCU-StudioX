@@ -13,15 +13,19 @@ public sealed class DeviceSession : IAsyncDisposable
     private readonly List<FrameSubscription> subscriptions = [];
     private Task pump = Task.CompletedTask;
     private bool started;
-    private int disposed;
+    private Task? shutdown;
     private bool completed;
     private Exception? failure;
-    internal DeviceSession(IDeviceTransport transport, Action<DeviceSession> released)
+    internal DeviceSession(string key, IDeviceTransport transport, Action<DeviceSession> released)
     {
+        Key = key;
         this.transport = transport;
         this.released = released;
     }
-    public string Key => transport.Key;
+    public string Key
+    {
+        get;
+    }
     public bool IsSimulated => transport.IsSimulated;
     public Exception? Failure
     {
@@ -38,7 +42,7 @@ public sealed class DeviceSession : IAsyncDisposable
         ArgumentOutOfRangeException.ThrowIfLessThan(capacity, 1);
         lock (sync)
         {
-            ObjectDisposedException.ThrowIf(disposed != 0, this);
+            ObjectDisposedException.ThrowIf(shutdown is not null, this);
             var subscription = new FrameSubscription(capacity, Remove);
             if (completed)
             {
@@ -66,12 +70,21 @@ public sealed class DeviceSession : IAsyncDisposable
     }
     public async ValueTask SendAsync(ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken = default)
     {
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lifetime.Token);
-        await sendGate.WaitAsync(linked.Token);
+        CancellationToken sessionToken;
+        lock (sync)
+        {
+            ObjectDisposedException.ThrowIf(shutdown is not null, this);
+            sessionToken = lifetime.Token;
+        }
+        using var linked = cancellationToken.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, sessionToken)
+            : null;
+        var token = linked?.Token ?? sessionToken;
+        await sendGate.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            ObjectDisposedException.ThrowIf(disposed != 0, this);
-            await transport.SendAsync(bytes, linked.Token);
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref shutdown) is not null, this);
+            await transport.SendAsync(bytes, token).ConfigureAwait(false);
         }
         finally
         {
@@ -116,24 +129,39 @@ public sealed class DeviceSession : IAsyncDisposable
             }
         }
     }
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref disposed, 1) != 0)
+        lock (sync)
         {
-            return;
+            // 首次订阅与关闭共用同一把锁；并发关闭者等待相同的清理结果。
+            return new(shutdown ??= Task.Run(ShutdownAsync));
         }
-        await lifetime.CancelAsync();
-        await pump;
-        await sendGate.WaitAsync();
+    }
+
+    private async Task ShutdownAsync()
+    {
+        var stopped = Task.WhenAll(lifetime.CancelAsync(), pump);
         try
         {
-            await transport.DisposeAsync();
+            await stopped.ConfigureAwait(false);
         }
         finally
         {
-            sendGate.Release();
-            released(this);
-            lifetime.Dispose();
+            await sendGate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                await transport.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception cleanup) when (stopped.Exception is { } failure)
+            {
+                throw new AggregateException("设备收发停止和传输清理均失败。", failure, cleanup);
+            }
+            finally
+            {
+                sendGate.Release();
+                released(this);
+                lifetime.Dispose();
+            }
         }
     }
 }

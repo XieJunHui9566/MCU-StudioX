@@ -3,6 +3,8 @@ namespace StudioX.Desktop;
 using System.Diagnostics;
 using System.Windows.Controls;
 using System.Windows.Threading;
+using StudioX.Application;
+using StudioX.Application.Editing;
 using StudioX.Foundation;
 
 public partial class MainWindow
@@ -68,6 +70,17 @@ public partial class MainWindow
             throw new InvalidOperationException("Source entries missing");
         }
         var first = (TreeViewItem)source.Items[0];
+        var renderedHeaders = source.Items.OfType<TreeViewItem>().Count(item => item.Header is StackPanel);
+        await JsonStore.WriteAsync(Path.Combine(directory, "tree-headers.json"), new
+        {
+            nodes = source.Items.Count,
+            renderedHeaders
+        });
+        if (renderedHeaders == 0 || renderedHeaders == source.Items.Count ||
+            first.Header is not StackPanel { Children: [FileIcon, TextBlock { Text: "source0000.c" }] })
+        {
+            throw new InvalidOperationException("Visible source label missing or all hidden file controls materialized");
+        }
         first.IsSelected = true;
         await Measure("tree-repeat-expansion-selection", async () =>
         {
@@ -90,9 +103,40 @@ public partial class MainWindow
         {
             await index!.SearchAsync("header079");
         });
+        // 只构造旧树，磁盘夹具始终只读。模拟目录前部新增文件及首项改名后排到末尾。
+        source.Items.RemoveAt(1);
+        await Measure("tree-external-create", () => SynchronizeProjectTreeAsync(new(fixture, 1,
+            [new("src/source0001.c", ProjectFileChangeKind.Created)]), CancellationToken.None));
+        if (source.Items.Count != 6000 || !ReferenceEquals(source.Items[0], first) ||
+            source.Items[1] is not TreeViewItem { Tag: ProjectEntry { RelativePath: "src/source0001.c" } })
+        {
+            throw new InvalidOperationException("External creation broke source ordering or identity");
+        }
+        var last = (TreeViewItem)source.Items[5999];
+        source.Items.RemoveAt(5999);
+        last.Tag = new ProjectEntry("before.c", "src/before.c", false, false);
+        source.Items.Insert(0, last);
+        await Measure("tree-external-rename", () => SynchronizeProjectTreeAsync(new(fixture, 2,
+            [new("src/source5999.c", ProjectFileChangeKind.Renamed, "src/before.c")]), CancellationToken.None));
+        if (source.Items.Count != 6000 || !ReferenceEquals(source.Items[0], first) || !ReferenceEquals(source.Items[5999], last) ||
+            !first.IsSelected)
+        {
+            throw new InvalidOperationException("External rename lost source order, node identity or selection");
+        }
+        // 反向移动需要从后面摘下已存在的同一节点，防止重复附加或弄丢选中项。
+        source.Items.RemoveAt(0);
+        first.Tag = new ProjectEntry("tail.c", "src/tail.c", false, false);
+        source.Items.Add(first);
+        first.IsSelected = true;
+        await SynchronizeProjectTreeAsync(new(fixture, 3,
+            [new("src/source0000.c", ProjectFileChangeKind.Renamed, "src/tail.c")]), CancellationToken.None);
+        if (source.Items.Count != 6000 || !ReferenceEquals(source.Items[0], first) || !first.IsSelected)
+        {
+            throw new InvalidOperationException("Moving a selected source back to the front failed");
+        }
         await Measure("tree-refresh-preserves-selection", () => RefreshProjectTreeAsync());
         source = await FindProjectNodeAsync("src") ?? throw new InvalidOperationException("Missing refreshed directory");
-        if (source.Items.Count != 6000 || SelectedProjectEntry?.RelativePath != "src/source0000.c")
+        if (source.Items.Count != 6000 || !ReferenceEquals(source.Items[0], first) || SelectedProjectEntry?.RelativePath != "src/source0000.c")
         {
             throw new InvalidOperationException("Refresh lost source nodes or selection");
         }
@@ -141,12 +185,17 @@ public partial class MainWindow
     {
         var watch = Stopwatch.StartNew();
         var previous = TimeSpan.Zero;
+        double? firstDocumentMs = null;
         var gaps = new List<double>();
         var timer = new DispatcherTimer(DispatcherPriority.Input, Dispatcher) { Interval = TimeSpan.FromMilliseconds(16) };
         timer.Tick += Tick;
         void Tick(object? sender, EventArgs args)
         {
             var now = watch.Elapsed;
+            if (activeDocument is not null)
+            {
+                firstDocumentMs ??= now.TotalMilliseconds;
+            }
             gaps.Add((now - previous).TotalMilliseconds);
             previous = now;
         }
@@ -162,9 +211,12 @@ public partial class MainWindow
             {
                 throw new InvalidOperationException("Editor/index unavailable: " + Status.Text);
             }
+            var projectKind = currentProjectManifest?.Kind.ToString();
             await JsonStore.WriteAsync(Path.Combine(directory, "project-open.json"), new
             {
                 elapsedMs = watch.Elapsed.TotalMilliseconds,
+                firstDocumentMs,
+                projectKind,
                 maxUiGapMs = gaps.Max(),
                 ticks = gaps.Count - 1,
                 workingSetBytes = Process.GetCurrentProcess().WorkingSet64,
@@ -213,7 +265,8 @@ public partial class MainWindow
             {
                 throw new InvalidOperationException("Old self-check overwrote closed project state");
             }
-            await File.WriteAllTextAsync(Path.Combine(directory, "result.txt"), "PASS: isolated ESP-IDF editor and real clangd ready before background memory self-check; editing/undo works, Stop cancels self-check without blocking Build, close cancels analysis and rejects late callbacks; no firmware build or hardware access.\n");
+            await File.WriteAllTextAsync(Path.Combine(directory, "result.txt"),
+                $"PASS: isolated {projectKind} editor and real clangd ready. Editing, undo and close passed. No late memory updates, firmware build or hardware access.\n");
         }
         finally
         {

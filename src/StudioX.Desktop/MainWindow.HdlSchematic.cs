@@ -12,6 +12,15 @@ public partial class MainWindow
     private void InitializeHdlSchematic()
     {
         HdlSchematic.GenerateRequested += async (_, _) => await RunAsync(GenerateHdlSchematicAsync);
+        HdlSchematic.UseDesignRequested += async (_, _) => await RunAsync(async token =>
+        {
+            var root = RequireProject();
+            var design = await services.HdlSchematic.ReadDesignAsync(root, token);
+            if (projectDirectory == root && hdlSchematicProject == root)
+            {
+                HdlSchematic.LoadDesign(design);
+            }
+        });
         HdlSchematic.EditRequested += async (_, _) => await RunAsync(async token =>
         {
             if (currentProjectManifest?.Logic is { } logic)
@@ -87,24 +96,29 @@ public partial class MainWindow
         var root = RequireProject();
         await SaveAllSourcesAsync(root, token);
         var settings = HdlSchematic.ReadSettings();
-        HdlSchematic.Clear("正在综合 Verilog，可用顶部“停止”取消…");
+        HdlSchematic.ReportAttempt("正在综合 Verilog，可用顶部“停止”取消…");
         try
         {
             await services.HdlSchematic.SaveSettingsAsync(root, settings, token);
-            var result = await RunBuildOutputOperationAsync("Verilog 综合",
-                (progress, output) => services.HdlSchematic.GenerateAsync(root, settings, token, progress, output),
+            var (result, diagrams) = await RunBuildOutputOperationAsync("Verilog 综合",
+                (progress, output) => services.HdlSchematic.GeneratePreviewAsync(root, settings, token, progress, output),
                 _ => true, _ => "Verilog 综合成功，电路图已生成。", token);
             if (projectDirectory != root || hdlSchematicProject != root)
             {
                 return;
             }
-            HdlSchematic.ShowResult(result);
+            token.ThrowIfCancellationRequested();
+            HdlSchematic.ShowResult(result, diagrams);
             Log("Verilog 电路图已生成：" + result.NetlistPath + "\n原始综合日志：" + result.LogPath);
             Status.Text = "Verilog 电路图已生成 · " + result.TopModule;
         }
         catch (Exception error)
         {
-            HdlSchematic.Clear(error is OperationCanceledException ? "综合已取消。" : "综合失败，详情见构建日志。" + error.Message.Split('\n')[0]);
+            if (projectDirectory == root && hdlSchematicProject == root)
+
+            {
+                HdlSchematic.ReportAttempt(error is OperationCanceledException ? "综合已取消。" : "生成失败，详情见构建输出。" + error.Message.Split('\n')[0]);
+            }
             throw;
         }
     }

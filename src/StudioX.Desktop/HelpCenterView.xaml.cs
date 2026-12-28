@@ -57,6 +57,10 @@ public partial class HelpCenterView : UserControl
         var results = content.Search(SearchBox.Text, CategoryPicker.SelectedIndex <= 0 ? null : CategoryPicker.SelectedItem as string);
         ArticleList.ItemsSource = results;
         ArticleList.SelectedItem = results.FirstOrDefault(article => article.Id == select) ?? results.FirstOrDefault();
+        if (select != null && SelectedArticle != null)
+        {
+            ArticleList.ScrollIntoView(SelectedArticle);
+        }
         ResultStatus.Text = results.Count == 0 ? "没有匹配的主题。可清除搜索，或用“编译”“串口”“插件”等关键词。"
             : $"{results.Count} / {content.Articles.Count} 篇主题 · 离线可用 · 可搜索正文和错误代码";
         if (results.Count == 0)
@@ -72,8 +76,7 @@ public partial class HelpCenterView : UserControl
             return;
         }
         ArticleTitle.Text = article.Title;
-        ArticleSummary.Text = article.Summary;
-        ArticleBody.Document = HelpDocumentRenderer.Render(article.Markdown);
+        ShowBody(article.Markdown, article.Summary);
         CopyButton.IsEnabled = true;
         RelatedTopics.Children.Clear();
         foreach (var id in article.Related)
@@ -89,11 +92,22 @@ public partial class HelpCenterView : UserControl
         }
     }
 
+    private void ShowBody(string markdown, string summary)
+    {
+        // 摘要随正文滚动，避免小窗口大字号时固定栏挤掉阅读空间。
+        ArticleBody.Document = HelpDocumentRenderer.Render(markdown, summary);
+        if (ArticleBody.IsLoaded && ArticleBody.Template.FindName("PART_ContentHost", ArticleBody) is ScrollViewer viewport)
+
+        {
+            viewport.ScrollToTop();
+        }
+    }
+
     private void ShowEmpty()
     {
         ArticleTitle.Text = "没有找到相关帮助";
-        ArticleSummary.Text = "请缩短关键词，或选择全部主题后再试。";
-        ArticleBody.Document = HelpDocumentRenderer.Render("## 搜索方法\n\n输入功能名称、菜单名称或日志中的关键字。多个词以空格分隔，例如 ESP-IDF XTENSA_GNU_CONFIG。\n\n点击“清除搜索”可恢复完整目录。");
+        ShowBody("## 搜索方法\n\n输入功能名称、菜单名称或日志中的关键字。多个词以空格分隔，例如 ESP-IDF XTENSA_GNU_CONFIG。\n\n点击“清除搜索”可恢复完整目录。",
+            "请缩短关键词，或选择全部主题后再试。");
         RelatedTopics.Children.Clear();
         CopyButton.IsEnabled = false;
     }

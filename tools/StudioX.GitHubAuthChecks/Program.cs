@@ -22,12 +22,12 @@ void Check(bool condition, string label)
 }
 
 var help = await runner.RunAsync(new(git.CredentialManagerExecutable, ["github", "--help"], git.RootDirectory,
-    TimeSpan.FromSeconds(20), git.Environment(), RemoveEnvironment: GitRepositoryService.AmbientVariables));
+    TimeSpan.FromSeconds(20), git.Environment()));
 Check(help.Success && help.StandardOutput.Contains("login", StringComparison.Ordinal)
     && help.StandardOutput.Contains("list", StringComparison.Ordinal)
     && help.StandardOutput.Contains("logout", StringComparison.Ordinal), "bundled GCM exposes account commands");
 var loginHelp = await runner.RunAsync(new(git.CredentialManagerExecutable, ["github", "login", "--help"], git.RootDirectory,
-    TimeSpan.FromSeconds(20), git.Environment(), RemoveEnvironment: GitRepositoryService.AmbientVariables));
+    TimeSpan.FromSeconds(20), git.Environment()));
 Check(loginHelp.Success && loginHelp.StandardOutput.Contains("--browser", StringComparison.Ordinal), "bundled GCM supports browser OAuth");
 
 const string remoteUrl = "https://github.com/example/repo.git";
@@ -37,7 +37,7 @@ var credentialArguments = (IReadOnlyList<string>)typeof(GitRepositoryService)
 var matchingHelper = await runner.RunAsync(new(git.Executable,
     ["-c", "credential.https://github.com.helper=outside-helper", .. credentialArguments,
         "config", "--get-urlmatch", "credential.helper", remoteUrl], git.RootDirectory,
-    TimeSpan.FromSeconds(20), git.Environment(), RemoveEnvironment: GitRepositoryService.AmbientVariables));
+    TimeSpan.FromSeconds(20), git.Environment()));
 Check(matchingHelper.Success && matchingHelper.StandardOutput.Trim() == "manager",
     "repository URL override defeats a broader external credential helper");
 

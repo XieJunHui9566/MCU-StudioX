@@ -111,7 +111,19 @@ public partial class MainWindow
             cancellation.Cancel();
             try
             {
-                await RunBuildOutputOperationAsync("CMake 配置", (_, _) => Task.FromCanceled<BuildReport>(cancellation.Token),
+                await RunBuildOutputOperationAsync("CMake 配置", async (_, output) =>
+                {
+                    await Task.Run(() =>
+                    {
+                        var line = new string('x', 500) + "\n";
+                        for (var i = 0; i < 1200; i++)
+                        {
+                            output.Report(line);
+                        }
+                        output.Report("warning: cancellation tail");
+                    });
+                    return await Task.FromCanceled<BuildReport>(cancellation.Token);
+                },
                     report => report.Success, report => report.Summary, cancellation.Token);
                 throw new InvalidOperationException("Cancelled operation unexpectedly completed.");
             }
@@ -119,6 +131,8 @@ public partial class MainWindow
             {
                 Check(!buildOutputActive && !buildOutputTimer.IsEnabled && buildOutputState == "取消",
                     "a cancelled independent operation drains output and stops its timer before propagating cancellation");
+                Check(BuildLog.Document.TextLength <= 500000 && BuildLog.Text.Contains("较早日志已截断") &&
+                    BuildLog.Text.Contains("warning: cancellation tail"), "bounded output retains the last partial diagnostic when a busy producer cancels");
             }
         }
         BuildLog.Clear();
@@ -133,6 +147,7 @@ public partial class MainWindow
         ReportBuildActivity("校验开发环境组件 fixture.tool / 1.0.0… 50%（1/2）");
         Check(BuildLog.Document.LineCount == 2 && BuildLog.Text.Contains("50% (1/2)"), "clearing a live output resets its progress anchor safely");
         FinishBuildOutput("fixture cleanup", null);
+        await CheckBatchedOutputAsync(Check);
         ApplyTheme(ThemeService.Dark);
         var fixture = Path.Combine(directory, "fixture");
         foreach (var path in Directory.EnumerateFiles(sourceProject, "*", SearchOption.AllDirectories))
@@ -296,5 +311,66 @@ public partial class MainWindow
             using var destination = File.Create(path);
             encoder.Save(destination);
         }
+    }
+
+    private async Task CheckBatchedOutputAsync(Action<bool, string> check)
+    {
+        var edits = 0;
+        void CountEdit(object? sender, EventArgs args) => edits++;
+        BuildLog.TextChanged += CountEdit;
+        try
+        {
+            await RunBuildOutputOperationAsync("编译固件", async (status, output) =>
+            {
+                for (var i = 1; i <= 1024; i++)
+                {
+                    output.Report($"[{i}/1024] src/{i}.c\r\n");
+                }
+                await Dispatcher.InvokeAsync(() =>
+                {
+                }, DispatcherPriority.ContextIdle);
+                check(buildOutputMeasurement is { Completed: 1024, Total: 1024 } && BuildLog.Text.Contains("src/1024.c"),
+                    "high-frequency output and latest real count are visible before the operation completes");
+                status.Report("链接固件");
+                output.Report("warning: across chunks\r");
+                output.Report("\n\n[MX251] 编译源文件 [1/2] a.c\n[MX251] 编译源文件 [2/2] b.c\n");
+                output.Report("[MX251] 链接固件\nerror: unterminated tail");
+                return false;
+            }, value => value, _ => "编译失败", CancellationToken.None);
+        }
+        finally
+        {
+            BuildLog.TextChanged -= CountEdit;
+        }
+        var text = BuildLog.Text;
+        var lines = text.Split('\n');
+        check(edits < 1024 && lines.Where(line => line.Contains("] src/")).Select(line => line[11..])
+            .SequenceEqual(Enumerable.Range(1, 1024).Select(i => $"[{i}/1024] src/{i}.c")),
+            "bursts preserve every line in order with fewer document changes than lines");
+        var warning = Array.FindIndex(lines, line => line.EndsWith("warning: across chunks", StringComparison.Ordinal));
+        var tail = text.IndexOf("error: unterminated tail", StringComparison.Ordinal);
+        check(warning > 0 && lines[warning + 1].Length == 11 && lines[warning + 2].Contains("a.c") &&
+            text.Contains("[阶段] MX251 · 编译源文件") && text.Contains("100% (2/2)") &&
+            tail > 0 && tail < text.IndexOf("[失败]", StringComparison.Ordinal),
+            "phase boundaries, CRLF, empty lines and failure tail survive batching");
+        try
+        {
+            await RunBuildOutputOperationAsync("独立工具", (_, output) =>
+            {
+                output.Report("diagnostic before exception");
+                return Task.FromException<bool>(new IOException("expected output failure"));
+            }, value => value, _ => "unexpected", CancellationToken.None);
+            throw new InvalidOperationException("Expected tool fault");
+        }
+        catch (IOException ex) when (ex.Message == "expected output failure")
+        {
+            check(!buildOutputActive && !buildOutputTimer.IsEnabled && BuildLog.Text.Contains("diagnostic before exception"),
+                "tool exceptions preserve partial output and stop progress");
+        }
+        DeviceLog.Clear();
+        DeviceLog.AppendDeviceFrame(new string('x', 12000));
+        DeviceLog.AppendDeviceFrame("tail");
+        check(DeviceLog.Text == new string('x', 7996) + "tail", "device output retains the same tail without copying the full document on every frame");
+        DeviceLog.Clear();
     }
 }

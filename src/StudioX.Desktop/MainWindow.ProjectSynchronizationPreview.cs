@@ -248,6 +248,8 @@ public partial class MainWindow
             editorDocuments.Count == 1 && !ReferenceEquals(projectChangeSession, originalSession), "project transition retires watcher and rejects late old-workspace changes");
         await CloseProjectAsync(CancellationToken.None, _ => MessageBoxResult.No);
         Check(projectChangeSession is null, "closing project releases the change session");
+        Check(loadingProjectDirectories.Count == 0 && loadedProjectDirectories.Count == 0 && ProjectTree.Items.Count == 0,
+            "closing project releases loaded and in-flight directory nodes");
         await JsonStore.WriteAsync(Path.Combine(directory, "result.json"), new
         {
             success = true,

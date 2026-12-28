@@ -263,4 +263,11 @@
         Condition="'@(AppConfigWithTargetPath)' == ''"></AppConfig>
     </PropertyGroup>
   </Target>
+  <ItemGroup>
+    <Content
+      Include="../../examples/ag32-soft-ip/**/ip.json;../../examples/ag32-soft-ip/**/core.v;../../examples/ag32-soft-ip/**/driver.h.in;../../examples/ag32-soft-ip/**/tb.v"
+      Link="soft-ip/%(RecursiveDir)%(Filename)%(Extension)"
+      CopyToOutputDirectory="PreserveNewest"
+      CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

@@ -15,10 +15,12 @@ public sealed class GdbProcessTransport : IGdbMiTransport
     private readonly SemaphoreSlim writes = new(1, 1);
     private readonly List<Task> readers = [];
     private readonly List<ToolUsageLease> toolLeases = [];
-    private readonly ProbeLease lease;
-    private readonly DebugProcessJob job;
+    private ProbeLease? lease;
+    private ToolWorkspace? imageWorkspace;
+    private readonly ProcessJob job;
     private readonly StreamWriter log;
     private readonly object logSync = new();
+    private StringBuilder? stLinkStartup;
     private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource resetReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool waitingForReset;
@@ -59,15 +61,19 @@ public sealed class GdbProcessTransport : IGdbMiTransport
         return await memoryClient.ReadAsync(address, count, token);
     }
     private readonly TaskCompletionSource detached = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private Process? openocd, gdb;
+    private ToolProtocolProcess? openocd, gdb;
     private long logCharacters;
     private int disposed, faulted;
     private bool closing;
     private volatile bool targetRunning, targetConnected;
     public event Action<string>? RecordReceived;
-    private GdbProcessTransport(string logPath)
+    public GdbDebugAdapter Adapter
     {
-        lease = ProbeLease.Acquire();
+        get;
+    }
+    private GdbProcessTransport(string logPath, DebugTargetProfile target)
+    {
+        Adapter = new(this, target);
         try
         {
             job = new();
@@ -79,30 +85,78 @@ public sealed class GdbProcessTransport : IGdbMiTransport
         catch
         {
             job?.Dispose();
-            lease.Dispose();
             throw;
         }
     }
-    public static async Task<(GdbProcessTransport Transport, OpenOcdDebugPlan Plan)> StartAsync(HardwareDebugPreparation preparation, CancellationToken token)
+
+    /// <summary>仅加载本地符号，不取得探针租约、不启动 OpenOCD，也不连接目标。</summary>
+    public static async Task<GdbProcessTransport> StartLocalAsync(HardwareDebugPreparation preparation, CancellationToken token = default)
     {
-        preparation.Progress?.Report(new("probe", "取得探针所有权并启动 OpenOCD；不会复用其他会话。"));
-        // 只连接本次进程实际声明成功监听的端口，绝不复用已运行的未知 GDB server。
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        var tclListener = new TcpListener(IPAddress.Loopback, 0);
-        tclListener.Start();
-        var tclPort = ((IPEndPoint)tclListener.LocalEndpoint).Port;
-        listener.Stop();
-        tclListener.Stop();
-        var plan = OpenOcdDebugPlanner.Create(preparation.ProjectDirectory, preparation.Configuration, preparation.Tools, preparation.Elf, port, tclPort, preparation.ConnectUnderReset);
-        var transport = new GdbProcessTransport(preparation.LogPath);
-        transport.progress = preparation.Progress;
-        transport.tclPort = tclPort;
-        transport.waitingForReset = preparation.ConnectUnderReset;
+        token.ThrowIfCancellationRequested();
+        var plan = OpenOcdDebugPlanner.Create(preparation.ProjectDirectory, preparation.Configuration, preparation.Tools, preparation.Elf,
+            connectUnderReset: preparation.ConnectUnderReset, useStLinkHla: preparation.UseStLinkHla);
+        var transport = new GdbProcessTransport(preparation.LogPath, OpenOcdDebugPlanner.ResolveTarget(preparation.Configuration));
         try
         {
-            transport.openocd = transport.Launch(plan.OpenOcd, plan.OpenOcdArguments, preparation);
+            // CubeMX 预设及用户链接选项可能剥离符号。让实际 GDB 在目标暂停之前判断，并复用同一进程。
+            preparation.Progress?.Report(new("symbols", "启动 GDB，检查本次 ELF 的源码调试信息。"));
+            // 与下载共用快照校验。私有目录由整个会话持有，保证后续 OpenOCD 读取同一份 ELF。
+            transport.imageWorkspace = await OpenOcdService.StageImageAsync(preparation.Configuration,
+                Path.GetFullPath(preparation.Elf), preparation.ElfSha256, token);
+            transport.gdb = transport.Launch(plan.Gdb, plan.GdbArguments, preparation);
+            transport.readers.Add(transport.DrainAsync(transport.gdb.StandardOutput, "GDB", 0));
+            transport.readers.Add(transport.DrainAsync(transport.gdb.StandardError, "GDB stderr", 0));
+            transport.readers.Add(transport.ObserveExitAsync(transport.gdb, "GDB"));
+            foreach (var command in plan.SymbolCommands)
+            {
+                await transport.Adapter.SendAsync(command, token);
+            }
+            var sources = await transport.Adapter.SendAsync("-file-list-exec-source-files", token);
+            if (sources.Get("files")?.Values.Any() != true)
+            {
+                throw new StudioXException("DEBUG_SYMBOLS", "ELF 不含源码调试信息，未连接探针。请选用 Debug 配置或启用 -g2/-g3，检查链接时是否剥离符号，重新编译并下载后调试。");
+            }
+            preparation.Progress?.Report(new("symbols", "GDB 已加载本次 ELF 并读到源码信息。", true));
+            return transport;
+        }
+        catch
+        {
+            await transport.DisposeAsync();
+            throw;
+        }
+    }
+
+    public static async Task<(GdbProcessTransport Transport, OpenOcdDebugPlan Plan)> StartAsync(HardwareDebugPreparation preparation, CancellationToken token)
+    {
+        var transport = await StartLocalAsync(preparation, token);
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            preparation.Progress?.Report(new("probe", "取得探针所有权并启动 OpenOCD；不会复用其他会话。"));
+            transport.lease = ProbeLease.Acquire();
+            // 只连接本次进程实际声明成功监听的端口，绝不复用已运行的未知 GDB server。
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            using var tclListener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            tclListener.Start();
+            var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            var tclPort = ((IPEndPoint)tclListener.LocalEndpoint).Port;
+            var plan = OpenOcdDebugPlanner.Create(preparation.ProjectDirectory, preparation.Configuration, preparation.Tools,
+                preparation.Elf, port, tclPort, preparation.ConnectUnderReset, preparation.UseStLinkHla);
+            transport.tclPort = tclPort;
+            transport.waitingForReset = preparation.ConnectUnderReset;
+            listener.Stop();
+            tclListener.Stop();
+            token.ThrowIfCancellationRequested();
+            if (OpenOcdDebugPlanner.SupportsStLinkHla(preparation.Configuration))
+            {
+                transport.stLinkStartup = new StringBuilder();
+                var driver = preparation.UseStLinkHla ? "HLA" : "DAPDirect";
+                var speed = OpenOcdDebugPlanner.DebugSpeedKhz(preparation.Configuration);
+                transport.WriteLog($"ST-Link {driver} / SWD {speed} kHz / connectUnderReset={preparation.ConnectUnderReset}");
+            }
+            transport.openocd = transport.Launch(plan.OpenOcd, plan.OpenOcdArguments, preparation, openOcd: true);
+            transport.progress = preparation.Progress;
             transport.readers.Add(transport.DrainAsync(transport.openocd.StandardOutput, "OpenOCD", port));
             transport.readers.Add(transport.DrainAsync(transport.openocd.StandardError, "OpenOCD", port));
             transport.readers.Add(transport.ObserveExitAsync(transport.openocd, "OpenOCD"));
@@ -112,20 +166,27 @@ public sealed class GdbProcessTransport : IGdbMiTransport
                 await transport.resetReady.Task.WaitAsync(TimeSpan.FromSeconds(15), token);
             }
             preparation.Progress?.Report(new("probe", "本会话 OpenOCD 已监听独立端口。", true));
-            preparation.Progress?.Report(new("symbols", "启动 GDB 并加载本次构建的独立 ELF。"));
-            transport.gdb = transport.Launch(plan.Gdb, plan.GdbArguments, preparation);
-            transport.readers.Add(transport.DrainAsync(transport.gdb.StandardOutput, "GDB", port));
-            transport.readers.Add(transport.DrainAsync(transport.gdb.StandardError, "GDB stderr", port));
-            transport.readers.Add(transport.ObserveExitAsync(transport.gdb, "GDB"));
             return (transport, plan);
         }
-        catch
+        catch (Exception error)
         {
+            // 退出通知可能先于最后几行 stderr 到达。回收并读完两条管道后再归因，避免只看到 exit=1。
             await transport.DisposeAsync();
+            if (!token.IsCancellationRequested && transport.stLinkStartup is { Length: > 0 } output &&
+                OpenOcdDebugDiagnostics.F103StLinkFailure(output.ToString(), preparation.UseStLinkHla,
+                    preparation.ConnectUnderReset, error) is { } diagnostic)
+            {
+                if (diagnostic.Code is "DEBUG_STLINK_ID" or "DEBUG_STLINK_SWD")
+                {
+                    preparation.Progress?.Report(new("probe", "已访问 ST-Link，目标连接未完成。", true));
+                    preparation.Progress?.Report(new("target", diagnostic.Message.Split('\n', 2)[0]));
+                }
+                throw diagnostic;
+            }
             throw;
         }
     }
-    private Process Launch(string executable, string[] arguments, HardwareDebugPreparation preparation)
+    private ToolProtocolProcess Launch(string executable, string[] arguments, HardwareDebugPreparation preparation, bool openOcd = false)
     {
         var toolLease = ToolUsageLease.ForExecutable(executable);
         if (toolLease is not null)
@@ -134,7 +195,8 @@ public sealed class GdbProcessTransport : IGdbMiTransport
         }
         var start = new ProcessStartInfo(executable)
         {
-            WorkingDirectory = preparation.ProjectDirectory,
+            WorkingDirectory = imageWorkspace?.DirectoryPath ??
+                (openOcd ? preparation.Configuration.OpenOcdWorkingDirectory(preparation.ProjectDirectory) : preparation.ProjectDirectory),
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardInput = true,
@@ -148,34 +210,7 @@ public sealed class GdbProcessTransport : IGdbMiTransport
         {
             start.ArgumentList.Add(argument);
         }
-        foreach (var name in ToolsetEnvironment.AmbientVariables)
-        {
-            start.Environment.Remove(name);
-        }
-        foreach (var (name, value) in ToolsetEnvironment.Create(preparation.Tools))
-        {
-            start.Environment[name] = value;
-        }
-        var process = Process.Start(start) ?? throw new StudioXException("DEBUG_PROCESS", "无法启动 " + executable);
-        try
-        {
-            job.Add(process);
-        }
-        catch
-        {
-            try
-            {
-                if (!process.HasExited)
-                {
-                    process.Kill(true);
-                }
-            }
-            finally
-            {
-                process.Dispose();
-            }
-            throw;
-        }
+        var process = ToolProtocolProcess.Launch(start, ToolsetEnvironment.Create(preparation.Tools), "DEBUG_PROCESS", job);
         WriteLog($"START {process.Id}: {executable}");
         return process;
     }
@@ -190,6 +225,20 @@ public sealed class GdbProcessTransport : IGdbMiTransport
                     throw new IOException("调试器输出记录过长。");
                 }
                 WriteLog(channel + " < " + line);
+                if (channel == "OpenOCD" && stLinkStartup is not null && (!ready.Task.IsCompletedSuccessfully ||
+                    waitingForReset && !resetReady.Task.IsCompletedSuccessfully))
+                {
+                    lock (logSync)
+                    {
+                        // 只保留启动末尾，完整输出仍按原样保存在会话日志。
+                        const int limit = 8192;
+                        stLinkStartup.AppendLine(line.Length <= limit ? line : line[^limit..]);
+                        if (stLinkStartup.Length > limit)
+                        {
+                            stLinkStartup.Remove(0, stLinkStartup.Length - limit);
+                        }
+                    }
+                }
                 if (channel == "OpenOCD" && (line.Contains("STLINK", StringComparison.Ordinal) || line.Contains("Examination succeed", StringComparison.Ordinal) || line.Contains("processor detected", StringComparison.Ordinal)))
                 {
                     progress?.Report(new(line.Contains("STLINK", StringComparison.Ordinal) ? "probe" : "target", line));
@@ -252,7 +301,7 @@ public sealed class GdbProcessTransport : IGdbMiTransport
             Fail(ex);
         }
     }
-    private async Task ObserveExitAsync(Process process, string name)
+    private async Task ObserveExitAsync(ToolProtocolProcess process, string name)
     {
         await process.WaitForExitAsync();
         if (!closing)
@@ -356,7 +405,7 @@ public sealed class GdbProcessTransport : IGdbMiTransport
     }
     public async ValueTask DisposeAsync()
     {
-        if (disposed == 0)
+        if (disposed == 0 && targetConnected)
         {
             progress?.Report(new("restore", "结束本会话并检查目标恢复；不追加复位或下载。"));
         }
@@ -441,6 +490,7 @@ public sealed class GdbProcessTransport : IGdbMiTransport
             {
                 gdb?.Dispose();
                 openocd?.Dispose();
+                imageWorkspace?.Dispose();
                 try
                 {
                     lock (logSync)
@@ -454,7 +504,7 @@ public sealed class GdbProcessTransport : IGdbMiTransport
                     {
                         toolLease.Dispose();
                     }
-                    lease.Dispose();
+                    lease?.Dispose();
                 }
             }
         }
@@ -463,7 +513,7 @@ public sealed class GdbProcessTransport : IGdbMiTransport
             progress?.Report(new("restore-failed", "探针已释放，但未确认目标恢复运行：" + detachFailure.Message));
             throw new StudioXException("DEBUG_DETACH", "调试进程和探针已释放，但未确认芯片恢复运行。请查看会话日志后重新连接。", detachFailure);
         }
-        if (!restoreConfirmed)
+        if (!restoreConfirmed && (targetConnected || waitingForReset))
         {
             progress?.Report(new("restore-failed", "会话进程和探针已释放；没有取得目标恢复运行的确认，请查看原始日志。"));
         }

@@ -22,5 +22,9 @@
       Include="../StudioX.Extensions/StudioX.Extensions.csproj" />
     <InternalsVisibleTo
       Include="StudioX.DebugValidation" />
+    <InternalsVisibleTo
+      Include="StudioX.CubeMxValidation" />
+    <InternalsVisibleTo
+      Include="StudioX.ResponsivenessValidation" />
   </ItemGroup>
 </Project>

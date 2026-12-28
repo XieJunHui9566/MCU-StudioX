@@ -48,6 +48,7 @@ public partial class HdlWorkflowView : UserControl
         TestbenchTop.Text = simulation.TestbenchTop;
         WaveformSignals.Text = string.Join('\n', simulation.WaveformSignals ?? []);
         LoadDuration(simulation.DurationNanoseconds);
+        CaptureStart.Text = HdlWaveformSurface.FormatTime(simulation.CaptureStartNanoseconds);
         Timeout.Text = simulation.TimeoutSeconds.ToString(CultureInfo.InvariantCulture);
         BuildDirty = false;
         SignalIssue.Visibility = Visibility.Collapsed;
@@ -74,6 +75,11 @@ public partial class HdlWorkflowView : UserControl
             ShowTimeIssue("仿真时长上限须在 1 ns 至 1 小时之间，精确到整纳秒。", Duration);
             return null;
         }
+        if (!HdlWaveValues.TryParseTick(CaptureStart.Text, 1, (long)(duration * unit) - 1, out var offset))
+        {
+            ShowTimeIssue("开始记录时间须早于时长上限，精确到整纳秒。例如 0 ns 或 10 ms。", CaptureStart);
+            return null;
+        }
         if (!int.TryParse(Timeout.Text, out var timeout) || timeout is < 1 or > HdlSimulationSettings.MaximumTimeoutSeconds)
         {
             ShowTimeIssue("运行超时须为 1 至 3600 秒的整数。", Timeout);
@@ -82,6 +88,7 @@ public partial class HdlWorkflowView : UserControl
         return new(1, Lines(SimulationSources), Lines(SimulationIncludes), Lines(SimulationDefines),
             TestbenchFile.Text.Trim(), TestbenchTop.Text.Trim(), (long)(duration * unit), timeout)
         {
+            CaptureStartNanoseconds = offset,
             WaveformSignals = Lines(WaveformSignals) is { Length: > 0 } signals ? signals : null
         };
     }

@@ -47,6 +47,7 @@ Check(PlotScalarCodec.Infer("volatile const uint32_t") == PlotScalar.UInt32, "qu
 await Reject(() => Task.FromResult(PlotScalarCodec.Infer("size_t")), "unknown typedef not guessed");
 await Reject(() => Task.FromResult(PlotScalarCodec.Decode([1], PlotScalar.UInt32, true)), "short memory read rejected");
 Check(OpenOcdMemoryClient.ParseResponse("OK 0x01 255 0 0x7f", 4).SequenceEqual(new byte[] { 1, 255, 0, 127 }), "Tcl decimal and hex bytes");
+Check(OpenOcdMemoryClient.ParseResponse("OK \t0Xff  0\n  34  ", 3) is [255, 0, 34], "Tcl mixed whitespace and uppercase hex");
 await Reject(() => Task.FromResult(OpenOcdMemoryClient.ParseResponse("ERR target not halted", 4)), "running-read refusal not treated as data");
 await Reject(() => Task.FromResult(OpenOcdMemoryClient.ParseResponse("OK 1 2", 4)), "truncated RPC rejected");
 await Reject(() => Task.FromResult(OpenOcdMemoryClient.ParseResponse("OK 256", 1)), "out of range byte rejected");
@@ -111,6 +112,30 @@ await using (var listener = new TestServer(async stream =>
             await client.ReadAsync(0x20000010, 4, CancellationToken.None);
         }, "late RPC cannot contaminate next read");
     }
+}
+
+await using (var listener = new TestServer(async stream =>
+{
+    await TestServer.ReadFrame(stream);
+    await stream.WriteAsync(Encoding.ASCII.GetBytes("OK 7".PadRight(8192) + "\x1a"));
+    await TestServer.ReadFrame(stream);
+    await stream.WriteAsync(Encoding.ASCII.GetBytes("OK 8".PadRight(8193)));
+}))
+{
+    await using var client = new OpenOcdMemoryClient();
+    await client.ConnectAsync(listener.Port, CancellationToken.None);
+    Check(await client.ReadAsync(0x20000010, 1, default) is [7], "8192 byte frame plus terminator accepted");
+    try
+    {
+        await client.ReadAsync(0x20000010, 1, default);
+        throw new InvalidOperationException("Oversized Tcl reply accepted");
+    }
+    catch (IOException error) when (error.Message.Contains("超过限制", StringComparison.Ordinal))
+    {
+        Check(true, "oversized Tcl reply rejected");
+    }
+    await Reject(() => client.ReadAsync(0x20000010, 1, default), "oversized Tcl reply invalidates channel");
+    await listener.Completion;
 }
 
 var source = new TestSource();

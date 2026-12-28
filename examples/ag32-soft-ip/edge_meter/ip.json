@@ -1,0 +1,60 @@
+{
+  "formatVersion": 3,
+  "id": "edge_meter",
+  "version": "1.0.0",
+  "title": "上升沿计数与溢出",
+  "parameters": [
+    {
+      "name": "WIDTH",
+      "label": "数据位宽",
+      "minimum": 1,
+      "maximum": 16,
+      "defaultValue": 8
+    }
+  ],
+  "inputs": [
+    {
+      "name": "signal_in",
+      "width": 1
+    }
+  ],
+  "outputs": [
+    {
+      "name": "overflow",
+      "width": 1,
+      "interrupt": true
+    }
+  ],
+  "windowBytes": 256,
+  "resources": {
+    "lut": 9,
+    "m9k": 0,
+    "parameter": "WIDTH",
+    "lutPerUnit": 3,
+    "m9kPerUnit": 0
+  },
+  "registers": [
+    {
+      "name": "clear",
+      "width": 1,
+      "access": "WO",
+      "offset": 0,
+      "reset": 0,
+      "fields": [
+        {
+          "name": "all",
+          "lsb": 0,
+          "width": 1
+        }
+      ]
+    },
+    {
+      "name": "count",
+      "width": "WIDTH",
+      "access": "RO",
+      "offset": 4,
+      "reset": 0,
+      "fields": []
+    }
+  ]
+}

@@ -13,12 +13,13 @@ internal sealed class PluginAppearanceView : UserControl
     private readonly Func<WorkbenchStyle, Task> apply;
     private readonly Action<string> diagnostic;
     private readonly Func<ThemeDefinition, Task<byte[]?>> loadArtwork;
-    private readonly Dictionary<string, ImageSource> artworkCache = new(StringComparer.Ordinal);
+    private string? previewAsset;
+    private Task<ImageSource>? previewImage;
     private int artworkPreviewGeneration;
     private readonly ComboBox themePicker = new() { Name = "AppearanceTheme", DisplayMemberPath = "DisplayName" };
     private readonly ComboBox uiFont = new() { Name = "AppearanceUiFont", IsTextSearchEnabled = true };
     private readonly ComboBox codeFont = new() { Name = "AppearanceCodeFont", IsTextSearchEnabled = true };
-    private readonly Slider uiSize = new() { Name = "AppearanceUiSize", Minimum = 11, Maximum = 18, TickFrequency = 1, IsSnapToTickEnabled = true };
+    private readonly Slider uiSize = new() { Name = "AppearanceUiSize", Minimum = TypographySettings.MinimumSize, Maximum = TypographySettings.MaximumSize, TickFrequency = 1, IsSnapToTickEnabled = true };
     private readonly Slider codeSize = new() { Name = "AppearanceCodeSize", Minimum = 10, Maximum = 28, TickFrequency = 1, IsSnapToTickEnabled = true };
     private readonly CheckBox bold = new() { Name = "AppearanceBold", Content = "粗体", Margin = new Thickness(0, 4, 18, 4) };
     private readonly CheckBox italic = new() { Name = "AppearanceItalic", Content = "斜体", Margin = new Thickness(0, 4, 0, 4) };
@@ -35,6 +36,7 @@ internal sealed class PluginAppearanceView : UserControl
 
     internal Task PendingApply { get; private set; } = Task.CompletedTask;
     internal Task PendingArtworkPreview { get; private set; } = Task.CompletedTask;
+    internal Task PendingFonts { get; private set; } = Task.CompletedTask;
 
     public PluginAppearanceView(PluginAppearanceDefinition catalog, Func<WorkbenchStyle> current,
         Func<WorkbenchStyle, Task> apply, Action<string> diagnostic, Func<ThemeDefinition, Task<byte[]?>> loadArtwork)
@@ -47,11 +49,10 @@ internal sealed class PluginAppearanceView : UserControl
         themePicker.ItemsSource = catalog.Themes.Select(StudioX.Application.Plugins.PluginAppearanceCatalog.ToTheme)
             .Concat(new[] { selected.Theme, ThemeService.Dark, ThemeService.Light })
             .DistinctBy(theme => theme.Id).ToArray();
-        var fonts = TextFontCatalog.Families;
-        uiFont.ItemsSource = new[] { TextFontCatalog.Recover(selected.Typography).FontFamily }.Concat(fonts).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        uiFont.ItemsSource = new[] { TextFontCatalog.Recover(selected.Typography).FontFamily };
         codeFont.ItemsSource = new[] { selected.Editor.FontFamily, "Cascadia Mono", "Cascadia Code", "Consolas", "JetBrains Mono" }
             .Where(TextFontCatalog.IsTextFamily)
-            .Concat(fonts).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 
         var body = new StackPanel { MaxWidth = 1000, HorizontalAlignment = HorizontalAlignment.Stretch };
         body.Children.Add(Label("选择主题、氛围与字体，查看预览后应用。", true));
@@ -127,7 +128,55 @@ internal sealed class PluginAppearanceView : UserControl
         showArtwork.Checked += (_, _) => Preview();
         showArtwork.Unchecked += (_, _) => Preview();
         artworkOpacity.ValueChanged += (_, _) => Preview();
+        // 插件在欢迎页就会装配。仅实际打开外观页时才枚举字体、解码预览。
+        IsVisibleChanged += OnVisibilityChanged;
         Load(selected);
+    }
+
+    private void OnVisibilityChanged(object sender, DependencyPropertyChangedEventArgs args)
+    {
+        if (!IsVisible)
+        {
+            artworkPreviewGeneration++;
+            sampleArtwork.Source = null;
+            previewImage = null;
+            return;
+        }
+        if (!fontsRequested)
+        {
+            fontsRequested = true;
+            PendingFonts = AppendFontsAsync();
+        }
+        if (ready)
+        {
+            PendingArtworkPreview = PreviewArtworkAsync(Draft.Theme, ++artworkPreviewGeneration);
+        }
+    }
+
+    private bool fontsRequested;
+    private async Task AppendFontsAsync()
+    {
+        try
+        {
+            var fonts = await TextFontCatalog.ListAsync();
+            // 枚举期间用户仍可选常用项，合并时保留最新选择和未保存的草稿。
+            ready = false;
+            foreach (var picker in new[] { uiFont, codeFont })
+            {
+                var family = picker.SelectedItem;
+                picker.ItemsSource = ((string[])picker.ItemsSource).Concat(fonts).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                picker.SelectedItem = family;
+            }
+        }
+        catch (Exception error)
+        {
+            diagnostic(error.ToString());
+            status.Text = "系统字体读取失败，仍可使用常用字体。";
+        }
+        finally
+        {
+            ready = true;
+        }
     }
 
     private void Load(WorkbenchStyle style)
@@ -211,7 +260,7 @@ internal sealed class PluginAppearanceView : UserControl
         }, new Point(0, .5), new Point(1, .5));
         sample.BorderBrush = Color("Border");
         sampleUi.Foreground = Color("Text");
-        sampleUi.FontFamily = new FontFamily(draft.Typography.FontFamily);
+        sampleUi.FontFamily = TextFontCatalog.InterfaceFont(draft.Typography.FontFamily);
         sampleUi.FontSize = draft.Typography.FontSize;
         sampleCode.Foreground = Color("Accent");
         sampleCode.FontFamily = new FontFamily(draft.Editor.FontFamily + ", Consolas");
@@ -224,24 +273,30 @@ internal sealed class PluginAppearanceView : UserControl
             swatches.Children.Add(new Border { Background = Color(key), Width = 40, Height = 8, Margin = new Thickness(0, 0, 6, 0), CornerRadius = new CornerRadius(3), ToolTip = draft.Theme.Colors[key] });
         }
         status.Text = "预览未保存";
-        PendingArtworkPreview = PreviewArtworkAsync(draft.Theme, ++artworkPreviewGeneration);
+        if (IsVisible)
+        {
+            PendingArtworkPreview = PreviewArtworkAsync(draft.Theme, ++artworkPreviewGeneration);
+        }
     }
 
     private async Task PreviewArtworkAsync(ThemeDefinition theme, int generation)
     {
-        sampleArtwork.Source = null;
         if (theme.Artwork is null || theme.Artwork.Opacity == 0)
         {
+            sampleArtwork.Source = null;
+            previewImage = null;
             return;
         }
         try
         {
-            if (!artworkCache.TryGetValue(theme.Artwork.Asset, out var image))
+            // 连续拖动强度或字号时复用同一次读取和解码，只保留当前预览。
+            if (previewAsset != theme.Artwork.Asset || previewImage is null || previewImage.IsFaulted || previewImage.IsCanceled)
             {
-                var bytes = await loadArtwork(theme) ?? throw new InvalidDataException("主题没有可用插画。");
-                image = MainWindow.DecodeThemeArtwork(bytes);
-                artworkCache[theme.Artwork.Asset] = image;
+                sampleArtwork.Source = null;
+                previewAsset = theme.Artwork.Asset;
+                previewImage = DecodePreviewAsync(theme);
             }
+            var image = await previewImage;
             if (generation == artworkPreviewGeneration)
             {
                 sampleArtwork.Source = image;
@@ -250,12 +305,18 @@ internal sealed class PluginAppearanceView : UserControl
         }
         catch (Exception error)
         {
-            diagnostic(error.ToString());
             if (generation == artworkPreviewGeneration)
             {
+                diagnostic(error.ToString());
                 status.Text = "氛围预览失败：" + error.Message;
             }
         }
+    }
+
+    private async Task<ImageSource> DecodePreviewAsync(ThemeDefinition theme)
+    {
+        var bytes = await loadArtwork(theme) ?? throw new InvalidDataException("主题没有可用插画。");
+        return await Task.Run(() => MainWindow.DecodeThemeArtwork(bytes, 1024));
     }
 
     private async Task SaveAsync()

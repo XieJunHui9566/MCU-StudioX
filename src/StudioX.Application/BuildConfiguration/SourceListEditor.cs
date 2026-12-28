@@ -1,6 +1,7 @@
 namespace StudioX.Application.BuildConfiguration;
 
 using System.Text.RegularExpressions;
+using StudioX.Application.Editing;
 using StudioX.Foundation;
 using static LiteralCMakeSyntax;
 
@@ -57,20 +58,31 @@ internal sealed class SourceListEditor
         var target = targets.SingleOrDefault(target => target.Name == targetName) ?? throw Unsupported("请选择此构建文件中明确的目标");
         var replacements = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         var added = new List<string>();
-        var existing = target.Sources.SelectMany(argument => argument.Value.Split(';')).Select(normalize).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (operations.GroupBy(operation => operation.Path, StringComparer.OrdinalIgnoreCase).Any(group => group.Select(operation => operation.Kind).Distinct().Count() > 1))
+        // 路径核对限于本次预览，真正应用前由登记服务重新解析当前快照。
+        var sources = new List<(Argument Argument, string[] Values, string[] Paths)>();
+        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var argument in target.Sources)
         {
-            throw Unsupported("同一路径不能同时加入、移除或改名");
+            var values = argument.Value.Split(';');
+            var paths = Array.ConvertAll(values, value => normalize(value));
+            existing.UnionWith(paths);
+            sources.Add((argument, values, paths));
         }
+        var requested = new Dictionary<string, SourceRegistrationKind>(StringComparer.OrdinalIgnoreCase);
         foreach (var operation in operations)
         {
             if (!Enum.IsDefined(operation.Kind))
             {
                 throw Unsupported("登记操作不受支持");
             }
+            var first = requested.TryAdd(operation.Path, operation.Kind);
+            if (!first && requested[operation.Path] != operation.Kind)
+            {
+                throw Unsupported("同一路径不能同时加入、移除或改名");
+            }
             if (operation.Kind == SourceRegistrationKind.Add)
             {
-                if (existing.Contains(operation.Path) || added.Contains(operation.Path, StringComparer.OrdinalIgnoreCase))
+                if (existing.Contains(operation.Path) || !first)
                 {
                     continue;
                 }
@@ -89,16 +101,29 @@ internal sealed class SourceListEditor
         {
             throw Unsupported("改名后的路径已经登记或存在重复修改");
         }
-        var edits = new List<(int Start, int Length, string Value)>();
-        foreach (var argument in target.Sources)
+        var edits = new List<TextSearchMatch>();
+        foreach (var (argument, values, paths) in sources)
         {
-            var values = argument.Value.Split(';');
-            if (!values.Any(value => replacements.ContainsKey(normalize(value))))
+            var kept = 0;
+            var changed = false;
+            for (var i = 0; i < paths.Length; i++)
             {
-                continue;
+                if (!replacements.TryGetValue(paths[i], out var replacement))
+                {
+                    values[kept++] = values[i];
+                    continue;
+                }
+                changed = true;
+                if (replacement is not null)
+                {
+                    values[kept++] = relative(replacement);
+                }
             }
-            var next = values.Select(value => replacements.TryGetValue(normalize(value), out var replacement) ? replacement is null ? null : relative(replacement) : value).Where(value => value is not null).ToArray();
-            edits.Add((argument.Start, argument.End - argument.Start, next.Length == 0 ? "" : Quote(string.Join(';', next))));
+            if (changed)
+            {
+                var next = kept == 0 ? "" : Quote(string.Join(';', values, 0, kept));
+                edits.Add(new(argument.Start, argument.End - argument.Start, next));
+            }
         }
         if (added.Count > 0)
         {
@@ -106,7 +131,7 @@ internal sealed class SourceListEditor
             var newline = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
             if (target.AppendCall is null)
             {
-                edits.Add((text.Length, 0, newline + "target_sources(" + target.Name + " " + target.Scope + " " + string.Join(' ', values) + ")" + newline));
+                edits.Add(new(text.Length, 0, newline + "target_sources(" + target.Name + " " + target.Scope + " " + string.Join(' ', values) + ")" + newline));
             }
             else
             {
@@ -117,15 +142,10 @@ internal sealed class SourceListEditor
                 var inserted = whitespace.All(char.IsWhiteSpace)
                     ? (offset == target.AppendCall.Close ? "    " : "") + prefix + string.Join(' ', values) + newline + whitespace
                     : " " + prefix + string.Join(' ', values) + " ";
-                edits.Add((offset, 0, inserted));
+                edits.Add(new(offset, 0, inserted));
             }
         }
-        var result = text;
-        foreach (var edit in edits.OrderByDescending(edit => edit.Start))
-        {
-            result = result.Remove(edit.Start, edit.Length).Insert(edit.Start, edit.Value);
-        }
-        return result;
+        return WorkspaceEditService.ApplyText(text, edits);
     }
     private void ReadNative(IReadOnlyList<Call> calls)
     {

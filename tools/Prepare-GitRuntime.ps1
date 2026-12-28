@@ -1,5 +1,6 @@
 param([string]$SevenZip)
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Invoke-StudioXPrivateTool.ps1')
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $version = '2.55.0.5'
 $sha256 = '5AA8A20F6E9ABB2C755F0E73C91C687701A46B309AD84A0CA6509380FA4AE290'
@@ -92,30 +93,9 @@ if (!$taskGitRoot.StartsWith([IO.Path]::GetFullPath((Join-Path $projectRoot 'art
 {
     throw 'Git staging escaped workspace.'
 }
-$start = [Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32/cmd.exe'))
-$start.WorkingDirectory = $taskGitRoot;
-$start.UseShellExecute = $false;
-$start.CreateNoWindow = $true
-$start.RedirectStandardOutput = $true;
-$start.RedirectStandardError = $true
-# 厂商脚本内部调用 git --exec-path，不能误选开发机已有的 Git。
-$start.Environment['PATH'] = (Join-Path $taskGitRoot 'cmd') + ';' + (Join-Path $taskGitRoot 'mingw64/bin') + ';' + (Join-Path $taskGitRoot 'usr/bin') + ';' + $env:PATH
-foreach ($key in @($start.Environment.Keys | Where-Object { $_ -like 'GIT_*' }))
-{
-    $start.Environment.Remove($key) | Out-Null
-}
-$start.ArgumentList.Add('/d');
-$start.ArgumentList.Add('/c');
-$start.ArgumentList.Add('post-install.bat')
-$process = [Diagnostics.Process]::Start($start)
-$stdout = $process.StandardOutput.ReadToEndAsync();
-$stderr = $process.StandardError.ReadToEndAsync()
-if (!$process.WaitForExit(120000))
-{
-    $process.Kill($true);
-    throw 'Portable Git post-install timed out.'
-}
-$diagnostics = $stdout.GetAwaiter().GetResult() + $stderr.GetAwaiter().GetResult()
+# 便携安装脚本只能找到本次展开的 Git，避免写入用户配置或误用本机开发工具。
+$gitBins = @('cmd', 'mingw64/bin', 'usr/bin') | ForEach-Object { Join-Path $taskGitRoot $_ }
+$diagnostics = Invoke-StudioXPrivateTool -Program (Join-Path ([Environment]::GetFolderPath('System')) 'cmd.exe') -ToolArguments @('/d', '/c', 'post-install.bat') -WorkingDirectory $taskGitRoot -ToolDirectories $gitBins -TimeoutMilliseconds 120000 -AllowNonzeroExit
 foreach ($name in @('hosts', 'protocols', 'services', 'networks'))
 {
     $taskLocalFile = [IO.Path]::GetFullPath((Join-Path $taskGitRoot "etc/$name"))

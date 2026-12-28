@@ -1,0 +1,64 @@
+{
+  "formatVersion": 3,
+  "id": "pulse_train",
+  "version": "1.0.0",
+  "title": "定长脉冲列",
+  "parameters": [
+    {
+      "name": "WIDTH",
+      "label": "数据位宽",
+      "minimum": 1,
+      "maximum": 16,
+      "defaultValue": 12
+    }
+  ],
+  "inputs": [],
+  "outputs": [
+    {
+      "name": "pulse",
+      "width": 1
+    },
+    {
+      "name": "done",
+      "width": 1,
+      "interrupt": true
+    }
+  ],
+  "windowBytes": 256,
+  "resources": {
+    "lut": 12,
+    "m9k": 0,
+    "parameter": "WIDTH",
+    "lutPerUnit": 4,
+    "m9kPerUnit": 0
+  },
+  "registers": [
+    {
+      "name": "length",
+      "width": "WIDTH",
+      "access": "WO",
+      "offset": 0,
+      "reset": 0,
+      "fields": []
+    },
+    {
+      "name": "state",
+      "width": 2,
+      "access": "RO",
+      "offset": 4,
+      "reset": 0,
+      "fields": [
+        {
+          "name": "busy",
+          "lsb": 0,
+          "width": 1
+        },
+        {
+          "name": "complete",
+          "lsb": 1,
+          "width": 1
+        }
+      ]
+    }
+  ]
+}

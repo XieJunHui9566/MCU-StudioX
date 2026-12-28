@@ -8,5 +8,5 @@ public sealed class AgentEditPlan(string id, string taskId, string reason, IRead
     public bool IsAtomic { get; } = isAtomic;
     public IReadOnlyList<WorkspaceFileChange> Changes { get; internal set; } = changes;
     public string Status { get; internal set; } = "pending";
-    public DateTimeOffset CreatedUtc { get; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset CreatedUtc { get; internal init; } = DateTimeOffset.UtcNow;
 }

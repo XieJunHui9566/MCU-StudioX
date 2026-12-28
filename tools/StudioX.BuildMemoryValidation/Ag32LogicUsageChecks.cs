@@ -72,9 +72,14 @@ internal static class Ag32LogicUsageChecks
         try
         {
             await new BuildService(new ToolsetCatalog(Path.Combine(root, "missing-tools"))).BuildAsync(root);
+            throw new InvalidOperationException("Missing device manifest accepted");
         }
-        catch (StudioXException)
+        catch (StudioXException error) when (error.Code == "AG32_BUILD_INPUT" &&
+            error.InnerException is DirectoryNotFoundException or FileNotFoundException)
         {
+            var failed = await File.ReadAllTextAsync(logPath);
+            check(failed.Contains(error.Code, StringComparison.Ordinal) && failed.Contains("manifest.json", StringComparison.Ordinal) &&
+                !failed.Contains("CMake configure only", StringComparison.Ordinal), "missing manifest replaces stale log and retains file error");
         }
         report = await service.ReadAsync(root);
         check(report.LogicUsage is null && report.Targets.Count == 0 && !File.Exists(snapshotPath), "failed build clears both logic and memory snapshots");

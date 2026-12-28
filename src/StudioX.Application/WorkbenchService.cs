@@ -99,9 +99,17 @@ public sealed class WorkbenchService : IAsyncDisposable
         get;
     }
     public WorkbenchService(string runtimeDirectory, string dataDirectory, Func<SerialSettings, IDeviceTransport>? monitorTransportFactory = null)
+        : this(runtimeDirectory, dataDirectory, monitorTransportFactory, null)
+    {
+    }
+
+    // 隔离工作台可以复用宿主选定的私有许可目录，避免将凭据复制进临时工程或验证产物。
+    public WorkbenchService(string runtimeDirectory, string dataDirectory, Func<SerialSettings, IDeviceTransport>? monitorTransportFactory,
+        string? ag32MappingLicenseDirectory)
     {
         RuntimeDirectory = Path.GetFullPath(runtimeDirectory);
         DataDirectory = Path.GetFullPath(dataDirectory);
+        ag32MappingLicenseDirectory ??= Path.Combine(DataDirectory, "licenses", "ag32-pin-mapping");
         McuFavorites = new(DataDirectory);
         Distribution = new(DataDirectory);
         FirstProjectGuide = new(DataDirectory);
@@ -128,7 +136,7 @@ public sealed class WorkbenchService : IAsyncDisposable
         ToolInventory = new ToolInventoryService(Toolsets);
         EspressifProjectVersions = new(Packs, Toolsets);
         ToolEnvironment = new ToolEnvironmentService(Toolsets);
-        Builds = new BuildService(Toolsets, Path.Combine(DataDirectory, "licenses", "ag32-pin-mapping"), DataDirectory);
+        Builds = new BuildService(Toolsets, ag32MappingLicenseDirectory, DataDirectory);
         BuildAssembly = new(Toolsets);
         Mx251Settings = new(Builds, Files);
         Mx251Downloads = new(new Mx251IspService(Toolsets, DataDirectory), Builds, Devices);
@@ -141,10 +149,10 @@ public sealed class WorkbenchService : IAsyncDisposable
         Ag32Logic = new Ag32LogicWorkflowService();
         Verilog = new VerilogAssistanceService(Toolsets);
         HdlSchematic = new HdlSchematicService(RuntimeDirectory);
-        HdlWorkflow = new HdlWorkflowService(Toolsets, Path.Combine(DataDirectory, "licenses", "ag32-pin-mapping"));
-        Ag32PinMapping = new Ag32PinMappingBuildService(Toolsets, Path.Combine(DataDirectory, "licenses", "ag32-pin-mapping"));
-        Ag32PinPlanning = new Ag32PinPlanningService(Toolsets);
-        CubeMx = new CubeMxImportService(Toolsets);
+        HdlWorkflow = new HdlWorkflowService(Toolsets, ag32MappingLicenseDirectory);
+        Ag32PinMapping = new Ag32PinMappingBuildService(Toolsets, ag32MappingLicenseDirectory);
+        Ag32PinPlanning = new Ag32PinPlanningService(Toolsets, DataDirectory);
+        CubeMx = new CubeMxImportService(Toolsets, Builds);
         Downloads = new OpenOcdService(Toolsets);
         EspressifDownloads = new EspressifDownloadService(new EspressifFlashService(Toolsets), Devices);
         StcIsp = new StcIspService(Toolsets, RuntimeDirectory, DataDirectory);

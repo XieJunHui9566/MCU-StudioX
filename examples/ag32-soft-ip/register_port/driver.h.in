@@ -1,0 +1,2 @@
+static inline int {{ip}}_Enable(void) { return {{write:value}}({{mask:enable}}); }
+static inline int {{ip}}_Sample(uint32_t *value) { return {{read:sense}}(value); }

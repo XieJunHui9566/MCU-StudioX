@@ -100,28 +100,52 @@ internal static class EspressifModuleSdkConfig
         return original;
     }
 
-    private static async Task<string> SourceConfigurationAsync(string root, CancellationToken token)
+    internal const string DescriptionPath = ".build/project_description.json";
+
+    internal static async Task<string?> ReadConfigurationPathAsync(string root, CancellationToken token)
     {
-        var description = PathBoundary.Resolve(root, ".build/project_description.json");
-        var managed = PathBoundary.Resolve(root, EspressifModuleSettings.GeneratedConfigPath);
-        if (File.Exists(description))
+        var description = PathBoundary.Resolve(root, DescriptionPath);
+        if (!File.Exists(description))
+        {
+            return null;
+        }
+        try
         {
             using var json = JsonDocument.Parse(await File.ReadAllTextAsync(description, token));
-            if (json.RootElement.TryGetProperty("project_path", out var project) && project.GetString() is { } projectPath &&
-                EspressifPathIdentity.AreEqual(projectPath, root) && json.RootElement.TryGetProperty("config_file", out var config) &&
-                config.GetString() is { } configPath)
+            if (json.RootElement.ValueKind != JsonValueKind.Object ||
+                !json.RootElement.TryGetProperty("project_path", out var project) || project.ValueKind != JsonValueKind.String ||
+                !EspressifPathIdentity.AreEqual(project.GetString()!, root) ||
+                !json.RootElement.TryGetProperty("config_file", out var config) || config.ValueKind != JsonValueKind.String)
             {
-                var canonical = EspressifPathIdentity.NormalizePath(Path.GetFullPath(configPath, root));
-                var relative = Path.GetRelativePath(EspressifPathIdentity.NormalizePath(root), canonical).Replace('\\', '/');
-                if (!relative.StartsWith("../", StringComparison.Ordinal) && !Path.IsPathFullyQualified(relative))
-                {
-                    var actual = PathBoundary.Resolve(root, relative);
-                    if (File.Exists(actual) && !EspressifPathIdentity.AreEqual(actual, managed))
-                    {
-                        await JsonStore.WriteAsync(PathBoundary.Resolve(root, BaseRelativePath), new NativeBase(root, relative), token);
-                        return actual;
-                    }
-                }
+                return null;
+            }
+            var canonical = EspressifPathIdentity.NormalizePath(Path.GetFullPath(config.GetString()!, root));
+            var relative = Path.GetRelativePath(EspressifPathIdentity.NormalizePath(root), canonical).Replace('\\', '/');
+            if (relative == ".." || relative.StartsWith("../", StringComparison.Ordinal) || Path.IsPathFullyQualified(relative))
+            {
+                return null;
+            }
+            return File.Exists(PathBoundary.Resolve(root, relative)) ? relative : null;
+        }
+        catch (JsonException)
+        {
+            // 原生描述属于可重建缓存，配置阶段会重新生成并严格核对实际结果。
+            return null;
+        }
+    }
+
+    internal static Task WriteBaseAsync(string root, string relative, CancellationToken token) =>
+        JsonStore.WriteAsync(PathBoundary.Resolve(root, BaseRelativePath), new NativeBase(root, relative), token);
+
+    private static async Task<string> SourceConfigurationAsync(string root, CancellationToken token)
+    {
+        if (await ReadConfigurationPathAsync(root, token) is { } relative)
+        {
+            var actual = PathBoundary.Resolve(root, relative);
+            if (!EspressifPathIdentity.AreEqual(actual, PathBoundary.Resolve(root, EspressifModuleSettings.GeneratedConfigPath)))
+            {
+                await WriteBaseAsync(root, relative, token);
+                return actual;
             }
         }
         var existing = await ReadBaseAsync(root, token);

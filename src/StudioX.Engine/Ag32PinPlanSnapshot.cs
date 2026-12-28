@@ -14,6 +14,10 @@ public sealed record Ag32PinPlanSnapshot(string DeviceId, string TargetDevice, s
         get; init;
     }
     public Ag32VerilogPort[] VerilogPorts { get; init; } = [];
+    public Ag32InterconnectPlan? Interconnect
+    {
+        get; init;
+    }
     public Ag32SystemPeripherals SystemPeripherals { get; init; } = new();
     public Ag32TimerSettings[] Timers { get; init; } = [];
     public Ag32BusSettings[] Buses { get; init; } = [];

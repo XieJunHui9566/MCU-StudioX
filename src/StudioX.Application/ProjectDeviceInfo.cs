@@ -16,7 +16,7 @@ public sealed record ProjectDeviceInfo(string Manufacturer, string DeviceName, s
         ProjectKind.Arduino => new(project.Arduino!.Platform.Id == "esp32" ? "Espressif" : "Microchip", Engine.Arduino.ArduinoBoard.Require(project.Arduino.BoardId).DisplayName,
             "Arduino sketch", "官方 Arduino 编译流程；库和工具版本按工程锁定。", project.Arduino!.Platform.DisplayName, ProjectCapabilities.For(project).Scope),
         ProjectKind.CubeMx => new("STMicroelectronics", project.DeviceId, "STM32CubeMX 生成工程",
-            "保留 CubeMX 生成的工程配置，未使用 StudioX 起始模板。", "未使用 .mcupack", ""),
+            "保留 CubeMX 生成的工程配置，未使用 StudioX 起始模板。", "CubeMX / ARM GCC", CubeMxIdentity.DescribeTarget(project.DeviceId)),
         ProjectKind.Zephyr when project.Zephyr?.FormatVersion == 2 => new("STMicroelectronics", project.DeviceId, "Zephyr",
             "Zephyr " + project.Zephyr.ZephyrVersion + "；内部时钟与最小线程，自定义板级配置随工程保存。", project.PackId,
             "按实际 PCB 调整 DTS、app.overlay 和 prj.conf；编译不代表实板验证，下载与调试尚未接入。"),

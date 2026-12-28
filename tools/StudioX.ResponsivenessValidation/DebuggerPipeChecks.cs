@@ -23,6 +23,7 @@ internal static class DebuggerPipeChecks
         Run("gdb-normal-response", () => GdbSuccessAsync(output)),
         Run("process-blocked-stdin-timeout", ProcessDeadlineAsync),
         Run("serial-burst-disconnect-and-send-cancel", () => LifecycleChecks.SerialAsync(output)),
+        Run("device-ownership-and-concurrent-close", LifecycleChecks.OwnershipAsync),
         Run("terminal-large-paste-shutdown", LifecycleChecks.TerminalAsync));
 
     private static async Task<CheckResult> Run(string name, Func<Task<string>> check)
@@ -97,7 +98,7 @@ internal static class DebuggerPipeChecks
         }
         else
         {
-            // Windows 匿名管道容量为 4096 字节；填满后 quit 的刷新会等待读取者。
+            // 进程标准输入的出站缓冲区为 4096 字节；填满后 quit 的刷新会等待读取者。
             await fixture.Child.StandardInput.BaseStream.WriteAsync(new byte[4096]).AsTask().WaitAsync(TimeSpan.FromSeconds(2));
         }
         var close = fixture.Mdb!.DisposeAsync().AsTask();
@@ -211,7 +212,7 @@ internal static class DebuggerPipeChecks
     /// <summary>直接注入本工具创建的管道，绕过生产构造函数中的 SDK 和探针获取，执行生产通信与关闭方法。</summary>
     private sealed class PipeFixture : IAsyncDisposable
     {
-        public required Process Child
+        public required StudioX.Foundation.ToolProtocolProcess Child
         {
             get; init;
         }
@@ -251,7 +252,8 @@ internal static class DebuggerPipeChecks
 
         public static async Task<PipeFixture> CreateAsync(string output, string name, bool gdb, string mode = "idle")
         {
-            var child = Process.Start(Program.ChildStart(mode))!;
+            var job = new StudioX.Foundation.ProcessJob();
+            var child = StudioX.Foundation.ToolProtocolProcess.Launch(Program.ChildStart(mode), deviceJob: job);
             try
             {
                 if (await child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(3)) != "ready")
@@ -261,9 +263,6 @@ internal static class DebuggerPipeChecks
                 var gate = new SemaphoreSlim(1, 1);
                 var trace = new StreamWriter(Path.Combine(output, name + ".log")) { AutoFlush = true };
                 var lifetime = new CancellationTokenSource();
-                var jobType = typeof(MdbProcess).Assembly.GetType("StudioX.Engine.Debugging.DebugProcessJob")!;
-                var job = (IDisposable)Activator.CreateInstance(jobType)!;
-                jobType.GetMethod("Add")!.Invoke(job, [child]);
                 var product = RuntimeHelpers.GetUninitializedObject(gdb ? typeof(GdbProcessTransport) : typeof(MdbProcess));
                 Set(product, gdb ? "gdb" : "process", child);
                 Set(product, gdb ? "writes" : "commands", gate);
@@ -311,6 +310,7 @@ internal static class DebuggerPipeChecks
                     child.Kill(true);
                 }
                 child.Dispose();
+                job.Dispose();
                 throw;
             }
         }

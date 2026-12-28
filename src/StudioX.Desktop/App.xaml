@@ -16,6 +16,15 @@
       <system:Double
         xmlns:system="clr-namespace:System;assembly=mscorlib"
         x:Key="WorkbenchFontSize">13</system:Double>
+      <system:Double
+        xmlns:system="clr-namespace:System;assembly=mscorlib"
+        x:Key="WorkbenchCaptionSize">11</system:Double>
+      <system:Double
+        xmlns:system="clr-namespace:System;assembly=mscorlib"
+        x:Key="WorkbenchDetailSize">12</system:Double>
+      <system:Double
+        xmlns:system="clr-namespace:System;assembly=mscorlib"
+        x:Key="WorkbenchHeadingSize">16</system:Double>
       <SolidColorBrush
         x:Key="Background"
         Color="#1E1F22" />
@@ -373,6 +382,12 @@
         TargetType="Button"
         BasedOn="{StaticResource ToolButton}">
         <Setter
+          Property="Height"
+          Value="Auto" />
+        <Setter
+          Property="MinHeight"
+          Value="30" />
+        <Setter
           Property="Width"
           Value="Auto" />
         <Setter
@@ -689,6 +704,12 @@
       <Style
         TargetType="Menu">
         <Setter
+          Property="FontFamily"
+          Value="{DynamicResource WorkbenchFontFamily}" />
+        <Setter
+          Property="FontSize"
+          Value="{DynamicResource WorkbenchFontSize}" />
+        <Setter
           Property="Background"
           Value="Transparent" />
         <Setter
@@ -709,10 +730,10 @@
           Value="{DynamicResource Border}" />
         <Setter
           Property="FontFamily"
-          Value="Segoe UI, Microsoft YaHei UI" />
+          Value="{DynamicResource WorkbenchFontFamily}" />
         <Setter
           Property="FontSize"
-          Value="13" />
+          Value="{DynamicResource WorkbenchFontSize}" />
         <Setter
           Property="Template">
           <Setter.Value>
@@ -741,6 +762,12 @@
         BasedOn="{StaticResource CodeContextMenu}" />
       <Style
         TargetType="MenuItem">
+        <Setter
+          Property="FontFamily"
+          Value="{DynamicResource WorkbenchFontFamily}" />
+        <Setter
+          Property="FontSize"
+          Value="{DynamicResource WorkbenchFontSize}" />
         <Setter
           Property="Foreground"
           Value="{DynamicResource Text}" />
@@ -790,12 +817,25 @@
                     CornerRadius="5"
                     Padding="5"
                     MinWidth="210">
-                    <ItemsPresenter
-                      KeyboardNavigation.DirectionalNavigation="Cycle" />
+                    <ScrollViewer
+                      MaxHeight="560"
+                      VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled">
+                      <ItemsPresenter
+                        KeyboardNavigation.DirectionalNavigation="Cycle" />
+                    </ScrollViewer>
                   </Border>
                 </Popup>
               </Grid>
               <ControlTemplate.Triggers>
+                <Trigger
+                  Property="Role"
+                  Value="SubmenuHeader">
+                  <Setter
+                    TargetName="PART_Popup"
+                    Property="Placement"
+                    Value="Right" />
+                </Trigger>
                 <Trigger
                   Property="Role"
                   Value="TopLevelHeader">
@@ -917,7 +957,7 @@
                     VerticalScrollBarVisibility="Disabled"
                     CanContentScroll="False"
                     Focusable="False"
-                    MaxHeight="50">
+                    MaxHeight="72">
                     <StackPanel
                       IsItemsHost="True"
                       Orientation="Horizontal"
@@ -1120,13 +1160,19 @@
           Value="{DynamicResource Muted}" />
         <Setter
           Property="FontSize"
-          Value="12" />
+          Value="{DynamicResource WorkbenchDetailSize}" />
         <Setter
           Property="Margin"
           Value="0,16,0,8" />
       </Style>
       <Style
         TargetType="ToolTip">
+        <Setter
+          Property="FontFamily"
+          Value="{DynamicResource WorkbenchFontFamily}" />
+        <Setter
+          Property="FontSize"
+          Value="{DynamicResource WorkbenchFontSize}" />
         <Setter
           Property="Background"
           Value="{DynamicResource Surface}" />
@@ -1343,7 +1389,7 @@
           Property="GridLinesVisibility"
           Value="None" />
         <Setter
-          Property="RowHeight"
+          Property="MinRowHeight"
           Value="24" />
         <Setter
           Property="SelectionMode"
@@ -1356,7 +1402,7 @@
           Value="Cascadia Mono, Consolas, Microsoft YaHei UI" />
         <Setter
           Property="FontSize"
-          Value="12" />
+          Value="{DynamicResource WorkbenchDetailSize}" />
         <Setter
           Property="ColumnHeaderStyle">
           <Setter.Value>

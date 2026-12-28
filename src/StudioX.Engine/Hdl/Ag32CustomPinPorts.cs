@@ -10,6 +10,7 @@ internal sealed partial class Ag32CustomPinPorts(Ag32VerilogPort[] ports, string
     internal const string Marker = "#@StudioX:VERILOG_PINS 1";
     internal Ag32VerilogPort[] Ports { get; } = ports;
     internal string Signature { get; } = signature;
+    internal string[] SystemPorts => internalPorts.Where(declared.Contains).Order(StringComparer.Ordinal).ToArray();
 
     internal static bool IsManaged(byte[] source) => MarkerPattern().IsMatch(Encoding.UTF8.GetString(source).TrimStart('\uFEFF'));
 
@@ -25,7 +26,7 @@ internal sealed partial class Ag32CustomPinPorts(Ag32VerilogPort[] ports, string
 
     internal static async Task<Ag32CustomPinPorts> ReadAsync(ToolsetCatalog catalog, ResolvedToolset converter,
         string root, Ag32NativeBuildSettings settings, CancellationToken token,
-        ResolvedToolset? nativeToolset = null, bool readExternalPins = true)
+        ResolvedToolset? nativeToolset = null, bool readExternalPins = true, byte[]? candidateLogic = null)
     {
         var input = settings.Inputs;
         HdlSchematicInputs.Validate(root, input);
@@ -34,23 +35,29 @@ internal sealed partial class Ag32CustomPinPorts(Ag32VerilogPort[] ports, string
         {
             throw Error("逻辑构建源文件需要包含 logic/user_logic.v。");
         }
-        var work = Directory.CreateTempSubdirectory("studiox-ve-ports-").FullName;
+        using var workspace = new ToolWorkspace();
+        var work = workspace.TemporaryDirectory;
         try
         {
             var source = Path.Combine(work, "source");
             var hashes = await HdlSchematicInputs.SnapshotAsync(root, source, input, token);
+            if (candidateLogic is not null)
+
+            {
+                await File.WriteAllBytesAsync(PathBoundary.Resolve(source, "logic/user_logic.v"), candidateLogic, token);
+            }
             var includes = HdlSchematicInputs.PrepareIncludes(source, input, hashes.Keys, token);
             var runtime = Path.GetDirectoryName(catalog.RootDirectory)!;
-            var executable = nativeToolset?.Tool("mapper") ??
-                (await new HdlSchematicEngine(runtime).ResolveFrontendAsync(token)).Executable;
+            var frontend = nativeToolset is null ? await new HdlSchematicEngine(runtime).ResolveFrontendAsync(token) : default;
+            var executable = nativeToolset?.Tool("mapper") ?? frontend.Executable;
             var arguments = string.Join(" ", includes.Keys.Select(d => "-I" + d).Concat(input.Defines.Select(d => "-D" + d)));
             var files = string.Join(" ", input.Sources.Select(HdlSchematicEngine.Quote));
             // -lib 只保留接口，顶层声明的参数默认值和位宽仍由 Verilog 前端计算。
             var script = $"read_verilog -sv -lib -nodpi {arguments} {files}\nhierarchy -top user_logic\nwrite_json ../ports.json\n";
             await File.WriteAllTextAsync(Path.Combine(work, "ports.ys"), script, token);
-            var result = await new ProcessRunner().RunAsync(new(executable, ["-Q", "-T", "-s", "../ports.ys"],
+            var result = await YosysRunner.RunAsync(new(executable, ["-Q", "-T", "-s", "../ports.ys"],
                 source, TimeSpan.FromSeconds(15), nativeToolset is null ? null : ToolsetEnvironment.Create(nativeToolset),
-                ContainProcessTree: true), token);
+                ContainProcessTree: true), work, nativeToolset, frontend.Digest, "ports.json", null, token);
             var json = Path.Combine(work, "ports.json");
             if (!result.Success || !File.Exists(json))
 
@@ -61,6 +68,11 @@ internal sealed partial class Ag32CustomPinPorts(Ag32VerilogPort[] ports, string
 
             {
                 throw Error("Verilog 源码在端口读取时发生变化，请重新读取。");
+            }
+            if (candidateLogic is not null)
+
+            {
+                hashes["logic/user_logic.v"] = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(candidateLogic));
             }
             var top = YosysNetlistReader.Read(await File.ReadAllTextAsync(json, token)).Single(m => m.Name == "user_logic");
             var vendor = await File.ReadAllTextAsync(converter.Tool("converter"), token);
@@ -132,7 +144,8 @@ internal sealed partial class Ag32CustomPinPorts(Ag32VerilogPort[] ports, string
                 ? match.Groups["indent"].Value + alias : match.Value));
     }
 
-    internal async Task ReconnectAsync(string wrapper, string template, IReadOnlyDictionary<string, string> aliases, CancellationToken token)
+    internal async Task ReconnectAsync(string wrapper, string template, IReadOnlyDictionary<string, string> aliases,
+        Ag32InterconnectLink[] links, CancellationToken token)
     {
         var text = await File.ReadAllTextAsync(wrapper, token);
         var instance = InstancePattern().Match(text);
@@ -144,6 +157,19 @@ internal sealed partial class Ag32CustomPinPorts(Ag32VerilogPort[] ports, string
         var connections = instance.Groups["ports"].Value.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
             .Select(line => line.TrimEnd(',')).ToList();
         var decl = new StringBuilder();
+        if (links.Any(l => l.RegisterWrite))
+        {
+            // 即使业务模块省略系统端口，也必须先核对本轮转换器提供的内部网名。
+            foreach (var (port, signal) in new[] { ("sys_clock", "sys_gck"), ("resetn", "sys_resetn") })
+            {
+                if (connections.Select(c => ConnectionPattern().Match(c)).Count(m => m.Success &&
+                    m.Groups["name"].Value == port && m.Groups["wire"].Value.Trim() == signal) != 1)
+
+                {
+                    throw Error($"无法核对写入寄存所需的 {port}，请检查 VE 时钟及转换器。");
+                }
+            }
+        }
         var omitted = connections.Select(connection => (Line: connection, Port: ConnectionPattern().Match(connection)))
             .Where(item => item.Port.Success && internalPorts.Contains(item.Port.Groups["name"].Value) &&
                 !declared.Contains(item.Port.Groups["name"].Value)).ToArray();
@@ -177,10 +203,32 @@ internal sealed partial class Ag32CustomPinPorts(Ag32VerilogPort[] ports, string
                 connections.Remove(line);
             }
         }
-        if (omitted.Length == 0 && aliases.Count == 0)
+        if (omitted.Length == 0 && aliases.Count == 0 && links.Length == 0)
         {
             return;
         }
+        foreach (var link in links)
+        {
+            if (connections.Any(c => ConnectionPattern().Match(c).Groups["name"].Value == link.Port.Name))
+
+            {
+                throw Error($"端口 {link.Port.Name} 已有厂商接线。");
+            }
+            for (var i = 0; i < link.Width; i++)
+            {
+                foreach (var suffix in new[] { "_in", "_out_data", "_out_en" })
+                {
+                    var wire = link.Net(i) + suffix;
+                    if (connections.RemoveAll(c => ConnectionPattern().Match(c) is { Success: true } m &&
+                            m.Groups["name"].Value == wire && m.Groups["wire"].Value.Trim() == wire) != 1)
+
+                    {
+                        throw Error($"厂商生成的片内连线不符合预期：{wire}。");
+                    }
+                }
+            }
+        }
+        Ag32InterconnectGenerator.Bridge(links, decl, connections);
         foreach (var port in Ports)
         {
             var signals = port.Signals.ToArray();

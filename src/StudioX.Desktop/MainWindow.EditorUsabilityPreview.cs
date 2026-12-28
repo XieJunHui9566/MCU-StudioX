@@ -122,11 +122,57 @@ public partial class MainWindow
         {
         }, DispatcherPriority.Render);
         Render(this, Path.Combine(directory, "large-font.png"));
+        ShowSource(new SourceDocument("src/typing.c", large, Encoding.UTF8, "preview", false));
+        var typing = activeEditor!;
+        Check(CanAssist && !typing.IsDirty, "大文件启用自动补全，打开时未修改");
+        typing.Buffer.Replace(0, 1, "V");
+        Check(typing.IsDirty, "等长替换能识别修改");
+        SourceEditor.Undo();
+        Check(!typing.IsDirty, "撤销等长替换可恢复保存基线");
+        var path = typing.Source.RelativePath;
+        buildDiagnostics[path] = (large, [new(path, 1, 1, false, "preview")], "构建");
+        RefreshDiagnosticMarkers();
+        Check(problemRows.Length == 1 && diagnosticRenderer?.Markers.Count == 1, "输入前显示当前文档的构建诊断");
+        SourceEditor.CaretOffset = 5;
+        SourceEditor.TextArea.PerformTextInput("P");
+        Check(typing.IsDirty && typing.Label.Text.EndsWith('•'), "输入后标签立即提示未保存");
+        Check(problemRows.Length == 0 && diagnosticRenderer?.Markers.Count == 0, "输入后立即清除旧问题和行内标记");
+        // 同一调度周期连续输入，统计 UI 线程的同步开销，不包含停笔后的后台分析。
+        const int keys = 64;
+        watch.Restart();
+        var allocated = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < keys; i++)
+        {
+            SourceEditor.TextArea.PerformTextInput(i % 2 == 0 ? "1" : "x");
+        }
+        var typingBytes = GC.GetAllocatedBytesForCurrentThread() - allocated;
+        var typingMilliseconds = watch.Elapsed.TotalMilliseconds;
+        Check(typing.Buffer.TextLength == large.Length + keys + 1 && diagnosticDebounce.IsEnabled, "连续输入保留全部字符并等待停笔分析");
+        // 以半份 UTF-16 正文为单键分配上限，避免把机器速度作为通过条件。
+        Check(typingBytes < (long)large.Length * sizeof(char) * keys / 2, "连续输入不会逐键复制整份文档");
+        typing.Buffer.Remove(5, keys + 1);
+        Check(!typing.IsDirty && !typing.Label.Text.EndsWith('•'), "恢复原文后移除未保存标记");
+        diagnosticDebounce.Stop();
+        EditorSynchronizer.Apply(typing, typing.Source with
+        {
+            Text = "int updated;\n",
+            DiskHash = "updated"
+        });
+        Check(!typing.IsDirty && diagnosticDebounce.IsEnabled, "磁盘同步后重新安排分析，保留已保存状态");
+        var outline = await CheckOutlineRenderingAsync(directory, custom, Check);
         await File.WriteAllTextAsync(Path.Combine(directory, "result.json"), JsonSerializer.Serialize(new
         {
             passed = true,
             checks,
             scanMilliseconds,
+            typing = new
+            {
+                documentLength = large.Length,
+                keys,
+                typingBytes,
+                typingMilliseconds
+            },
+            outline,
             hardware = false
         }, new JsonSerializerOptions { WriteIndented = true }));
     }

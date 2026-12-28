@@ -16,7 +16,8 @@ internal static class CMakeFileApi
         }
     }
 
-    public static async Task<string[]> ExecutablesAsync(string build, ResolvedToolset tools, CancellationToken token)
+    public static async Task<string[]> ExecutablesAsync(string build, ResolvedToolset tools, CancellationToken token,
+        Stm32DownloadCatalog.Profile? cubeTarget = null)
     {
         var reply = Path.Combine(build, ".cmake/api/v1/reply");
         var index = new DirectoryInfo(reply).EnumerateFiles("index-*.json").OrderByDescending(file => file.LastWriteTimeUtc).FirstOrDefault()
@@ -51,6 +52,10 @@ internal static class CMakeFileApi
                 if (target.RootElement.GetProperty("type").GetString() != "EXECUTABLE")
                 {
                     continue;
+                }
+                if (cubeTarget is not null)
+                {
+                    Stm32DownloadCatalog.CheckCompileDefinitions(cubeTarget, target.RootElement);
                 }
                 foreach (var artifact in target.RootElement.GetProperty("artifacts").EnumerateArray())
                 {

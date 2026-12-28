@@ -27,8 +27,11 @@ public sealed class StudioXMcpTools : IAsyncDisposable
         providers =
         [
             new WorkspaceMcpTools(context),
+            new HardwareContextMcpTools(context),
+            new CheckpointMcpTools(context),
             new BuildMcpTools(context),
             new Ag32PinMappingMcpTools(context),
+            new Ag32InterconnectMcpTools(context),
             new HdlSchematicMcpTools(context),
             new HdlWorkflowMcpTools(context),
             new GitMcpTools(context),
@@ -56,6 +59,7 @@ public sealed class StudioXMcpTools : IAsyncDisposable
 
     public WorkbenchService Services => context.Services;
     public string Project => context.Project;
+    internal void RequireCurrentProject() => context.Binding.RequireCurrent();
 
     public async Task InitializePluginsAsync(CancellationToken token = default)
     {
@@ -67,7 +71,8 @@ public sealed class StudioXMcpTools : IAsyncDisposable
         try
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
-            plugins ??= await PluginMcpIntegration.CreateAsync(Services, Project, authorizer,
+            RequireCurrentProject();
+            plugins ??= await PluginMcpIntegration.CreateAsync(Services, Project, context.Binding, authorizer,
                 hasUnsavedDocuments, token).ConfigureAwait(false);
         }
         finally
@@ -96,7 +101,7 @@ public sealed class StudioXMcpTools : IAsyncDisposable
         return tools;
     }
 
-    private static McpServerTool WrapToolErrors(StudioXMcpToolProvider provider, MethodInfo method)
+    private McpServerTool WrapToolErrors(StudioXMcpToolProvider provider, MethodInfo method)
     {
         var original = McpServerTool.Create(method, provider);
         var function = AIFunctionFactory.Create(method, provider, new AIFunctionFactoryOptions
@@ -106,8 +111,18 @@ public sealed class StudioXMcpTools : IAsyncDisposable
             MarshalResult = (result, _, _) => ValueTask.FromResult(result)
         });
         // SDK 会泛化普通异常；仅业务错误通过脱敏适配器向模型传递可修复的诊断。
-        return McpServerTool.Create(new StudioXMcpDiagnosticFunction(function),
-            new McpServerToolCreateOptions { Metadata = original.Metadata });
+        // 从 AIFunction 重建工具时 SDK 不会从 Metadata 还原协议上的只读、破坏性等提示。
+        var annotations = original.ProtocolTool.Annotations;
+        return McpServerTool.Create(new StudioXMcpDiagnosticFunction(function) { Binding = context.Binding },
+            new McpServerToolCreateOptions
+            {
+                Metadata = original.Metadata,
+                Title = original.ProtocolTool.Title,
+                ReadOnly = annotations?.ReadOnlyHint,
+                Destructive = annotations?.DestructiveHint,
+                Idempotent = annotations?.IdempotentHint,
+                OpenWorld = annotations?.OpenWorldHint
+            });
     }
 
     public async ValueTask DisposeAsync()

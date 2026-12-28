@@ -244,6 +244,12 @@ public partial class MainWindow
             SourceEditor.IsReadOnly = activeEditor.Source.IsReadOnly || debug.IsActive;
         }
     }
+    private string? CubeMxDebugUnavailable => currentProjectManifest is { Kind: ProjectKind.CubeMx } project
+        ? downloadConfiguration is { } configuration
+            ? OpenOcdDebugPlanner.Stm32ProbeUnavailableMessage(configuration.Options)
+            : OpenOcdService.UnavailableMessage(project)
+        : null;
+
     private void UpdateDebugControls()
     {
         if (DebugStartButton is null)
@@ -252,7 +258,9 @@ public partial class MainWindow
         }
         var debug = services.Debugger;
         var idle = !projectActionsBusy;
-        var sourceDebugUnsupported = currentProjectManifest is not null && !ProjectCapabilities.For(currentProjectManifest).Debug;
+        var cubeMxUnavailable = debug.IsActive ? null : CubeMxDebugUnavailable;
+        var sourceDebugUnsupported = currentProjectManifest is not null && (!ProjectCapabilities.For(currentProjectManifest).Debug ||
+            downloadConfiguration is { } config && DebugTargetProfile.Find(config.Device) is null);
         var mon51Unsupported = IsStcSdccProject && sourceDebugUnsupported;
         var addressDebug = IsStcSdccProject || debug.MonitorSession is not null;
         DebugTopMenu.Visibility = DebugStartButton.Visibility = sourceDebugUnsupported && !mon51Unsupported && !debug.IsActive ? Visibility.Collapsed : Visibility.Visible;
@@ -262,7 +270,7 @@ public partial class MainWindow
         }
         var stopped = debug.State == DebugState.Stopped && idle;
         DebugStartButton.IsEnabled = DebugStartMenu.IsEnabled = idle &&
-            (debug.IsActive || !sourceDebugUnsupported && (debug.State == DebugState.Faulted ||
+            (debug.IsActive || cubeMxUnavailable is null && !sourceDebugUnsupported && (debug.State == DebugState.Faulted ||
              (projectDirectory is not null && (supportsDownload || IsStcSdccProject || IsPicProject))));
         ShowDebugMenu.IsEnabled = debug.IsActive;
         ShowFreeRtosMenu.IsEnabled = debug.IsActive && !addressDebug;
@@ -296,10 +304,13 @@ public partial class MainWindow
         DebugStartMenu.Header = teaching ? "启动 / 结束示教平台调试（需运行示教平台）" : "启动 / 结束调试";
         DebugStartButton.ToolTip = DebugStartMenu.ToolTip = teaching ? "需要在本电脑运行单片机示教平台；调试 STC89C52RC 软件模型，不连接实物串口 (Ctrl+F5)"
             : mon51Unsupported ? Mon51UnavailableMessage
+            : cubeMxUnavailable is not null ? cubeMxUnavailable
+            : !debug.IsActive && currentProjectManifest?.Kind == ProjectKind.CubeMx ? "保存并编译，使用 GDB 检查源码符号，再连接探针并校验板上固件。调试不会自动下载 (Ctrl+F5)"
             : addressDebug ? "使用下载串口和波特率，先握手；成功后编译并更新用户程序，失败则制作仿真监控；再次点击结束调试" : "启动 / 结束调试";
         ToolTipService.SetShowOnDisabled(DebugStartButton, true);
         ToolTipService.SetShowOnDisabled(DebugStartMenu, true);
         var available = projectDirectory is not null && idle && !debug.IsActive;
+        OpenCubeMxButton.IsEnabled = available && currentProjectManifest?.Kind == ProjectKind.CubeMx;
         BuildButton.IsEnabled = BuildMenu.IsEnabled = available && ProjectCapabilities.For(currentProjectManifest).Build;
         DownloadButton.IsEnabled = DownloadMenu.IsEnabled = available && supportsDownload;
         DownloadProbePicker.IsEnabled = DownloadSettingsButton.IsEnabled = DownloadSettingsMenu.IsEnabled = available && supportsDownload;
@@ -316,8 +327,7 @@ public partial class MainWindow
             ToggleProject_Click(this, new RoutedEventArgs());
         }
         LeftToolTabs.SelectedItem = RegistersTab;
-        savedBottomHeight = Math.Clamp(ActualHeight * .31, 220, 300);
-        ShowBottom(2);
+        ShowBottom(2, Math.Clamp(ActualHeight * .31, 220, 300));
     }
     private void HideDebugLayout()
     {
@@ -372,11 +382,12 @@ public partial class MainWindow
         }
         if (projectDirectory is null)
         {
-            throw new StudioXException("DEBUG_PROJECT", "请先打开支持调试的工程并选择烧录器。STM32F1/F4 使用 ST-Link 或 DAP；AG32 使用 DAP-Link 或 J-Link（V9 及以上）；CH32V203 / V307 与 CH592 / CH595 使用 WCH-Link；RP2350 使用 DAP 和包含调试配置的器件包。");
+            throw new StudioXException("DEBUG_PROJECT", "请先打开支持调试的工程并选择烧录器。目录内 STM32 使用 ST-Link 或 DAP，AG32 使用 DAP-Link 或 J-Link（V9 及以上），CH32V203 / V307 与 CH592 / CH595 使用 WCH-Link，RP2350 使用 DAP 和包含调试配置的器件包。");
         }
         var configuration = await services.Downloads.ConfigurationAsync(RequireProject(), token)
-            ?? throw new StudioXException("DEBUG_TARGET", "当前工程缺少调试配置。");
-        _ = OpenOcdDebugPlanner.ResolveProbe(configuration);
+            ?? throw new StudioXException("DEBUG_TARGET", currentProjectManifest is { Kind: ProjectKind.CubeMx } cube
+                ? OpenOcdService.UnavailableMessage(cube) : "当前工程缺少调试配置。");
+        var selectedProbe = OpenOcdDebugPlanner.ResolveProbe(configuration);
         ApplyDownloadConfiguration(configuration);
         await SaveAllSourcesAsync(RequireProject(), token);
         await PersistBreakpointLinesAsync();
@@ -388,13 +399,19 @@ public partial class MainWindow
         }
         Status.Text = "准备实机调试：核对源码、ELF 与内置工具…";
         var project = RequireProject();
-        var dialog = new DebugConnectionWindow(services.DebugLaunch, configuration.Device.Id + " · " + OpenOcdDebugPlanner.ResolveProbe(configuration).DisplayName,
-            OpenOcdDebugPlanner.ResolveProbe(configuration).Id == "stlink" && !OpenOcdDebugPlanner.ResolveTarget(configuration).IsWch,
-            async (reset, cancel) =>
+        var allowHla = OpenOcdDebugPlanner.SupportsStLinkHla(configuration);
+        var target = configuration.Device.Id + " · " + selectedProbe.DisplayName;
+        if (allowHla)
+        {
+            target += $" · SWD {OpenOcdDebugPlanner.DebugSpeedKhz(configuration)} kHz";
+        }
+        var dialog = new DebugConnectionWindow(services.DebugLaunch, target,
+            selectedProbe.Id == "stlink" && !OpenOcdDebugPlanner.ResolveTarget(configuration).IsWch,
+            async (reset, hla, cancel) =>
             {
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, cancel);
-                await services.DebugLaunch.StartAsync(project, reset, linked.Token);
-            })
+                await services.DebugLaunch.StartAsync(project, reset, linked.Token, useStLinkHla: hla);
+            }, allowStLinkHla: allowHla)
         {
             Owner = this
         };
@@ -696,6 +713,10 @@ public partial class MainWindow
             else if (IsStcSdccProject && !ProjectCapabilities.For(currentProjectManifest).Debug)
             {
                 Status.Text = Mon51UnavailableMessage;
+            }
+            else if (!projectActionsBusy && CubeMxDebugUnavailable is { } reason)
+            {
+                Status.Text = reason;
             }
         }
         else if (services.Debugger.IsActive && e.Key == Key.F5 && mods == ModifierKeys.None)

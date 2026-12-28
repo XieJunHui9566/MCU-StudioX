@@ -2,6 +2,7 @@ namespace StudioX.PluginHost;
 
 using System.Text.Json;
 using Jint;
+using StudioX.Extensions;
 using StudioX.Extensions.Abstractions;
 
 internal static class SerialScriptHost
@@ -10,12 +11,13 @@ internal static class SerialScriptHost
     {
         Engine? engine = null;
         string? source = null;
-        while (await SerialScriptContract.ReadLineAsync(Console.In) is { } line)
+        var requests = PluginLineReader.ForScript(Console.In);
+        while (await requests.ReadAsync() is { } line)
         {
             SerialScriptRequest? request = null;
             try
             {
-                request = JsonSerializer.Deserialize<SerialScriptRequest>(line, SerialScriptContract.Json);
+                request = JsonSerializer.Deserialize<SerialScriptRequest>(line.Span, SerialScriptContract.Json);
                 if (request is null || request.ApiVersion != 1)
                 {
                     throw new InvalidDataException("脚本 API 版本不匹配。");

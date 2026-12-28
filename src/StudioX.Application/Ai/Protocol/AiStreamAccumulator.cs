@@ -17,7 +17,7 @@ internal sealed class AiStreamAccumulator(Action<AiStreamUpdate> onUpdate)
     private string? finishReason;
     private AiTokenUsage? usage;
 
-    public void AppendEvent(string payload)
+    public void AppendEvent(ReadOnlyMemory<byte> payload)
     {
         using var document = JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth = 64 });
         var root = document.RootElement;

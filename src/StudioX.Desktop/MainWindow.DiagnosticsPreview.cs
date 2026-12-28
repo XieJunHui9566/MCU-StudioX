@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
 using StudioX.Application;
+using StudioX.Application.CodeIntelligence;
 
 public partial class MainWindow
 {
@@ -58,6 +59,71 @@ public partial class MainWindow
         var column = ProblemsGrid.Columns[^1];
         Check(column.ClipboardContentBinding is System.Windows.Data.Binding { Path.Path: "BilingualMessage" }, "copying diagnostic description includes both languages");
         Render(this, Path.Combine(directory, "problems-compact.png"));
+        const int diagnostics = 3000;
+        const int polls = 16;
+        const string path = "src/diagnostics.txt";
+        var text = string.Concat(Enumerable.Repeat("int long_identifier = another_identifier;\n", diagnostics));
+        ShowSource(new SourceDocument(path, text, System.Text.Encoding.UTF8, "preview", false));
+        var items = Enumerable.Range(1, diagnostics).Select(line => new BuildDiagnostic(path, line, 23, false, "preview")).ToArray();
+        buildDiagnostics[path] = (text, items, "构建");
+        RefreshDiagnosticMarkers();
+        Check(problemRows.Length == diagnostics && diagnosticRenderer?.Markers.Count == diagnostics, "诊断列表与行内标记完整");
+        var markers = diagnosticRenderer!.Markers;
+        var allocated = GC.GetAllocatedBytesForCurrentThread();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        for (var i = 0; i < polls; i++)
+        {
+            RefreshDiagnosticMarkers();
+        }
+        var refreshMilliseconds = watch.Elapsed.TotalMilliseconds;
+        var refreshBytes = GC.GetAllocatedBytesForCurrentThread() - allocated;
+        Check(ReferenceEquals(markers, diagnosticRenderer.Markers) && refreshBytes < (long)diagnostics * polls * IntPtr.Size,
+            "未变诊断轮询复用行内标记，不逐项分配对象");
+        var first = activeEditor!;
+        ShowSource(new SourceDocument("src/other.txt", text, System.Text.Encoding.UTF8, "preview", false));
+        Check(problemRows.Length == diagnostics && diagnosticRenderer.Markers.Count == 0, "切换同内容文件后不串用标记");
+        ShowDocument(first.Tab);
+        Check(diagnosticRenderer.Markers.Count == diagnostics, "切回原文档恢复正确标记");
+        diagnosticsPausedForDebug = true;
+        RefreshDiagnosticMarkers();
+        Check(diagnosticRenderer.Markers.Count == 0, "暂停分析后立即清除标记");
+        diagnosticsPausedForDebug = false;
+        RefreshDiagnosticMarkers();
+        Check(diagnosticRenderer.Markers.Count == diagnostics, "恢复分析后重建标记");
+        buildDiagnostics[path] = (text, [new(path, 2, 5, false, "changed")], "构建");
+        RefreshDiagnosticMarkers();
+        Check(diagnosticRenderer.Markers.Single().Diagnostic.Message == "changed", "构建批次更新后立即重定位");
+        // 用内存诊断模拟同一文本上的增量发布，避免访问真实工程和语言进程。
+        diagnosticDebounce.Stop();
+        projectDirectory = directory;
+        try
+        {
+            var batch = new CodeDiagnosticBatch(directory, path, text, 1,
+                [new(new(new(0, 0), new(0, 3)), 1, "live", "preview", "")]);
+            verilogBatches = [batch with { IsComplete = false }];
+            RefreshDiagnosticMarkers();
+            Check(problemRows.Length == 2, "不完整实时诊断保留构建诊断");
+            verilogBatches = [batch];
+            RefreshDiagnosticMarkers();
+            Check(problemRows.Single().Message == "live" && diagnosticRenderer.Markers.Single().Length == 3,
+                "完整实时诊断替代同文件的构建诊断");
+            verilogBatches = [batch with { Text = text + " " }];
+            RefreshDiagnosticMarkers();
+            Check(problemRows.Single().Message == "changed", "正文不符的实时批次不可覆盖当前构建结果");
+        }
+        finally
+        {
+            projectDirectory = null;
+            verilogBatches = [];
+            ClearBuildDiagnostics();
+        }
+        await File.WriteAllTextAsync(Path.Combine(directory, "performance.json"), System.Text.Json.JsonSerializer.Serialize(new
+        {
+            diagnostics,
+            polls,
+            refreshMilliseconds,
+            refreshBytes
+        }));
         await File.WriteAllTextAsync(Path.Combine(directory, "result.txt"), "PASS " + checks.Count + "\n" + string.Join('\n', checks));
 
         static IEnumerable<T> Descendants<T>(DependencyObject parent) where T : DependencyObject

@@ -8,7 +8,8 @@ using StudioX.Foundation;
 /// <summary>基础映射的片内传播预算；不推测外部器件的采样时钟、建立时间或保持时间。</summary>
 internal static class Ag32PinMappingTimingConstraints
 {
-    internal static string Render(string header, string netlist)
+    internal static string Render(string header, string netlist, bool nativeClocks = false, string? nativePinMap = null,
+        HashSet<string>? outputs = null, HashSet<string>? openDrain = null)
     {
         var cells = Regex.Matches(netlist,
             @"\b(?<type>alta_rio|alta_rv32|alta_pllve|alta_gclksw|alta_gclkgen|alta_io_gclk)\s+(?<name>\\\S+|[A-Za-z_][A-Za-z0-9_$]*)\s*\((?<body>[\s\S]*?)\);")
@@ -16,12 +17,14 @@ internal static class Ag32PinMappingTimingConstraints
                 Regex.Matches(match.Groups["body"].Value, @"\.(\w+)\s*\(\s*([^()]*)\s*\)")
                     .ToDictionary(port => port.Groups[1].Value, port => Regex.Replace(port.Groups[2].Value, @"\s+", ""))))
             .ToArray();
-        var aliases = Regex.Matches(netlist, @"\bassign\s+(\w+)\s*=\s*([\w\[\]]+)\s*;")
+        // 自定义模式从综合后的顶层读取时钟硬核。用户设计中的别名和端口不参与固定时钟布线预算。
+        var mapping = nativeClocks ? "" : netlist;
+        var aliases = Regex.Matches(mapping, @"\bassign\s+(\w+)\s*=\s*([\w\[\]]+)\s*;")
             .ToDictionary(match => match.Groups[1].Value, match => match.Groups[2].Value);
         // 部分硬核输出使用低有效 OE。反相改变逻辑电平，实际传播路径仍从同一个 MCU 引脚到 I/O 缓冲器。
-        var invertedEnables = Regex.Matches(netlist, @"\bassign\s+(\w+)\s*=\s*[!~]\s*(gpio[0-9]+_io_out_en\[[0-9]+\])\s*;")
+        var invertedEnables = Regex.Matches(mapping, @"\bassign\s+(\w+)\s*=\s*[!~]\s*(gpio[0-9]+_io_out_en\[[0-9]+\])\s*;")
             .ToDictionary(match => match.Groups[1].Value, match => match.Groups[2].Value);
-        var inputVectors = Regex.Matches(netlist, @"\bwire\s+\[[0-9]+:0\]\s+(gpio[0-9]+_io_in)\s*=\s*(\{[^{};]+\})\s*;")
+        var inputVectors = Regex.Matches(mapping, @"\bwire\s+\[[0-9]+:0\]\s+(gpio[0-9]+_io_in)\s*=\s*(\{[^{};]+\})\s*;")
             .ToDictionary(match => match.Groups[1].Value, match => Regex.Replace(match.Groups[2].Value, @"\s+", ""));
         var systemHz = new[] { Frequency("HSI"), Frequency("HSE"), Frequency("PLL") }.Max();
         if (systemHz == 0)
@@ -34,10 +37,21 @@ internal static class Ag32PinMappingTimingConstraints
             busHz = systemHz;
         }
         var result = new StringBuilder();
+        var mcu = cells.SingleOrDefault(cell => cell.Type == "alta_rv32" && cell.Name == "rv32");
+        if (nativeClocks)
+        {
+            result.AppendLine("# StudioX fixed clock routing. MCU data and user logic retain normal setup/hold checks.");
+            ClockDistribution();
+            if (nativePinMap is not null || outputs?.Count > 0 || openDrain?.Count > 0)
+            {
+                string Output(string name) => cells.SingleOrDefault(c => c.Type == "alta_io_gclk" && c.Name == name)?.Port("outclk") ?? "";
+                Hdl.Ag32NativePadTiming.Append(result, netlist, nativePinMap, Output("gclksw_gclk"), systemHz, Output("bus_clk_gclk"), busHz, outputs, openDrain);
+            }
+            return result.ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
+        }
         result.AppendLine("# StudioX basic-mapping routing budget v1: one BUS/SYS cycle, in ns.");
         result.AppendLine("# This is an internal propagation budget, not external-device setup/hold timing.");
         result.AppendLine("# Only actual direct GPIO and fixed clock connections are constrained; no false paths.");
-        var mcu = cells.SingleOrDefault(cell => cell.Type == "alta_rv32" && cell.Name == "rv32");
         var macHz = cells.Any(c => c.Port("padio") == "MAC0_RXD2") ? 25_000_000u : 50_000_000u;
         if (mcu is not null)
         {
@@ -104,15 +118,20 @@ internal static class Ag32PinMappingTimingConstraints
             // 仅限定专用 RTC 输出的传播时间。在 HSE 缓冲器上设置 -from 会切断 PLL 的时钟传播。
             result.AppendLine(FormattableString.Invariant($"set_max_delay -to [get_pins -exact {{CLKLOCAL_RTC_iobuf|datain}}] {1_000_000_000m/hse:0.#########}"));
         }
-        Connect("gclksw_inst", "clkout", "gclksw_gen", "clkin", systemHz, "SYS distribution");
-        if (mcu is not null)
-
-        {
-            ClockThroughGate("PLL_CLKOUT[1]_gclkgen", "usb0_xcvr_clk_gclk", mcu, "usb0_xcvr_clk", 60_000_000, "USB PHY clock");
-        }
-        Connect("pll_inst", "clkout3", "PLL_CLKOUT[3]_gclkgen", "clkin", busHz, "BUS distribution");
-        Connect("pll_inst", "clkfbout", "pll_inst", "clkfb", systemHz, "PLL feedback interconnect");
+        ClockDistribution();
         return result.ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
+
+        void ClockDistribution()
+        {
+            Connect("gclksw_inst", "clkout", "gclksw_gen", "clkin", systemHz, "SYS distribution");
+            if (!nativeClocks && mcu is not null)
+
+            {
+                ClockThroughGate("PLL_CLKOUT[1]_gclkgen", "usb0_xcvr_clk_gclk", mcu, "usb0_xcvr_clk", 60_000_000, "USB PHY clock");
+            }
+            Connect("pll_inst", "clkout3", "PLL_CLKOUT[3]_gclkgen", "clkin", busHz, "BUS distribution");
+            Connect("pll_inst", "clkfbout", "pll_inst", "clkfb", systemHz, "PLL feedback interconnect");
+        }
 
         ulong Frequency(string name)
         {

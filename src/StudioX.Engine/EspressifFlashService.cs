@@ -136,7 +136,10 @@ public sealed class EspressifFlashService(ToolsetCatalog catalog,
                 var versionMajor = int.Parse(validated.Preview.EsptoolVersion.AsSpan(0, 1), CultureInfo.InvariantCulture);
                 var runner = runProcess ?? new ProcessRunner().RunAsync;
                 var write = await runner(new(validated.Tools.Tool("python"), CreateArguments(layout, settings, snapshots, verify: false, versionMajor),
-                    session, TimeSpan.FromMinutes(5), environment, RemoveEnvironment: RemovedEnvironment, Output: log), token);
+                    session, TimeSpan.FromMinutes(5), environment, RemoveEnvironment: RemovedEnvironment, Output: log)
+                {
+                    RequiresDeviceAccess = true
+                }, token);
                 log.Report($"\nwrite exit={write.ExitCode}, timeout={write.TimedOut}, truncated={write.OutputTruncated}\n");
                 if (!write.Success || write.OutputTruncated)
                 {
@@ -144,7 +147,10 @@ public sealed class EspressifFlashService(ToolsetCatalog catalog,
                 }
                 // 写入成功后独立检查每个映像；不能用进程退出码替代 Flash 校验证据。
                 var verify = await runner(new(validated.Tools.Tool("python"), CreateArguments(layout, settings, snapshots, verify: true, versionMajor),
-                    session, TimeSpan.FromMinutes(5), environment, RemoveEnvironment: RemovedEnvironment, Output: log), token);
+                    session, TimeSpan.FromMinutes(5), environment, RemoveEnvironment: RemovedEnvironment, Output: log)
+                {
+                    RequiresDeviceAccess = true
+                }, token);
                 log.Report($"\nverify exit={verify.ExitCode}, timeout={verify.TimedOut}, truncated={verify.OutputTruncated}\n");
                 var success = verify.Success && !verify.OutputTruncated && HasVerificationEvidence(verify.StandardOutput, layout, versionMajor);
                 if (!success && verify.Success)

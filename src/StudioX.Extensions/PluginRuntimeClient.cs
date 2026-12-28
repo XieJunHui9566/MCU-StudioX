@@ -9,7 +9,7 @@ using StudioX.Foundation;
 /// <summary>持久插件进程的应用侧所有者；进程隔离不构成操作系统权限沙箱。</summary>
 public sealed class PluginRuntimeClient : IAsyncDisposable
 {
-    private readonly Process process;
+    private readonly ToolProtocolProcess process;
     private readonly PluginProtocolConnection connection;
     private readonly CancellationTokenSource lifetime = new();
     private readonly SemaphoreSlim invocationGate = new(1, 1);
@@ -21,7 +21,7 @@ public sealed class PluginRuntimeClient : IAsyncDisposable
     private volatile bool hostCallsAllowed;
 
     private PluginRuntimeClient(
-        Process process,
+        ToolProtocolProcess process,
         Func<string, JsonElement, CancellationToken, Task<JsonElement>> callHost,
         Func<PluginRuntimeEvent, CancellationToken, Task> onEvent)
     {
@@ -122,29 +122,15 @@ public sealed class PluginRuntimeClient : IAsyncDisposable
         {
             start.ArgumentList.Add(argument);
         }
-        // 不继承 IDE 的密钥、令牌、代理或用户配置；这仍不限制插件自行读取当前用户文件。
-        start.Environment.Clear();
-        foreach (var name in new[] { "SystemRoot", "WINDIR", "TEMP", "TMP" })
-        {
-            var value = Environment.GetEnvironmentVariable(name);
-            if (!string.IsNullOrEmpty(value))
-            {
-                start.Environment[name] = value;
-            }
-        }
-        var systemRoot = Environment.GetEnvironmentVariable("SystemRoot");
-        if (systemRoot is not null)
-        {
-            start.Environment["PATH"] = Path.Combine(systemRoot, "System32");
-        }
-        var child = new Process { StartInfo = start };
+        ToolProtocolProcess? child = null;
         PluginRuntimeClient? client = null;
         try
         {
-            if (!child.Start())
+            // 插件宿主只需系统工具，无需在 PATH 中加入插件的可写目录。
+            child = ToolProtocolProcess.Launch(start, new Dictionary<string, string>
             {
-                throw new StudioXException("PLUGIN_START", "无法启动插件宿主。");
-            }
+                ["PATH"] = OperatingSystem.IsWindows() ? Environment.GetFolderPath(Environment.SpecialFolder.System) : "/usr/bin:/bin"
+            }, errorCode: "PLUGIN_START");
             client = new PluginRuntimeClient(child, callHost, onEvent);
             var described = await client.connection.RequestAsync("describe", JsonSerializer.SerializeToElement(new
             {
@@ -177,7 +163,7 @@ public sealed class PluginRuntimeClient : IAsyncDisposable
             }
             else
             {
-                child.Dispose();
+                child?.Dispose();
             }
             throw;
         }

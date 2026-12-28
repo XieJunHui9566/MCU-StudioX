@@ -1,0 +1,25 @@
+{
+  "formatVersion": 3,
+  "id": "mux4",
+  "version": "1.0.0",
+  "title": "四选一同步选择器",
+  "parameters": [
+    { "name": "WIDTH", "label": "数据位宽", "minimum": 1, "maximum": 8, "defaultValue": 4 }
+  ],
+  "inputs": [
+    { "name": "a", "width": "WIDTH" },
+    { "name": "b", "width": "WIDTH" },
+    { "name": "c", "width": "WIDTH" },
+    { "name": "d", "width": "WIDTH" },
+    { "name": "sel", "width": 2 },
+    { "name": "enable", "width": 1 }
+  ],
+  "outputs": [
+    { "name": "y", "width": "WIDTH" }
+  ],
+  "registers": [],
+  "windowBytes": 0,
+  "resources": {
+    "lut": 2, "m9k": 0, "parameter": "WIDTH", "lutPerUnit": 3, "m9kPerUnit": 0
+  }
+}

@@ -10,7 +10,7 @@ public sealed class AiToolCatalog(IReadOnlyList<AiToolDefinition> tools)
     private static readonly HashSet<string> Core = new(StringComparer.Ordinal)
     {
         "project_info", "project_read_file", "project_search", "project_patch_file",
-        "project_build", "editor_context", "editor_read", "editor_search", "editor_plan_changes",
+        "hardware_context", "project_build", "project_verify", "editor_context", "editor_read", "editor_search", "editor_plan_changes",
         "editor_apply_plan", "editor_task_status", "skill_read"
     };
 

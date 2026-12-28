@@ -54,6 +54,6 @@ SDK 源码原有版权与许可注释原样保留。本机 `framework-agrv_sdk` 
 - `main.c` 只保留应用任务及调度入口；时钟、PLIC 初始化、节拍、故障钩子和空闲/定时器任务内存放在 `device/studiox/StudioX_System.c`，统一头文件同时提供外设和 RTOS API。用户配置在 `include/FreeRTOSConfig.h`。
 - 任务等待使用 `vTaskDelay`；`Delay_ms/us` 是基于 mcycle 的忙等待，不占用 RTOS 的 MTIME，但不会主动让出 CPU。启动调度后不得直接切换系统时钟或覆盖 CLINT tick。
 - 系统层在启动调度器时读取实际系统时钟，包含 PLL 失败退回 HSI 的情况。AGM 浮点扩展派生副本保留 `mepc` 槽位、保存 32 个浮点寄存器和 `fcsr`；外设中断显式转给原厂非嵌套分派表，避免弱符号竞争。差异和原始/派生 SHA-256 记录在 `vendor/provenance.json`。
-- 未勾选特殊模式时不预设封装脚，按原理图填写 `pins.ve` 后联合编译映射；勾选后附带 GPIO4_0 → FPGA → GPIO4_1 内部回环，不占用封装脚，已提供可综合顶层，任务变量 `app_logic_value` 可用于后续实板观察。删除演示回环时，在 `include/FreeRTOSConfig.h` 添加 `#undef STUDIOX_AG32_LOGIC_LOOPBACK`，并调整应用任务。
+- 未勾选特殊模式时不预设封装脚，按原理图填写 `pins.ve` 后联合编译映射。勾选后附带 GPIO4_0 → FPGA → GPIO4_1 内部回环，不占用封装脚。新版模板在 SYSCLK 上升沿采样发送位、输出使能和复位，回传值延迟一拍。任务变量 `app_logic_value` 可用于后续实板观察。删除演示回环时，在 `include/FreeRTOSConfig.h` 添加 `#undef STUDIOX_AG32_LOGIC_LOOPBACK`，并调整应用任务。
 
 本轮验证为离线工程生成、真实编译及逻辑综合，不代表 RTOS 实板调度验收。器件包内容采用新包版本（VF303 0.1.6，其余 0.1.4），明确合并旧 `freertos-mixed` 条目，旧工程的锁定副本保持原样；IDE 产品版本不变。

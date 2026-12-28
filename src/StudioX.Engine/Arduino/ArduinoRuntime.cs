@@ -42,16 +42,17 @@ public sealed class ArduinoRuntime(ToolsetCatalog catalog, string dataDirectory)
             cacheLease = ToolUsageLease.Acquire(cache, maintenance: true);
             var seed = tools.ResourceDirectory("arduino-seed");
             var data = PathBoundary.Resolve(cache, "data");
-            if (!Directory.Exists(data))
+            using var staging = Directory.Exists(data) ? null : new ArduinoSeedStage(cache);
+            var candidate = staging?.DirectoryPath ?? data;
+            if (staging != null)
             {
-                var staging = PathBoundary.Resolve(cache, "seed-" + Guid.NewGuid().ToString("N"));
                 output?.Report("首次准备 " + platform.DisplayName + " 私有核心和工具副本…");
-                await CopyAsync(seed, staging, token, output);
-                Directory.Move(staging, data);
+                staging.PrepareCompression();
+                await CopyAsync(seed, candidate, token, output);
             }
-            var packages = PathBoundary.Resolve(data, "packages");
+            var packages = PathBoundary.Resolve(candidate, "packages");
             var before = ToolsetSnapshot.Capture(packages, token);
-            if (verifiedCopies.TryGetValue(packages, out var known) && known.Matches(before))
+            if (staging == null && verifiedCopies.TryGetValue(packages, out var known) && known.Matches(before))
             {
                 output?.Report("Arduino 私有工具副本未变化，复用本次启动的完整校验结果。");
                 return new Execution(tools, cache, data, LibraryRoot(settings), use, cacheLease);
@@ -62,7 +63,7 @@ public sealed class ArduinoRuntime(ToolsetCatalog catalog, string dataDirectory)
             var last = Stopwatch.GetTimestamp();
             foreach (var (relative, expected) in tools.Manifest.Sha256.Where(item => item.Key.StartsWith("seed/packages/", StringComparison.Ordinal)))
             {
-                await using var file = File.OpenRead(PathBoundary.Resolve(data, relative[5..]));
+                await using var file = File.OpenRead(PathBoundary.Resolve(candidate, relative[5..]));
                 if (!Convert.ToHexString(await SHA256.HashDataAsync(file, token)).Equals(expected, StringComparison.OrdinalIgnoreCase))
                 {
                     throw new StudioXException("ARDUINO_CACHE_CHANGED", "Arduino 私有工具内容变化，请删除此版本缓存后从固定组件重新恢复：" + relative);
@@ -82,7 +83,9 @@ public sealed class ArduinoRuntime(ToolsetCatalog catalog, string dataDirectory)
                 throw new StudioXException("ARDUINO_CACHE_CHANGED", "Arduino 私有工具目录包含未锁定文件，拒绝编译或上传。");
             }
             token.ThrowIfCancellationRequested();
-            verifiedCopies[packages] = after;
+            // 目录移动前完成全部校验。失败或取消时不发布半份核心，也不留下成套的 seed 临时树。
+            staging?.Publish();
+            verifiedCopies[PathBoundary.Resolve(data, "packages")] = after;
             return new Execution(tools, cache, data, LibraryRoot(settings), use, cacheLease);
         }
         catch
@@ -121,7 +124,7 @@ public sealed class ArduinoRuntime(ToolsetCatalog catalog, string dataDirectory)
         public ResolvedToolset Tools => tools;
         public string LibraryRoot { get; set; } = libraryRoot;
         public async Task<ProcessResult> RunAsync(IReadOnlyList<string> arguments, string workingDirectory,
-            IProgress<string>? output, CancellationToken token)
+            IProgress<string>? output, CancellationToken token, params string[] buildOutputs)
         {
             Directory.CreateDirectory(LibraryRoot);
             var downloads = Path.Combine(root, "downloads");
@@ -151,11 +154,31 @@ public sealed class ArduinoRuntime(ToolsetCatalog catalog, string dataDirectory)
                     enable_unsafe_install = false
                 }
             }), token);
-            var remove = Environment.GetEnvironmentVariables().Keys.Cast<string>()
-                .Where(key => key.StartsWith("ARDUINO_", StringComparison.OrdinalIgnoreCase)).ToArray();
-            return await new ProcessRunner().RunAsync(new(Tools.Tool("arduino-cli"),
+            foreach (var directory in buildOutputs)
+            {
+                Directory.CreateDirectory(directory);
+            }
+            // CLI 仅允许写入私有缓存、库事务和明确指定的产物目录。串口上传需要设备权限。
+            var request = new ProcessRequest(Tools.Tool("arduino-cli"),
                 ["--config-file", config, "--no-color", .. arguments], workingDirectory, TimeSpan.FromMinutes(10),
-                RemoveEnvironment: remove, Output: output), token);
+                ToolsetEnvironment.Create(Tools), Output: output);
+            request = arguments switch
+            {
+                ["upload", ..] => request with { RequiresDeviceAccess = true },
+                ["lib", "update-index", ..] => request with { WriteDirectories = [data, downloads] },
+                ["lib", "install", ..] => request with { WriteDirectories = [downloads, LibraryRoot] },
+                ["compile", ..] => request with { WriteDirectories = [buildCache, .. buildOutputs] },
+                _ => request with { WriteDirectories = [] }
+            };
+            // 便携包不能携带开发者的安装标识。CLI 首次查询会生成 inventory.yaml。
+            if (arguments is ["lib", "list", ..] && !File.Exists(PathBoundary.Resolve(data, "inventory.yaml")))
+            {
+                request = request with
+                {
+                    WriteDirectories = [data]
+                };
+            }
+            return await new ProcessRunner().RunAsync(request, token);
         }
 
         public void Dispose()

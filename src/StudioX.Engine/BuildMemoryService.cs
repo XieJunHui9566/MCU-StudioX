@@ -7,7 +7,7 @@ using StudioX.Foundation;
 public sealed class BuildMemoryService(ToolsetCatalog? toolsets = null)
 {
     internal const string SnapshotPath = ".build/studiox-memory.json";
-    private const int AnalysisVersion = 6;
+    internal const int AnalysisVersion = 6;
     public Task<BuildMemoryReport> ReadAsync(string directory, CancellationToken token = default, IProgress<string>? progress = null) =>
         Task.Run(() => ReadCoreAsync(Path.GetFullPath(directory), token, progress), token);
 
@@ -86,7 +86,7 @@ public sealed class BuildMemoryService(ToolsetCatalog? toolsets = null)
                 }
                 var stamp = MemoryInput.Capture(root, mem);
                 var regions = new List<BuildMemoryRegion>();
-                foreach (var line in await File.ReadAllLinesAsync(mem, token))
+                await foreach (var line in File.ReadLinesAsync(mem, token).ConfigureAwait(false))
                 {
                     var name = line.TrimStart().StartsWith("ROM/EPROM/FLASH", StringComparison.Ordinal) ? "程序 Flash"
                         : line.TrimStart().StartsWith("EXTERNAL RAM", StringComparison.Ordinal) ? "扩展 RAM" : null;
@@ -124,8 +124,15 @@ public sealed class BuildMemoryService(ToolsetCatalog? toolsets = null)
             var cachePath = Path.Combine(root, ".build", "CMakeCache.txt");
             if (File.Exists(cachePath))
             {
-                configuration = (await File.ReadAllLinesAsync(cachePath, token))
-                .FirstOrDefault(line => line.StartsWith("CMAKE_BUILD_TYPE:STRING=", StringComparison.Ordinal))?.Split('=', 2)[1] ?? "";
+                const string key = "CMAKE_BUILD_TYPE:STRING=";
+                await foreach (var line in File.ReadLinesAsync(cachePath, token).ConfigureAwait(false))
+                {
+                    if (line.StartsWith(key, StringComparison.Ordinal))
+                    {
+                        configuration = line[key.Length..];
+                        break;
+                    }
+                }
             }
             foreach (var relative in receipt.Images.Select(image => image.SymbolsPath ?? (image.Format == "elf" ? image.RelativePath : null))
                 .OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase))

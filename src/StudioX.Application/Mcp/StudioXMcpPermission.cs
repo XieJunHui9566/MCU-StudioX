@@ -14,5 +14,8 @@ public enum StudioXMcpPermission
     SerialConnect,
     SerialSend,
     PlotConnect,
-    CustomMcp
+    CustomMcp,
+    IpLibraryRead,
+    IpLibraryWrite,
+    CheckpointRestore
 }

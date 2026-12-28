@@ -23,7 +23,7 @@ void Check(bool ok, string label)
 async Task<string> Run(string cwd, params string[] command)
 {
     var result = await new ProcessRunner().RunAsync(new(git.Executable, command, cwd, TimeSpan.FromSeconds(30),
-        git.Environment(), RemoveEnvironment: GitRepositoryService.AmbientVariables));
+        git.Environment()));
     if (!result.Success)
     {
         throw new Exception(string.Join(' ', command) + "\n" + result.StandardOutput + result.StandardError);

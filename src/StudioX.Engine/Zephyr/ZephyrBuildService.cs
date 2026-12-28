@@ -68,7 +68,7 @@ public sealed class ZephyrBuildService(string userDataDirectory)
         try
         {
             var stamp = await ZephyrSourceSnapshot.HashAsync(root, token);
-            foreach (var relative in ZephyrSourceSnapshot.Files(root))
+            foreach (var relative in ZephyrSourceSnapshot.Files(root, token))
             {
                 token.ThrowIfCancellationRequested();
                 var destination = PathBoundary.Resolve(source, relative);
@@ -94,7 +94,6 @@ public sealed class ZephyrBuildService(string userDataDirectory)
             environment["ZEPHYR_TOOLCHAIN_VARIANT"] = "zephyr";
             environment["PYTHONHOME"] = pythonHome;
             environment["PYTHONPATH"] = zephyr + "/scripts";
-            environment["PYTHONPYCACHEPREFIX"] = Path.Combine(cache, "pycache");
             var removed = ToolsetEnvironment.AmbientVariables.Concat(new[] { "BOARD", "BOARD_ROOT", "CONF_FILE", "EXTRA_CONF_FILE", "DTC_OVERLAY_FILE",
                 "EXTRA_DTC_OVERLAY_FILE", "ZEPHYR_MODULES", "ZEPHYR_EXTRA_MODULES", "ZEPHYR_BASE", "ZEPHYR_SDK_INSTALL_DIR",
                 "ZEPHYR_TOOLCHAIN_VARIANT", "WEST_CONFIG_LOCAL", "SOC_ROOT", "ARCH_ROOT", "DTS_ROOT", "TOOLCHAIN_ROOT", "SHIELD", "SNIPPET" }).ToArray();
@@ -109,11 +108,14 @@ public sealed class ZephyrBuildService(string userDataDirectory)
                     output?.Report(Display(text));
                 });
                 var result = await new ProcessRunner().RunAsync(new(tools.Tool("cmake"), arguments, source, TimeSpan.FromMinutes(10),
-                    environment, RemoveEnvironment: removed, Output: capture, StreamCompleteOutput: true), token);
+                    environment, RemoveEnvironment: removed, Output: capture, StreamCompleteOutput: true)
+                {
+                    WriteDirectories = [build]
+                }, token);
                 return result;
             }
             output?.Report($"Zephyr {settings.ZephyrVersion} · {project.DeviceId} · 自定义板 {settings.BoardTarget}");
-            var result = await RunAsync(["-S", nativeSource, "-B", nativeBuild, "-G", "Ninja", "-DBOARD=" + settings.BoardTarget,
+            var result = await RunAsync([.. ToolsetEnvironment.CMakeRegistryOptions, "-S", nativeSource, "-B", nativeBuild, "-G", "Ninja", "-DBOARD=" + settings.BoardTarget,
                 "-DZEPHYR_BASE=" + zephyr, "-DZephyr_DIR=" + zephyr + "/share/zephyr-package/cmake",
                 "-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF", "-DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF",
                 "-DZEPHYR_MODULES=" + string.Join(';', modules), "-DZEPHYR_SDK_INSTALL_DIR=" + sdk,
@@ -130,6 +132,7 @@ public sealed class ZephyrBuildService(string userDataDirectory)
                 throw new StudioXException("ZEPHYR_SOURCE_CHANGED", "构建期间工程或板级配置发生变化，未发布构建产物，请重新编译。");
             }
             var artifacts = new List<string>();
+            (string Source, string ElfSha256)? evidence = null;
             if (result.Success)
             {
                 await ZephyrAnalysisExporter.ExportAsync(root, source, build, token);
@@ -147,13 +150,23 @@ public sealed class ZephyrBuildService(string userDataDirectory)
                         artifacts.Add(to);
                     }
                 }
-                if (!configureOnly && !artifacts.Any(p => p.EndsWith(".elf", StringComparison.Ordinal)))
+                if (!configureOnly)
                 {
-                    throw new StudioXException("ZEPHYR_ARTIFACT", "Zephyr 构建未生成 zephyr.elf，请检查原始构建日志。");
+                    var elf = PathBoundary.Resolve(published, "zephyr.elf");
+                    if (!artifacts.Contains(elf))
+
+                    {
+                        throw new StudioXException("ZEPHYR_ARTIFACT", "Zephyr 构建未生成 zephyr.elf，请检查原始构建日志。");
+                    }
+                    await using var input = File.OpenRead(elf);
+                    evidence = (stamp, Convert.ToHexString(await SHA256.HashDataAsync(input, token)));
                 }
             }
             var mappedLog = Display(log.ToString());
-            return new(result.Success, mappedLog, artifacts, logPath, result.ExitCode, result.TimedOut);
+            return new(result.Success, mappedLog, artifacts, logPath, result.ExitCode, result.TimedOut)
+            {
+                ZephyrEvidence = evidence
+            };
         }
         catch (Exception error)
         {

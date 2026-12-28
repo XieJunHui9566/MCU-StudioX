@@ -14,7 +14,7 @@ public sealed record WindowsFileIdentity(string Value)
             return null;
         }
         // FILE_READ_ATTRIBUTES、共享读写删除、OPEN_EXISTING、BACKUP_SEMANTICS + OPEN_REPARSE_POINT。
-        using var handle = CreateFile(path, 0x80, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
+        using var handle = CreateFile(NativePath(path), 0x80, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
         if (handle.IsInvalid)
         {
             var error = Marshal.GetLastPInvokeError();
@@ -35,6 +35,43 @@ public sealed record WindowsFileIdentity(string Value)
         }
         return new($"{info.Volume:x16}:{info.Low:x16}{info.High:x16}:{basic.Creation:x16}");
     }
+
+    // P/Invoke 不会像 System.IO 那样自动扩展长路径，SDK 的文件名可能超过 MAX_PATH。
+    internal static string NativePath(string path)
+    {
+        if (path.Length < 248 || path.StartsWith(@"\\?\", StringComparison.Ordinal))
+        {
+            return path;
+        }
+        var full = Path.GetFullPath(path);
+        return full.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + full[2..] : @"\\?\" + full;
+    }
+
+    // 一个文件的完整性标签由所有硬链接共享。输出树不能借此改变外部同一文件的权限。
+    internal static void RequireSingleLink(string path)
+    {
+        using var handle = CreateFile(NativePath(path), 0x80, 7, 0, 3, 0x02200000, 0);
+        if (handle.IsInvalid || !GetStandardInformation(handle, 1, out var info, (uint)Marshal.SizeOf<FileStandardInfo>()))
+        {
+            throw new Win32Exception(Marshal.GetLastPInvokeError(), "无法确认输出文件的链接数：" + path);
+        }
+        if (info.NumberOfLinks != 1)
+        {
+            throw new StudioXException("PATH_LINK", "工具输出目录不能含多重硬链接：" + path);
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileStandardInfo
+    {
+        public long AllocationSize, EndOfFile;
+        public uint NumberOfLinks;
+        public byte DeletePending, Directory;
+    }
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("kernel32.dll", EntryPoint = "GetFileInformationByHandleEx", SetLastError = true)]
+    private static extern bool GetStandardInformation(SafeFileHandle handle, int informationClass, out FileStandardInfo info, uint size);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct FileIdInfo

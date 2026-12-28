@@ -159,7 +159,8 @@ public sealed partial class HdlEditorAnalysis(ToolsetCatalog catalog)
         var tools = await catalog.ResolveAsync("hdl.iverilog", "14.0.0", "iverilog", token);
         var library = IcarusToolPath.ForLibraryDirectory(tools.ResourceDirectory("ivl"));
         var encoding = IcarusToolPath.DiagnosticEncoding();
-        var work = Directory.CreateTempSubdirectory("studiox-hdl-").FullName;
+        using var workspace = new ToolWorkspace();
+        var work = workspace.TemporaryDirectory;
         try
         {
             foreach (var (relative, text) in snapshot.Files)
@@ -182,9 +183,10 @@ public sealed partial class HdlEditorAnalysis(ToolsetCatalog catalog)
             }
             arguments.AddRange(snapshot.Sources.Select(relative => "./" + relative));
             var result = await new ProcessRunner().RunAsync(new(tools.Tool("iverilog"), arguments, work, TimeSpan.FromSeconds(6),
-                ContainProcessTree: true)
+                ToolsetEnvironment.Create(tools), ContainProcessTree: true)
             {
-                OutputEncoding = encoding
+                OutputEncoding = encoding,
+                WriteDirectories = [work]
             }, token);
             var output = result.StandardError + "\n" + result.StandardOutput;
             var findings = new List<Finding>();

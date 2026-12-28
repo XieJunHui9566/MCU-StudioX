@@ -3,6 +3,136 @@ using StudioX.Engine;
 using StudioX.Foundation;
 using StudioX.Packages;
 
+if (args is ["--ip-layouts", var layoutTools, var layoutProject])
+{
+    var layoutRoot = Path.GetFullPath(layoutProject);
+    var layoutCatalog = new ToolsetCatalog(Path.GetFullPath(layoutTools));
+    var layoutPlan = await new Ag32PinPlanService(layoutCatalog).ReadAsync(layoutRoot);
+    if (layoutPlan.Clocks.SysMhz != 200 || layoutPlan.Interconnect?.Ips is not { Length: > 0 } layoutIps)
+
+    {
+        throw new InvalidDataException("Use a 200 MHz AG32 soft IP verification project.");
+    }
+    var layoutBuilder = new StudioX.Engine.Hdl.Ag32NativeBuildService(layoutCatalog) { CompareAllLayouts = true };
+    var layoutResult = await layoutBuilder.BuildAsync(layoutRoot);
+    if (!layoutResult.Success)
+    {
+        throw new InvalidDataException(layoutResult.Log);
+    }
+    await layoutBuilder.RequireImageAsync(layoutRoot);
+    await FabricChecks.CheckFirstPassAsync(layoutRoot, Ag32RegisterBank.UsesStore(layoutIps) ? layoutPlan.Clocks.BusMhz : null,
+        StudioX.Engine.Hdl.Ag32NativeBuildService.HighEffort(layoutIps));
+    return;
+}
+
+if (args is ["--check-ip-package", var packageTools, var referenceProject, var manifestPath])
+{
+    var package = await Ag32IpPackage.ImportAsync(manifestPath);
+    var count = await Ag32IpSelfTest.CheckPackageAsync(new ToolsetCatalog(Path.GetFullPath(packageTools)),
+        Path.GetFullPath(referenceProject), package, new ImmediateProgress(Console.WriteLine));
+    Console.WriteLine($"PASS {package.Descriptor.Id} · {count} configurations");
+    return;
+}
+
+if (args is ["--library-ip", var libraryTools, var libraryRoot, .. var libraryNames])
+{
+    await LibraryIpChecks.RunAsync(libraryTools, libraryRoot, libraryNames);
+    return;
+}
+
+if (args is ["--open-ip", var openTools, var openOut, var openPack, .. var openOptions])
+{
+    await OpenIpChecks.RunAsync(openTools, openOut, openPack, openOptions);
+    return;
+}
+
+if (args is ["--ip-fabric", var fabricTools, var fabricOut, var fabricPack, .. var fabricOptions])
+{
+    await FabricChecks.RunAsync(fabricTools, fabricOut, fabricPack, fabricOptions);
+    return;
+}
+if (args is ["--verify-fabric-layouts", var verifyTools, var verifyProject])
+{
+    var verifyRoot = Path.GetFullPath(verifyProject);
+    await new StudioX.Engine.Hdl.Ag32NativeBuildService(new ToolsetCatalog(Path.GetFullPath(verifyTools))).RequireImageAsync(verifyRoot);
+    await FabricChecks.CheckLayoutsAsync(verifyRoot);
+    return;
+}
+
+if (args is ["--one-wire-hold", var holdTools, var holdProject])
+{
+    await OneWireChecks.CheckHoldAsync(holdTools, holdProject);
+    return;
+}
+
+if (args is ["--one-wire-driver", var driverTools])
+{
+    await OneWireChecks.CheckDriverAsync(driverTools);
+    return;
+}
+
+if (args is ["--one-wire", var wireTools, var wireOut, var wirePack, .. var wireOptions])
+{
+    await OneWireChecks.RunAsync(wireTools, wireOut, wirePack, wireOptions);
+    return;
+}
+
+if (args is ["--routed-ip", var routeTools, var routedExample])
+{
+    await RoutedIpChecks.RunAsync(routeTools, routedExample);
+    return;
+}
+
+if (args is ["--check-current-ip", var currentTools, .. var examples] && examples.Length != 0)
+{
+    var tools = new ToolsetCatalog(Path.GetFullPath(currentTools));
+    var planner = new Ag32PinPlanService(tools);
+    var native = new StudioX.Engine.Hdl.Ag32NativeBuildService(tools);
+    foreach (var example in examples)
+    {
+        var exampleRoot = Path.GetFullPath(example);
+        var snapshot = await planner.ReadAsync(exampleRoot);
+        if (!snapshot.CanEdit || snapshot.Interconnect is not { NeedsIpRefresh: false, Ips.Length: > 0 })
+
+        {
+            throw new InvalidOperationException($"生成区与当前模板不一致：{exampleRoot}");
+        }
+        await native.RequireImageAsync(exampleRoot);
+        Console.WriteLine("PASS current templates and image receipt " + exampleRoot);
+    }
+    return;
+}
+
+if (args is ["--check-pwm-upgrade" or "--check-ip-upgrade", var upgradeTools, var prior, var scratch])
+{
+    await SerialIpChecks.CheckUpgradeAsync(upgradeTools, prior, scratch, args[0] == "--check-pwm-upgrade");
+    return;
+}
+
+if (args is ["--serial-ip", var serialTools, var serialOutput, var serialPack, .. var serialOptions])
+{
+    await SerialIpChecks.RunAsync(serialTools, serialOutput, serialPack, serialOptions);
+    return;
+}
+
+if (args is ["--motion-ip", var motionTools, var motionOutput, var motionPack, .. var motionOptions])
+{
+    await MotionIpChecks.RunAsync(motionTools, motionOutput, motionPack, motionOptions);
+    return;
+}
+
+if (args is ["--soft-ip", var ipTools, var ipOutput, var ipPack, .. var ipOptions])
+{
+    await SoftIpChecks.RunAsync(ipTools, ipOutput, ipPack, ipOptions.Contains("--build"));
+    return;
+}
+
+if (args is ["--interconnect", var linkTools, var linkOutput, var linkPack, .. var options])
+{
+    await InterconnectChecks.RunAsync(linkTools, linkOutput, linkPack, options.Contains("--build"));
+    return;
+}
+
 if (args is ["--build-preflight", var preflightTools, var preflightOutput, var preflightPack])
 {
     await BuildPreflightChecks.RunAsync(preflightTools, preflightOutput, preflightPack);

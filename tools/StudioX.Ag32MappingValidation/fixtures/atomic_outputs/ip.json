@@ -1,0 +1,38 @@
+{
+  "formatVersion": 2,
+  "id": "atomic_outputs",
+  "version": "1.0.0",
+  "title": "八路同步更新",
+  "parameters": [
+    { "name": "WIDTH", "label": "通道位宽", "minimum": 1, "maximum": 8, "defaultValue": 8 }
+  ],
+  "inputs": [],
+  "outputs": [
+    { "name": "out0", "width": "WIDTH" },
+    { "name": "out1", "width": "WIDTH" },
+    { "name": "out2", "width": "WIDTH" },
+    { "name": "out3", "width": "WIDTH" },
+    { "name": "out4", "width": "WIDTH" },
+    { "name": "out5", "width": "WIDTH" },
+    { "name": "out6", "width": "WIDTH" },
+    { "name": "out7", "width": "WIDTH" }
+  ],
+  "registers": [
+    { "name": "stage0", "width": "WIDTH", "access": "WO" },
+    { "name": "stage1", "width": "WIDTH", "access": "WO" },
+    { "name": "stage2", "width": "WIDTH", "access": "WO" },
+    { "name": "stage3", "width": "WIDTH", "access": "WO" },
+    { "name": "stage4", "width": "WIDTH", "access": "WO" },
+    { "name": "stage5", "width": "WIDTH", "access": "WO" },
+    { "name": "stage6", "width": "WIDTH", "access": "WO" },
+    { "name": "stage7", "width": "WIDTH", "access": "WO" },
+    { "name": "live0", "width": "WIDTH", "access": "RO" },
+    { "name": "live1", "width": "WIDTH", "access": "RO" },
+    { "name": "live2", "width": "WIDTH", "access": "RO" },
+    { "name": "live3", "width": "WIDTH", "access": "RO" },
+    { "name": "live4", "width": "WIDTH", "access": "RO" },
+    { "name": "live5", "width": "WIDTH", "access": "RO" },
+    { "name": "live6", "width": "WIDTH", "access": "RO" },
+    { "name": "live7", "width": "WIDTH", "access": "RO" }
+  ]
+}

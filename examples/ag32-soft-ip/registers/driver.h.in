@@ -1,0 +1,31 @@
+/* AHB-Lite. Index is a 32-bit word number. Invalid index/null returns 0 without bus access. */
+#define @BUS@_BASE 0x@BASE@u
+#define @BUS@_WORDS @VALUE@u
+typedef struct {
+    volatile uint32_t words[@BUS@_WORDS];@PADDING@
+    union {
+        volatile const uint32_t status;
+        volatile uint32_t command;
+    } events; /* +0x10: read status, write W1C or encoder command */
+} @BUS@_Registers;
+#define @BUS@_IO ((@BUS@_Registers *)@BUS@_BASE)
+static inline int @BUS@_Write(uint32_t index, uint32_t value)
+{
+    if (index >= @BUS@_WORDS) return 0;
+    @BUS@_IO->words[index] = value;
+    return 1;
+}
+static inline int @BUS@_Read(uint32_t index, uint32_t *value)
+{
+    if (index >= @BUS@_WORDS || !value) return 0;
+    *value = @BUS@_IO->words[index];
+    return 1;
+}
+static inline uint32_t @BUS@_Status(void)
+{ return @BUS@_IO->events.status; }
+/* Write one to clear events. With an encoder, bits 0..7 are commands. */
+static inline void @BUS@_Clear(uint32_t mask)
+{ @BUS@_IO->events.command = mask; }
+// @section mapped
+static inline uint32_t @BUS@_Status(void) { return @BUS@_IO->events.status; }
+static inline void @BUS@_Clear(uint32_t mask) { @BUS@_IO->events.command = mask; }

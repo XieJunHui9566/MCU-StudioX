@@ -3,10 +3,53 @@ namespace StudioX.Application;
 using StudioX.Engine;
 
 /// <summary>桌面与扩展共用的图形引脚规划入口，不持有界面或硬件会话。</summary>
-public sealed class Ag32PinPlanningService(ToolsetCatalog tools)
+public sealed class Ag32PinPlanningService(ToolsetCatalog tools, string? dataDirectory = null)
 {
+    public Ag32IpLibraryService? IpLibrary { get; } = dataDirectory == null ? null : new(dataDirectory);
     private readonly Ag32PinPlanService engine = new(tools);
     private readonly Ag32TimingService timing = new(tools);
+
+    public Task<StudioX.Engine.Hdl.HdlWaveform> SelfTestAsync(string root, Ag32SoftIp ip, Ag32SoftIp[] design, CancellationToken token = default)
+        => Ag32IpSelfTest.RunAsync(tools, root, ip, token, design);
+
+    public Task<int> CheckPackageAsync(string root, Ag32IpPackage package, IProgress<string> progress,
+        CancellationToken token, Ag32SoftIp[]? design = null)
+        => Ag32IpSelfTest.CheckPackageAsync(tools, root, package, progress, token, design);
+
+    public static string[] ListSoftIpLibrary()
+    {
+        var root = Path.Combine(AppContext.BaseDirectory, "soft-ip");
+        if (!Directory.Exists(root))
+        {
+            return [];
+        }
+        return Directory.EnumerateDirectories(root, "*", new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint })
+            .Select(d => Path.Combine(d, "ip.json")).Where(File.Exists).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    public static Ag32SoftIp[] SharedBankExample() => Ag32PinPlanService.SharedBankExample();
+    public static Ag32SoftIp[] HandshakeExample() => Ag32PinPlanService.HandshakeExample();
+    public static Ag32SoftIp[] InterlockExample() => Ag32PinPlanService.InterlockExample();
+    public static Ag32SoftIp[] PeakExample() => Ag32PinPlanService.PeakExample();
+
+    public static Ag32SoftIp[] CounterExample() => Ag32PinPlanService.CounterExample();
+
+    public static Task<Ag32IpPackage> ImportSoftIpAsync(string manifest, CancellationToken token = default)
+        => Ag32IpPackage.ImportAsync(manifest, token);
+
+    public static Ag32InterconnectPreview PreviewInterconnect(Ag32PinPlanSnapshot snapshot, Ag32InterconnectLink[] links)
+        => Ag32PinPlanService.PreviewInterconnect(snapshot, links);
+
+    public static Ag32SoftIpPreview PreviewSoftIp(Ag32PinPlanSnapshot snapshot, Ag32InterconnectLink[] links, Ag32SoftIp[] ips)
+        => Ag32PinPlanService.PreviewSoftIp(snapshot, links, ips);
+
+    public static string? FindInterconnectSpace(Ag32PinPlanSnapshot snapshot, Ag32InterconnectLink[] links,
+        string? preferredBank, int width) => Ag32PinPlanService.FindInterconnectSpace(snapshot, links, preferredBank, width);
+
+    public Task<Ag32PinPlanResult> ApplyInterconnectAsync(string root, Ag32PinPlanSnapshot snapshot,
+        IReadOnlyList<Ag32InterconnectLink> links, CancellationToken token, Ag32SoftIp[]? ips = null,
+        Action<IReadOnlyList<ProjectFileDelta>>? onWritten = null)
+        => engine.ApplyInterconnectAsync(root, snapshot, links, token, ips, onWritten);
 
     public Task<Ag32TimingStatus> ReadTimingAsync(string projectDirectory, CancellationToken token = default)
         => timing.ReadAsync(projectDirectory, token);
@@ -122,8 +165,9 @@ public sealed class Ag32PinPlanningService(ToolsetCatalog tools)
         => engine.ApplyAsync(projectDirectory, expectedSourceSha256, assignments, clocks, cancellationToken);
 
     public Task<Ag32PinPlanResult> ApplyAsync(string projectDirectory, Ag32PinPlanSnapshot expectedSnapshot,
-        IReadOnlyList<Ag32PinAssignment> assignments, Ag32PinClockSettings clocks, CancellationToken cancellationToken = default)
-        => engine.ApplyAsync(projectDirectory, expectedSnapshot, assignments, clocks, cancellationToken);
+        IReadOnlyList<Ag32PinAssignment> assignments, Ag32PinClockSettings clocks, CancellationToken cancellationToken = default,
+        Action<IReadOnlyList<ProjectFileDelta>>? onWritten = null)
+        => engine.ApplyAsync(projectDirectory, expectedSnapshot, assignments, clocks, cancellationToken, onWritten);
 
     public Task<Ag32PinPlanResult> ApplyAsync(string projectDirectory, Ag32PinPlanSnapshot expectedSnapshot,
         IReadOnlyList<Ag32PinAssignment> assignments, Ag32PinClockSettings clocks, Ag32AnalogSettings analog,

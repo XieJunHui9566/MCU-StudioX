@@ -1,0 +1,11 @@
+{
+  "formatVersion": 1,
+  "id": "pulse_counter",
+  "version": "1.0.0",
+  "title": "上升沿计数器",
+  "parameter": "计数位宽",
+  "minimum": 1,
+  "maximum": 16,
+  "defaultValue": 8,
+  "access": "RW"
+}

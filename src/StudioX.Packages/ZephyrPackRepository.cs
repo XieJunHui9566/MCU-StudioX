@@ -2,22 +2,17 @@ namespace StudioX.Packages;
 
 using System.IO.Compression;
 using System.Security.Cryptography;
-using System.Text;
 using StudioX.Foundation;
+using static StudioX.Packages.PackArchive;
 
 /// <summary>Zephyr 专用包仓库；同扩展名不意味着沿用裸机清单或安装目录。</summary>
 public sealed class ZephyrPackRepository(string rootDirectory)
 {
-    private const long MaximumFileBytes = 64 * 1024 * 1024;
-    private const long MaximumPackBytes = 512 * 1024 * 1024;
-    private const long MaximumMetadataBytes = 2 * 1024 * 1024;
-    private const int MaximumEntries = 10000;
     private readonly SemaphoreSlim importGate = new(1, 1);
 
     public string RootDirectory { get; } = Path.GetFullPath(rootDirectory);
 
     /// <summary>完整校验归档后原子发布；相同 ID/版本的不同内容拒绝覆盖。</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "CA5389", Justification = "Every entry passes PathBoundary.Resolve before FileMode.CreateNew; links, duplicates and expanded sizes are checked separately.")]
     public async Task<InstalledZephyrPack> ImportAsync(string archivePath, CancellationToken token = default)
     {
         if (!archivePath.EndsWith(".mcupack", StringComparison.OrdinalIgnoreCase))
@@ -52,15 +47,16 @@ public sealed class ZephyrPackRepository(string rootDirectory)
                 {
                     throw new StudioXException("ZEPHYR_PACK_PATH", "Zephyr 包路径重复或大小写冲突。");
                 }
-                if ((entry.ExternalAttributes >> 16 & 0xf000) == 0xa000)
+                if ((entry.ExternalAttributes >> 16 & 0xf000) is 0xa000 or 0x4000 ||
+                    (entry.ExternalAttributes & (int)FileAttributes.ReparsePoint) != 0)
                 {
                     throw new StudioXException("ZEPHYR_PACK_LINK", "Zephyr 包不接受符号链接。");
                 }
-                total = checked(total + entry.Length);
-                if (entry.Length > MaximumFileBytes || total > MaximumPackBytes)
+                if (entry.Length < 0 || entry.Length > MaximumFileBytes || entry.Length > MaximumPackBytes - total)
                 {
                     throw new StudioXException("ZEPHYR_PACK_LIMIT", "Zephyr 包大小超出限制。");
                 }
+                total += entry.Length;
             }
             if (paths.Contains("manifest.json"))
             {
@@ -72,53 +68,21 @@ public sealed class ZephyrPackRepository(string rootDirectory)
             {
                 throw new StudioXException("ZEPHYR_PACK_FORMAT", "Zephyr 包缺少专用清单或 SHA-256 索引。");
             }
-            if (indexEntry.Length > MaximumMetadataBytes || manifestEntry.Length > MaximumMetadataBytes)
+            if (manifestEntry.Length > MaximumMetadataBytes)
             {
-                throw new StudioXException("ZEPHYR_PACK_LIMIT", "Zephyr 包清单或哈希索引过大。");
+                throw new StudioXException("ZEPHYR_PACK_LIMIT", "Zephyr 包清单过大。");
             }
-            Dictionary<string, string> hashes;
-            await using (var indexStream = indexEntry.Open())
-            {
-                hashes = await ZephyrPackJson.ReadAsync<Dictionary<string, string>>(indexStream, token);
-            }
+            var transfer = new ArchiveTransfer();
+            var hashes = await PackArchive.ReadIndexAsync(indexEntry, transfer, zephyr: true, token);
             ValidateIndex(hashes, payload);
             if (hashes.Count != zip.Entries.Count - 1)
             {
                 throw new StudioXException("ZEPHYR_PACK_INDEX", "Zephyr 包索引与归档文件集合不一致。");
             }
-            foreach (var entry in zip.Entries.Where(item => item.FullName != ZephyrPackValidator.HashIndex))
-            {
-                token.ThrowIfCancellationRequested();
-                if (!hashes.TryGetValue(entry.FullName, out var expected))
-                {
-                    throw new StudioXException("ZEPHYR_PACK_INDEX", "Zephyr 包索引缺少文件：" + entry.FullName);
-                }
-                var target = PathBoundary.Resolve(payload, entry.FullName);
-                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                await using var source = entry.Open();
-                await using var destination = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-                using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                var buffer = new byte[65536];
-                long written = 0;
-                int count;
-                while ((count = await source.ReadAsync(buffer, token)) > 0)
-                {
-                    written += count;
-                    if (written > entry.Length || written > MaximumFileBytes)
-                    {
-                        throw new StudioXException("ZEPHYR_PACK_LIMIT", "Zephyr 包解压数据超过声明长度。");
-                    }
-                    hash.AppendData(buffer, 0, count);
-                    await destination.WriteAsync(buffer.AsMemory(0, count), token);
-                }
-                if (written != entry.Length || !Convert.ToHexString(hash.GetHashAndReset()).Equals(expected, StringComparison.OrdinalIgnoreCase))
-                {
-                    throw new StudioXException("ZEPHYR_PACK_HASH", "Zephyr 包文件校验失败：" + entry.FullName);
-                }
-            }
+            await PackArchive.ExtractAsync(zip, payload, hashes, transfer, zephyr: true, token).ConfigureAwait(false);
             var manifest = await ReadManifestAsync(PathBoundary.Resolve(payload, ZephyrPackValidator.ManifestFile), token);
             ZephyrPackValidator.Validate(manifest, payload);
-            var contentHash = CalculateContentHash(hashes);
+            var contentHash = PackContentHash.Calculate(hashes, token);
             var finalDirectory = PathBoundary.Resolve(RootDirectory, manifest.Id + "/" + manifest.Version);
             if (Directory.Exists(finalDirectory))
             {
@@ -282,7 +246,7 @@ public sealed class ZephyrPackRepository(string rootDirectory)
         var hashes = await ZephyrPackJson.ReadAsync<Dictionary<string, string>>(indexStream, token);
         var root = PathBoundary.Resolve(directory, "payload");
         ValidateIndex(hashes, root);
-        if (!CalculateContentHash(hashes).Equals(installation.ContentHash, StringComparison.OrdinalIgnoreCase))
+        if (!PackContentHash.Calculate(hashes, token).Equals(installation.ContentHash, StringComparison.OrdinalIgnoreCase))
         {
             throw new StudioXException("ZEPHYR_PACK_HASH", "Zephyr 包安装索引发生变化。");
         }
@@ -332,13 +296,6 @@ public sealed class ZephyrPackRepository(string rootDirectory)
     }
 
     private static bool ValidHash(string? value) => value is { Length: 64 } && value.All(Uri.IsHexDigit);
-
-    private static string CalculateContentHash(Dictionary<string, string> hashes)
-    {
-        var canonical = string.Join('\n', hashes.OrderBy(pair => pair.Key, StringComparer.Ordinal)
-            .Select(pair => pair.Key + "\t" + pair.Value.ToLowerInvariant()));
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
-    }
 
     private sealed record Installation(int FormatVersion, string ContentHash);
 }

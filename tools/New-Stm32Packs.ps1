@@ -3,10 +3,21 @@ param(
     [Parameter(Mandatory = $true)][string]$CubeF4Directory,
     [Parameter(Mandatory = $true)][string]$SourceDirectory,
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
-    [switch]$AggregateForValidation
+    [switch]$AggregateForValidation,
+    [Parameter(Mandatory = $true)][string]$PythonExecutable,
+    [string]$CliExecutable
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Invoke-StudioXPrivateTool.ps1')
 $root = Split-Path -Parent $PSScriptRoot
+$python = (Resolve-Path -LiteralPath $PythonExecutable).Path
+if (!$CliExecutable)
+{
+    $CliExecutable = Join-Path $root 'src/StudioX.Cli/bin/Debug/net10.0/StudioX.Cli.exe'
+}
+$cli = (Resolve-Path -LiteralPath $CliExecutable).Path
+$CubeF1Directory = (Resolve-Path -LiteralPath $CubeF1Directory).Path
+$CubeF4Directory = (Resolve-Path -LiteralPath $CubeF4Directory).Path
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 [IO.Directory]::CreateDirectory($output) | Out-Null
 $source = [IO.Path]::GetFullPath($SourceDirectory)
@@ -53,17 +64,12 @@ foreach ($family in @('f1', 'f4'))
     {
         @('--split')
     }
-    & python (Join-Path $PSScriptRoot 'New-Stm32SeriesPack.py') --series $family --cube $cube --spl $spl --pdsc $pdsc --provenance (Join-Path $root "examples/packs/st.stm32-series/$family-provenance.json") --rtos $rtos --output $destination @modeArguments
-    if ($LASTEXITCODE -ne 0)
-    {
-        throw "STM32$family pack generation failed."
-    }
+    $recipe = @('-s', '-B', (Join-Path $PSScriptRoot 'New-Stm32SeriesPack.py'), '--cli', $cli, '--series', $family,
+        '--cube', $cube, '--spl', $spl, '--pdsc', $pdsc, '--provenance', (Join-Path $root "examples/packs/st.stm32-series/$family-provenance.json"),
+        '--rtos', $rtos, '--output', $destination) + $modeArguments
+    Invoke-StudioXPrivateTool -Program $python -ToolArguments $recipe -TimeoutMilliseconds 1800000
 }
 if (!$AggregateForValidation)
 {
-    & python (Join-Path $PSScriptRoot 'Index-Stm32Packs.py') $output
-    if ($LASTEXITCODE -ne 0)
-    {
-        throw 'STM32 pack catalog generation failed.'
-    }
+    Invoke-StudioXPrivateTool -Program $python -ToolArguments @('-s', '-B', (Join-Path $PSScriptRoot 'Index-Stm32Packs.py'), $output)
 }

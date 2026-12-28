@@ -8,7 +8,61 @@ using StudioX.Application;
 
 public partial class MainWindow
 {
+    private TypographySettings typographySettings = new();
     private BackgroundSettings backgroundSettings = new();
+    private WorkbenchStyle CurrentStyle => new(currentTheme, typographySettings, editorSettings);
+
+    private void ApplyTypography(TypographySettings settings)
+    {
+        TypographyService.Validate(settings);
+        typographySettings = TextFontCatalog.Recover(settings);
+        var resources = System.Windows.Application.Current.Resources;
+        var size = typographySettings.FontSize;
+        resources["WorkbenchFontFamily"] = TextFontCatalog.InterfaceFont(typographySettings.FontFamily);
+        resources["WorkbenchFontSize"] = size;
+        resources["WorkbenchCaptionSize"] = Math.Max(11, size - 2);
+        resources["WorkbenchDetailSize"] = Math.Max(11, size - 1);
+        resources["WorkbenchHeadingSize"] = size + 3;
+        FitToolbar();
+        if (Status.Text.StartsWith("界面字号 ", StringComparison.Ordinal))
+
+        {
+            Status.Text = $"界面字号 {size:0.#} px";
+        }
+        InterfaceSizeMenu.Header = $"界面字号（{size:0.#} px）";
+        InterfaceLarger.IsEnabled = size < TypographySettings.MaximumSize;
+        InterfaceSmaller.IsEnabled = size > TypographySettings.MinimumSize;
+        InterfaceDefault.IsEnabled = size != TypographySettings.DefaultSize;
+    }
+
+    private void PreviewAppearance(WorkbenchStyle style, BackgroundSettings background, BitmapImage? image)
+    {
+        if (currentTheme != style.Theme)
+        {
+            ApplyTheme(style.Theme);
+        }
+        if (backgroundSettings != background)
+        {
+            ApplyBackground(background, image);
+        }
+        if (typographySettings != style.Typography)
+        {
+            ApplyTypography(style.Typography);
+        }
+        if (editorSettings != style.Editor)
+        {
+            ApplyEditorSettings(style.Editor);
+        }
+    }
+
+    private void LogFontDiagnostics()
+    {
+        foreach (var message in TextFontCatalog.TakeDiagnostics())
+        {
+            Log(message);
+        }
+    }
+
     private string? loadedMediaPath;
     private bool videoReady;
     private Action<string>? mediaFailure;
@@ -24,15 +78,11 @@ public partial class MainWindow
         {
             return;
         }
-        var dialog = new AppearanceWindow(services, currentTheme, backgroundSettings, editorSettings, (theme, background, editor) =>
-        {
-            ApplyTheme(theme);
-            ApplyBackground(background);
-            ApplyEditorSettings(editor);
-        })
+        var dialog = new AppearanceWindow(services, CurrentStyle, backgroundSettings, PreviewAppearance, BackgroundImage.Source as BitmapImage)
         {
             Owner = this
         };
+        LogFontDiagnostics();
         mediaFailure = dialog.ReportMediaError;
         dialog.Activated += (_, _) => UpdateVideoPlayback();
         dialog.Deactivated += (_, _) => UpdateVideoPlayback();
@@ -46,23 +96,26 @@ public partial class MainWindow
         }
         UpdateVideoPlayback();
     }
-    public void ApplyBackground(BackgroundSettings settings)
+    internal static Task<BitmapImage> LoadWallpaperAsync(AppearanceService appearance, BackgroundSettings settings,
+        CancellationToken token) => Task.Run(() => ReadWallpaper(appearance.Resolve(settings)!), token);
+
+    private static BitmapImage ReadWallpaper(string path)
     {
-        var path = services.Appearance.Resolve(settings);
-        var changed = loadedMediaPath != path || backgroundSettings.Kind != settings.Kind;
-        BitmapImage? decodedImage = null;
-        if (changed && settings.Kind == BackgroundKind.Image && path is not null)
-        {
-            decodedImage = new BitmapImage();
-            decodedImage.BeginInit();
-            decodedImage.CacheOption = BitmapCacheOption.OnLoad;
-            decodedImage.DecodePixelWidth = 2560;
-            decodedImage.UriSource = new Uri(path);
-            decodedImage.EndInit();
-            decodedImage.Freeze();
-        }
+        using var source = System.IO.File.OpenRead(path);
+        return DecodeWallpaper(source);
+    }
+
+    public void ApplyBackground(BackgroundSettings settings) => ApplyBackground(settings, null);
+
+    private void ApplyBackground(BackgroundSettings settings, BitmapImage? prepared)
+    {
+        AppearanceService.Validate(settings);
+        var changed = backgroundSettings.Asset != settings.Asset || backgroundSettings.Kind != settings.Kind;
+        var refreshSurfaces = changed || backgroundSettings.OpaqueWorkSurfaces != settings.OpaqueWorkSurfaces;
         if (changed)
         {
+            var path = services.Appearance.Resolve(settings);
+            var decodedImage = settings.Kind == BackgroundKind.Image ? prepared ?? ReadWallpaper(path!) : null;
             BackgroundVideo.Close();
             BackgroundVideo.Source = null;
             BackgroundImage.Source = null;
@@ -84,14 +137,26 @@ public partial class MainWindow
             }
             loadedMediaPath = path;
         }
+        var blurChanged = settings.Blur != backgroundSettings.Blur;
+        var playbackChanged = changed || settings.PauseWhenInactive != backgroundSettings.PauseWhenInactive;
         backgroundSettings = settings;
         BackgroundLayer.Visibility = settings.Kind == BackgroundKind.None ? Visibility.Collapsed : Visibility.Visible;
         MediaLayer.Opacity = settings.Opacity;
         BackgroundDim.Opacity = settings.Dim;
-        MediaLayer.Effect = settings.Blur > 0 ? new BlurEffect { Radius = settings.Blur, RenderingBias = RenderingBias.Performance } : null;
+        if (blurChanged)
+
+        {
+            MediaLayer.Effect = settings.Blur > 0 ? new BlurEffect { Radius = settings.Blur, RenderingBias = RenderingBias.Performance } : null;
+        }
         BackgroundImage.Stretch = BackgroundVideo.Stretch = settings.Fit == BackgroundFit.Fill ? Stretch.UniformToFill : Stretch.Uniform;
-        RefreshSurfaceBrushes();
-        UpdateVideoPlayback();
+        if (refreshSurfaces)
+        {
+            RefreshSurfaceBrushes();
+        }
+        if (playbackChanged)
+        {
+            UpdateVideoPlayback();
+        }
     }
     private void RefreshSurfaceBrushes()
     {
@@ -108,7 +173,12 @@ public partial class MainWindow
         {
             var color = (Color)ColorConverter.ConvertFromString(currentTheme.Colors[source]);
             color.A = alpha;
-            System.Windows.Application.Current.Resources[key] = new SolidColorBrush(color);
+            var resources = System.Windows.Application.Current.Resources;
+            if (resources[key] is not SolidColorBrush existing || existing.Color != color)
+
+            {
+                resources[key] = new SolidColorBrush(color);
+            }
         }
     }
     private void UpdateVideoPlayback()

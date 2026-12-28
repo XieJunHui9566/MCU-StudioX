@@ -38,8 +38,15 @@ foreach ($file in Get-ChildItem -LiteralPath $PackDirectory -Filter '*.mcupack' 
             {
                 throw 'Target script hash mismatch'
             }
+            $hal = $device.templates | Where-Object id -eq 'hal'
+            $cmsis = @($hal.build.defines | Where-Object { $_ -cmatch '^STM32F[14][0-9]{2}(?:x[0-9A-Zx]|[A-Z]x)$' })
+            if ($cmsis.Count -ne 1 -or !$cmsis[0].StartsWith($device.id.Substring(0, 9), [StringComparison]::Ordinal))
+            {
+                throw "Missing or conflicting CMSIS define for $($device.id)"
+            }
             $devices += [ordered]@{
                 id           = $device.id;
+                cmsisDefine  = $cmsis[0]
                 architecture = $device.architecture
                 flashOrigin  = $device.flashOrigin;
                 flashBytes   = $device.flashBytes
@@ -63,8 +70,8 @@ if ($devices.Count -ne 244)
 }
 $destination = Join-Path $PSScriptRoot '../src/StudioX.Engine/Resources/stm32-download.json'
 [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination)) | Out-Null
-@{ formatVersion = 1;
-    sources      = $sources;
+[ordered]@{ sources = $sources;
+    formatVersion = 1;
     devices      = $devices
 } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $destination -Encoding utf8
 Write-Output "Generated $($devices.Count) download profiles from pinned StudioX packs."

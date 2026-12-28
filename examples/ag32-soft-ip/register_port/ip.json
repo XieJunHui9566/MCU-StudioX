@@ -1,0 +1,59 @@
+{
+  "formatVersion": 3,
+  "id": "register_port",
+  "version": "1.0.0",
+  "title": "通用控制与状态",
+  "parameters": [
+    {
+      "name": "WIDTH",
+      "label": "数据位宽",
+      "minimum": 1,
+      "maximum": 16,
+      "defaultValue": 8
+    }
+  ],
+  "inputs": [
+    {
+      "name": "sample",
+      "width": "WIDTH"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "pins",
+      "width": "WIDTH"
+    }
+  ],
+  "windowBytes": 256,
+  "resources": {
+    "lut": 4,
+    "m9k": 0,
+    "parameter": "WIDTH",
+    "lutPerUnit": 1,
+    "m9kPerUnit": 0
+  },
+  "registers": [
+    {
+      "name": "value",
+      "width": "WIDTH",
+      "access": "RW",
+      "offset": 0,
+      "reset": 1,
+      "fields": [
+        {
+          "name": "enable",
+          "lsb": 0,
+          "width": 1
+        }
+      ]
+    },
+    {
+      "name": "sense",
+      "width": "WIDTH",
+      "access": "RO",
+      "offset": 8,
+      "reset": 0,
+      "fields": []
+    }
+  ]
+}

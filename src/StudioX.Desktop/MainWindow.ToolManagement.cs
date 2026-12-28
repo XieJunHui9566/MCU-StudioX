@@ -8,6 +8,54 @@ using StudioX.Application.Tools;
 
 public partial class MainWindow
 {
+    private CancellationTokenSource? inventoryRead;
+    private Task inventoryTask = Task.CompletedTask;
+    private bool checkingProjectTools;
+
+    private void ToolInventory_VisibilityChanged(object sender, DependencyPropertyChangedEventArgs args)
+    {
+        // 组件清单包含逐文件索引。仅进入插件管理时按需读取，切回源码就停止读取。
+        inventoryRead?.Cancel();
+        if (ToolInventory.IsVisible && !checkingProjectTools && !closing)
+
+        {
+            inventoryTask = ShowToolInventoryAsync();
+        }
+    }
+
+    private async Task ShowToolInventoryAsync()
+    {
+        using var read = new CancellationTokenSource();
+        inventoryRead = read;
+        ToolInventory.Text = "正在读取已安装组件…";
+        try
+        {
+            var description = await services.ToolInventory.DescribeAsync(read.Token);
+            if (!read.IsCancellationRequested)
+            {
+                ToolInventory.Text = description;
+            }
+        }
+        catch (OperationCanceledException) when (read.IsCancellationRequested)
+        {
+        }
+        catch (Exception error)
+        {
+            if (!read.IsCancellationRequested)
+            {
+                ToolInventory.Text = "读取组件清单失败：" + error.Message;
+                Log(error.ToString());
+            }
+        }
+        finally
+        {
+            if (ReferenceEquals(inventoryRead, read))
+            {
+                inventoryRead = null;
+            }
+        }
+    }
+
     private TabItem? toolManagementTab;
     private ToolManagementView? toolManagementView;
     private string? toolManagementProject;

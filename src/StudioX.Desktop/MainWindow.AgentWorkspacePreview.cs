@@ -50,11 +50,23 @@ public partial class MainWindow
         Check(document.Buffer.Text == original + "// later manual change\n", "whole task undo preserves subsequent user edits in desktop buffers");
         AgentAccessPicker.SelectedIndex = (int)AgentAccessMode.FullAccess;
         await agentAccessSaveTask;
-        foreach (var permission in Enum.GetValues<StudioXMcpPermission>())
+        foreach (var permission in Enum.GetValues<StudioXMcpPermission>().Where(p => p != StudioXMcpPermission.CheckpointRestore))
         {
             Check(await RequestAiMcpApprovalAsync(new(fixture, "test_authorization_only", "只验证授权分类，不执行工具", permission), aiProjectGeneration, CancellationToken.None), "full-access approval route: " + permission);
         }
         Check(AiTranscriptItems.Children.Count == count, "full access adds no approval cards for existing permission categories");
+        foreach (var (name, permission) in new[] { ("project_checkpoint_restore", StudioXMcpPermission.CheckpointRestore),
+                     ("editor_save_user_documents", StudioXMcpPermission.FileWrite) })
+        {
+            using var cancel = new CancellationTokenSource();
+            var pending = RequestAiMcpApprovalAsync(new(fixture, name, "离线验证", permission), aiProjectGeneration, cancel.Token);
+            await Dispatcher.InvokeAsync(() =>
+            {
+            }, DispatcherPriority.ContextIdle);
+            Check(!pending.IsCompleted && AiTranscriptItems.Children.Count == count + 1, "explicit consent for " + name);
+            cancel.Cancel();
+            Check(!await pending && AiTranscriptItems.Children.Count == count, "cancel denies " + name);
+        }
         await LoadAgentAccessAsync(fixture, aiProjectGeneration);
         Check(AgentAccessPicker.SelectedIndex == (int)AgentAccessMode.FullAccess, "loading project restores visible mode selection");
         AgentAccessPicker.SelectedIndex = (int)AgentAccessMode.FullAuthorization;
@@ -69,9 +81,29 @@ public partial class MainWindow
             cancellation.Cancel();
             Check(!await pending && AiTranscriptItems.Children.Count == count, "cancel removes pending approval and denies operation");
         }
+        document.Buffer.Text = original;
+        var mcp = await GetAiMcpSessionAsync(fixture, aiProjectGeneration, CancellationToken.None);
+        var temporary = "src/agent_" + Guid.NewGuid().ToString("N") + ".c";
+        var created = await mcp.CallToolAsync("project_create_file", System.Text.Json.JsonSerializer.Serialize(new
+        {
+            path = temporary,
+            content = "int channel;\n"
+        }));
+        Check(created.Contains("\"created\":true"), "disk write recorded");
+        var checkpoint = session.ReviewPlans.Single(p => p.Status == "checkpoint");
+        await OpenSourceAsync(temporary, CancellationToken.None);
+        Check(FindEditor(temporary) != null, "new file opens in editor before restore");
+        ShowAgentChanges(checkpoint);
+        await Dispatcher.InvokeAsync(() =>
+        {
+        }, DispatcherPriority.ContextIdle);
+        Render(this, Path.Combine(directory, "disk-checkpoint.png"));
+        await agentChangesView!.RestoreRequested!(checkpoint.Id);
+        Check(FindEditor(temporary) == null, "no stale tab after restoring a newly created file");
+        Check(!File.Exists(Path.Combine(fixture, temporary)) && session.ReviewPlans.Any(p => p.Id == checkpoint.Id && p.Status == "restored"),
+            "restore action removes only the file created by the tool");
         AgentAccessPicker.SelectedIndex = (int)AgentAccessMode.Review;
         await agentAccessSaveTask;
-        document.Buffer.Text = original;
         session.BeginTask("示例任务 · 两个可选修改块");
         await session.PlanAsync([new("src/main.c", AgentEditorSession.Hash(original), [new("= 1;", "= 2;"), new("helper();", "helper() + 1;")])], "调整初值和返回值");
         Width = 1380;

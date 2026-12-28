@@ -8,6 +8,12 @@ using StudioX.Foundation;
 using StudioX.Packages;
 
 // 全部测试只预检或准备固件；OpenOCD 只解析配置并执行模拟读数，绝不 init。
+if (args is ["--dap" or "--dap-build", var dapRuntime, var dapPacks, var dapOutput, .. var selected])
+{
+    await DapChecks.RunAsync(Path.GetFullPath(dapRuntime), Path.GetFullPath(dapPacks), Path.GetFullPath(dapOutput),
+        args[0] == "--dap-build", selected);
+    return 0;
+}
 var nativeF407Only = args is ["--native-f407", _, _, _];
 string runtime, output, cubeF1, cubeF4, packs;
 if (nativeF407Only)
@@ -245,7 +251,7 @@ async Task ImageBoundaries(string project)
     var manifest = await ProjectService.ReadAsync(project);
     await JsonStore.WriteAsync(manifestPath, manifest with
     {
-        DeviceId = "STM32H743ZIT6"
+        DeviceId = "STM32H563ZIT6"
     });
     Check(await downloads.ConfigurationAsync(project) is null, "Unsupported chip guessed");
     await JsonStore.WriteAsync(manifestPath, manifest with

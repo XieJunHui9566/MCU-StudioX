@@ -41,5 +41,8 @@ module user_logic (
 );
     assign mem_ahb_hreadyout = 1'b1;
     assign slave_ahb_hready = 1'b1;
-    assign logic_rx_in = resetn & logic_tx_out_en & logic_tx_out_data;
+    // 在系统时钟上升沿采样，回环增加一拍，避免 MCU 输出直接经组合逻辑返回输入。
+    reg rx_level = 1'b0;
+    always @(posedge sys_clock) rx_level <= resetn & logic_tx_out_en & logic_tx_out_data;
+    assign logic_rx_in = rx_level;
 endmodule

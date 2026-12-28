@@ -39,11 +39,12 @@ HAL + FreeRTOS 使用 F1 TIM2 / F4 TIM5 作为 HAL 时基，SysTick 由 FreeRTOS
 
 ## 重建
 
-维护者需要 Python 3（仅标准库）与 .NET；普通用户不需要 Python。先运行 `tools/Build.ps1` 构建打包 CLI，再显式运行：
+维护者先运行 `tools/Build.ps1` 构建打包 CLI，再指定一份独立的 Python 3 解释器（仅标准库）。自定义构建输出可用 `-CliExecutable` 指向 `StudioX.Cli.exe`。普通用户不需要安装 Python。
 
 ```powershell
 ./tools/Get-Stm32Sources.ps1 -Destination '<SDK_ROOT>/stm32'
-./tools/New-Stm32Packs.ps1 -CubeF1Directory '<SDK_ROOT>/STM32Cube_FW_F1_V1.8.7' `
+./tools/New-Stm32Packs.ps1 -PythonExecutable '<PRIVATE_PYTHON>/python.exe' `
+  -CubeF1Directory '<SDK_ROOT>/STM32Cube_FW_F1_V1.8.7' `
   -CubeF4Directory '<SDK_ROOT>/STM32Cube_FW_F4_V1.28.3' `
   -SourceDirectory '<SDK_ROOT>/stm32' -OutputDirectory '<PACK_OUTPUT_DIR>'
 ```

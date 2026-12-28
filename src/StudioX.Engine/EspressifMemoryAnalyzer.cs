@@ -16,7 +16,10 @@ internal static class EspressifMemoryAnalyzer
             : new[] { PathBoundary.Resolve(environment["IDF_PATH"], "tools/idf_size.py"), "--json", nativeMap };
         var result = await new ProcessRunner().RunAsync(new(EspressifNativePath.For(tools.Tool("python")), arguments,
             EspressifNativePath.ForProject(root), TimeSpan.FromMinutes(2), environment,
-            RemoveEnvironment: ToolsetEnvironment.AmbientVariables), token);
+            RemoveEnvironment: ToolsetEnvironment.AmbientVariables)
+        {
+            WriteDirectories = []
+        }, token);
         // 厂商警告与 JSON 一并保留，即使解析失败也能检查原始工具输出。
         await File.WriteAllTextAsync(PathBoundary.Resolve(root, ".build/studiox-idf-size.log"),
             $"exit={result.ExitCode}; timeout={result.TimedOut}; truncated={result.OutputTruncated}\n" +

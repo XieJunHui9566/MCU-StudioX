@@ -1,0 +1,14 @@
+#define @BUS@_SPAN @VALUE@u
+#define @BUS@_PERIOD_TICKS @PERIOD@u
+#define @BUS@_DEAD_TICKS @DEAD@u
+/* One writer. A valid write arms the next cycle. Duty is 0..SPAN,
+   before dead time. Out of range returns 0 without changing the drive. */
+static inline int @BUS@_Set(uint32_t duty)
+{
+    if (duty > @BUS@_SPAN) return 0;
+    return @BANK@_Write(@WORD@u, (1u << 16) | duty);
+}
+/* Both legs off. Disable before rearming after a brake event. */
+static inline void @BUS@_Stop(void) { (void)@BANK@_Write(@WORD@u, 0u); }
+static inline uint8_t @BUS@_Fault(void)
+{ return (uint8_t)((@BANK@_Status() >> @FAULT@) & 1u); }

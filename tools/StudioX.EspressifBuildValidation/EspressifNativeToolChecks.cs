@@ -34,7 +34,7 @@ internal static class EspressifNativeToolChecks
         var tools = (await catalog.ResolveAsync(manifest.ToolsetId, manifest.ToolsetVersion, manifest.CompilerId)).ForEspressifTarget("esp32s3");
         var initialized = await new ProcessRunner().RunAsync(new(tools.Tool("git"),
             ["-c", "init.templateDir=", "init", "--initial-branch=main", "."], root, TimeSpan.FromSeconds(30),
-            ToolsetEnvironment.Create(tools), RemoveEnvironment: GitRepositoryService.AmbientVariables));
+            ToolsetEnvironment.Create(tools)));
         Check(initialized.Success, "validation project has an independent unborn Git repository: " + initialized.StandardOutput.Trim() + initialized.StandardError.Trim());
         var protectedFiles = Directory.GetFiles(root, "*", SearchOption.AllDirectories)
             .Where(path => !Path.GetRelativePath(root, path).StartsWith(".studiox" + Path.DirectorySeparatorChar, StringComparison.Ordinal))

@@ -8,8 +8,8 @@ internal static class AiWorkspaceChangePolicy
 {
     public static bool MayChangeWorkspace(AiToolCall call)
     {
-        if (call.Name is "project_edit_file" or "project_patch_file" or "project_create_file" or
-            "project_create_directory" or "external_project_copy" or "ag32_pin_mapping_enable" or "ag32_pin_plan_apply")
+        if (call.Name is "project_checkpoint_restore" or "project_edit_file" or "project_patch_file" or "project_create_file" or
+            "project_create_directory" or "external_project_copy" or "ag32_pin_mapping_enable" or "ag32_pin_plan_apply" or "ag32_interconnect_apply" or "ag32_ip_publish")
         {
             return true;
         }

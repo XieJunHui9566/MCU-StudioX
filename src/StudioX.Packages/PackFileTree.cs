@@ -20,26 +20,25 @@ internal static class PackFileTree
     {
         RejectLinkedAncestors(root);
         var files = new List<string>();
-        var pending = new Stack<string>();
-        pending.Push(root);
+        var pending = new Stack<DirectoryInfo>();
+        pending.Push(new(root));
         while (pending.TryPop(out var current))
         {
             token.ThrowIfCancellationRequested();
-            foreach (var entry in Directory.EnumerateFileSystemEntries(current))
+            foreach (var entry in current.EnumerateFileSystemInfos())
             {
                 token.ThrowIfCancellationRequested();
-                var attributes = File.GetAttributes(entry);
-                if ((attributes & FileAttributes.ReparsePoint) != 0)
+                if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
                 {
-                    throw new StudioXException("PATH_LINK", "器件包资源树不能包含重解析点：" + entry);
+                    throw new StudioXException("PATH_LINK", "器件包资源树不能包含重解析点：" + entry.FullName);
                 }
-                if ((attributes & FileAttributes.Directory) != 0)
+                if (entry is DirectoryInfo child)
                 {
-                    pending.Push(entry);
+                    pending.Push(child);
                 }
                 else
                 {
-                    files.Add(entry);
+                    files.Add(entry.FullName);
                 }
             }
         }

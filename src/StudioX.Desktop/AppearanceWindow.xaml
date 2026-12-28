@@ -5,7 +5,7 @@
   xmlns:local="clr-namespace:StudioX.Desktop"
   Title="设置 · 外观与背景"
   Style="{StaticResource {x:Type Window}}"
-  Width="840"
+  Width="920"
   Height="780"
   MinWidth="760"
   MinHeight="650"
@@ -15,19 +15,21 @@
   <Grid>
     <Grid.ColumnDefinitions>
       <ColumnDefinition
-        Width="186" />
+        Width="Auto" />
       <ColumnDefinition />
     </Grid.ColumnDefinitions>
     <Grid.RowDefinitions>
       <RowDefinition />
       <RowDefinition
-        Height="64" />
+        Height="Auto"
+        MinHeight="64" />
     </Grid.RowDefinitions>
     <Border
       Background="{DynamicResource Surface}"
       BorderBrush="{DynamicResource Border}"
       BorderThickness="0,0,1,0">
       <StackPanel
+        MinWidth="154"
         Margin="16,24">
         <TextBlock
           Text="设置"
@@ -52,12 +54,14 @@
         </Border>
         <TextBlock
           Text="工作台个性化"
+          TextWrapping="Wrap"
           Foreground="{DynamicResource Muted}"
-          FontSize="11"
+          FontSize="{DynamicResource WorkbenchCaptionSize}"
           Margin="10,12,0,0" />
       </StackPanel>
     </Border>
     <ScrollViewer
+      x:Name="SettingsContent"
       Grid.Column="1"
       VerticalScrollBarVisibility="Auto">
       <StackPanel
@@ -93,6 +97,46 @@
           Height="1"
           Background="{DynamicResource Border}"
           Margin="0,24,0,20" />
+        <Grid
+          Margin="0,0,0,10">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition
+              Width="Auto" />
+            <ColumnDefinition />
+            <ColumnDefinition
+              Width="Auto" />
+            <ColumnDefinition
+              Width="Auto" />
+          </Grid.ColumnDefinitions>
+          <TextBlock
+            Text="界面字号"
+            FontWeight="SemiBold"
+            VerticalAlignment="Center" />
+          <Slider
+            x:Name="InterfaceSize"
+            Grid.Column="1"
+            Margin="16,0,12,0"
+            VerticalAlignment="Center"
+            TickFrequency="1"
+            IsSnapToTickEnabled="True"
+            AutomationProperties.Name="界面字号"
+            ValueChanged="Settings_Changed"
+            ToolTip="调整菜单、面板和对话框的文字大小，代码字号单独设置" />
+          <TextBlock
+            Grid.Column="2"
+            VerticalAlignment="Center"
+            MinWidth="58"
+            Text="{Binding Value, ElementName=InterfaceSize, StringFormat={}{0:0.#} px}" />
+          <Button
+            Grid.Column="3"
+            Content="恢复默认"
+            Click="ResetInterfaceSize_Click"
+            Margin="12,0,0,0" />
+        </Grid>
+        <Border
+          Height="1"
+          Background="{DynamicResource Border}"
+          Margin="0,10,0,20" />
         <TextBlock
           Text="代码字体"
           FontWeight="SemiBold"
@@ -103,7 +147,7 @@
               Width="230" />
             <ColumnDefinition />
             <ColumnDefinition
-              Width="40" />
+              Width="Auto" />
           </Grid.ColumnDefinitions>
           <ComboBox
             x:Name="FontPicker"
@@ -136,15 +180,15 @@
           IsEnabled="{Binding IsChecked, ElementName=GlowCheck}">
           <Grid.ColumnDefinitions>
             <ColumnDefinition
-              Width="72" />
+              Width="Auto" />
             <ColumnDefinition />
             <ColumnDefinition
-              Width="46" />
+              Width="Auto" />
           </Grid.ColumnDefinitions>
           <TextBlock
             Text="柔光强度"
             VerticalAlignment="Center"
-            FontSize="12" />
+            FontSize="{DynamicResource WorkbenchDetailSize}" />
           <Slider
             x:Name="GlowStrengthSlider"
             ToolTip="调整代码文字的柔光强度。"
@@ -171,8 +215,7 @@
         <TextBlock
           Text="工作台背景"
           FontWeight="SemiBold" />
-        <StackPanel
-          Orientation="Horizontal">
+        <WrapPanel>
           <Button
             Click="ChooseImage_Click"
             Margin="0,0,8,0">
@@ -204,7 +247,7 @@
           <Button
             Content="使用纯色主题"
             Click="Clear_Click" />
-        </StackPanel>
+        </WrapPanel>
         <Border
           Background="{DynamicResource Surface}"
           CornerRadius="4"
@@ -219,9 +262,34 @@
               x:Name="MediaDescription"
               Text="支持本地图片与视频。"
               Foreground="{DynamicResource Muted}"
-              FontSize="11"
+              FontSize="{DynamicResource WorkbenchCaptionSize}"
               Margin="0,5,0,0"
               TextWrapping="Wrap" />
+            <TextBlock
+              x:Name="StorageSummary"
+              TextWrapping="Wrap"
+              Margin="0,8,0,0"
+              Visibility="Collapsed" />
+            <WrapPanel
+              Margin="0,8,0,0">
+              <Button
+                x:Name="ReviewCopies"
+                Content="检查旧背景副本"
+                Click="ReviewCopies_Click"
+                ToolTip="查看已不用的背景副本数量和大小，保留已保存及正在预览的背景。" />
+              <Button
+                x:Name="KeepCopies"
+                Content="保留"
+                Margin="8,0,0,0"
+                Visibility="Collapsed"
+                Click="KeepCopies_Click" />
+              <Button
+                x:Name="RemoveCopies"
+                Content="永久删除这些副本"
+                Margin="8,0,0,0"
+                Visibility="Collapsed"
+                Click="RemoveCopies_Click" />
+            </WrapPanel>
           </StackPanel>
         </Border>
         <CheckBox
@@ -234,25 +302,29 @@
         <Grid>
           <Grid.ColumnDefinitions>
             <ColumnDefinition
-              Width="88" />
+              Width="Auto" />
             <ColumnDefinition />
             <ColumnDefinition
-              Width="54" />
+              Width="Auto" />
           </Grid.ColumnDefinitions>
           <Grid.RowDefinitions>
             <RowDefinition
-              Height="38" />
+              MinHeight="38"
+              Height="Auto" />
             <RowDefinition
-              Height="38" />
+              MinHeight="38"
+              Height="Auto" />
             <RowDefinition
-              Height="38" />
+              MinHeight="38"
+              Height="Auto" />
             <RowDefinition
-              Height="42" />
+              MinHeight="42"
+              Height="Auto" />
           </Grid.RowDefinitions>
           <TextBlock
             Text="背景不透明度"
             VerticalAlignment="Center"
-            FontSize="12" />
+            FontSize="{DynamicResource WorkbenchDetailSize}" />
           <Slider
             Grid.Column="1"
             x:Name="OpacitySlider"
@@ -271,7 +343,7 @@
             Grid.Row="1"
             Text="暗色遮罩"
             VerticalAlignment="Center"
-            FontSize="12" />
+            FontSize="{DynamicResource WorkbenchDetailSize}" />
           <Slider
             Grid.Row="1"
             Grid.Column="1"
@@ -292,7 +364,7 @@
             Grid.Row="2"
             Text="背景模糊"
             VerticalAlignment="Center"
-            FontSize="12" />
+            FontSize="{DynamicResource WorkbenchDetailSize}" />
           <Slider
             Grid.Row="2"
             Grid.Column="1"
@@ -313,10 +385,11 @@
             Grid.Row="3"
             Text="缩放方式"
             VerticalAlignment="Center"
-            FontSize="12" />
+            FontSize="{DynamicResource WorkbenchDetailSize}" />
           <ComboBox
             Grid.Row="3"
             Grid.Column="1"
+            Grid.ColumnSpan="2"
             x:Name="FitPicker"
             VerticalAlignment="Center"
             SelectionChanged="Settings_Changed">
@@ -333,10 +406,10 @@
           Checked="Settings_Changed"
           Unchecked="Settings_Changed" />
         <TextBlock
-          Text="图片 ≤ 50 MiB；视频 ≤ 512 MiB，推荐 H.264 MP4。"
+          Text="图片上限 50 MiB、6400 万像素。视频上限 512 MiB，推荐 H.264 MP4。"
           Foreground="{DynamicResource Muted}"
-          FontSize="11"
-          LineHeight="19" />
+          FontSize="{DynamicResource WorkbenchCaptionSize}"
+          TextWrapping="Wrap" />
         <TextBlock
           x:Name="ErrorText"
           Foreground="{DynamicResource DiagnosticError}"
@@ -377,7 +450,7 @@
         <TextBlock
           Text="修改即时预览"
           Foreground="{DynamicResource Muted}"
-          FontSize="11"
+          FontSize="{DynamicResource WorkbenchCaptionSize}"
           VerticalAlignment="Center" />
       </DockPanel>
     </Border>

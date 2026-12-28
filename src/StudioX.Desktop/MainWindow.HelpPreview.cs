@@ -34,6 +34,10 @@ public partial class MainWindow
         Check(catalog.Search("ESP-IDF XTENSA_GNU_CONFIG").First().Id == "esp-idf-errors", "multi-term error search finds the ESP-IDF procedure");
         Check(catalog.Search("位与").First().Id == "programmer-assistant", "Chinese function search finds programmer assistant");
         Check(catalog.Search("CTRL+S").First().Id == "editor", "keyboard search ignores case");
+        Check(catalog.Search("AG32 连连看 按键").First().Id == "ag32-soft-ip" &&
+            catalog.Search("AG32 ip.json").First().Id == "ag32-ip-package", "AG32 examples and package creation are searchable offline");
+        Check(catalog.DiagnosticTopic("AG32_SOFT_IP") == "ag32-ip-wiring" &&
+            catalog.DiagnosticTopic("AG32_INTERCONNECT") == "ag32-soft-ip", "AG32 diagnostics point to the wiring guides");
         Check(catalog.Search("插件 API").Any(article => article.Id == "plugin-api"), "plugin API title is searchable offline");
         Check(catalog.Search("PluginHostException").First().Id == "plugin-api-development", "SDK error contract search finds developer instructions");
         Check(catalog.Search("Rust").Any(article => article.Id == "plugin-api") &&
@@ -67,6 +71,21 @@ public partial class MainWindow
             Check(helpCenter.ArticleBody.ActualHeight > 150 && helpCenter.ArticleBody.ActualWidth > 450, theme.Id + " leaves a readable scrolling article area");
             Check(((System.Windows.Media.SolidColorBrush)helpCenter.ArticleList.Foreground).Color == ((System.Windows.Media.SolidColorBrush)FindResource("Text")).Color, theme.Id + " topic list follows the actual theme foreground");
             Render(this, Path.Combine(directory, "help-" + theme.Id + ".png"));
+            await CheckGuideAsync(theme.Id);
+            var guideScroll = Descendants(helpCenter.ArticleBody).OfType<ScrollViewer>().First();
+            guideScroll.ScrollToEnd();
+            await SettleAsync();
+            var related = helpCenter.RelatedTopics.Children.OfType<Button>().First();
+            related.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await SettleAsync();
+            Render(this, Path.Combine(directory, "ag32-wiring-" + theme.Id + ".png"));
+            Check(helpCenter.SelectedArticle?.Id == "ag32-ip-wiring" && helpCenter.ArticleBody.Document.Blocks.OfType<Table>().Any(),
+                theme.Id + " related guide opens the wiring table");
+            Check(guideScroll.VerticalOffset == 0, theme.Id + " related article starts at the beginning");
+            await ShowHelpAsync("ag32-ip-package");
+            await SettleAsync();
+            Check(helpCenter.ArticleBody.Document.Blocks.OfType<BlockUIContainer>().Count() == 2, theme.Id + " package guide includes both diagrams");
+            Render(this, Path.Combine(directory, "ag32-package-" + theme.Id + ".png"));
             await ShowHelpAsync("plugin-api");
             await SettleAsync();
             Check(helpCenter.ArticleBody.Document.Blocks.OfType<Table>().Count() >= 3, theme.Id + " API capabilities and languages render as tables");
@@ -114,6 +133,7 @@ public partial class MainWindow
             await SettleAsync();
             Check(helpCenter.ArticleBody.ActualWidth > 350 && helpCenter.SelectedArticle?.Id == "plugin-api-development", "custom accent and larger font preserve compact API navigation");
             Render(this, Path.Combine(directory, "plugin-api-development-custom.png"));
+            await CheckGuideAsync("custom");
         }
         finally
         {
@@ -125,6 +145,26 @@ public partial class MainWindow
             topics = catalog.Articles.Count,
             checks
         }, new JsonSerializerOptions { WriteIndented = true }));
+
+        async Task CheckGuideAsync(string theme)
+        {
+            Ag32IpHelpMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await SettleAsync();
+            Check(helpTab == originalTab && helpCenter.SelectedArticle?.Id == "ag32-soft-ip", theme + " AG32 help menu reuses the help tab");
+            var diagrams = helpCenter.ArticleBody.Document.Blocks.OfType<BlockUIContainer>().Select(block => (Grid)block.Child).ToArray();
+            Check(helpCenter.ArticleBody.ActualHeight > 150 && diagrams.Length == 3 && diagrams[0].Children.OfType<Border>().Count() == 4 &&
+                diagrams.All(grid => grid.ActualWidth > 280 && grid.ActualWidth <= helpCenter.ArticleBody.ActualWidth &&
+                    grid.Children.OfType<Border>().All(box => box.ActualWidth > 45 && box.ActualHeight > 30)),
+                theme + " AG32 signal paths fit the article");
+            Render(this, Path.Combine(directory, "ag32-ip-" + theme + ".png"));
+            if (theme == "custom")
+            {
+                diagrams[0].BringIntoView();
+                await SettleAsync();
+                Check(diagrams[0].ActualHeight <= helpCenter.ArticleBody.ActualHeight, "large-font diagram fits the compact viewport");
+                Render(this, Path.Combine(directory, "ag32-ip-custom-flow.png"));
+            }
+        }
 
         async Task SettleAsync()
         {

@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "StudioX AG32 soft IP format 2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["formatVersion", "id", "version", "title", "parameters", "inputs", "outputs", "registers"],
+  "properties": {
+    "formatVersion": { "const": 2 },
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,23}$" },
+    "version": { "type": "string", "pattern": "^[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}$" },
+    "title": { "$ref": "#/$defs/label" },
+    "parameters": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/parameter" } },
+    "inputs": { "$ref": "#/$defs/ports" },
+    "outputs": { "$ref": "#/$defs/ports" },
+    "registers": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/register" } }
+  },
+  "anyOf": [
+    { "properties": { "inputs": { "minItems": 1 } } },
+    { "properties": { "outputs": { "minItems": 1 } } },
+    { "properties": { "registers": { "minItems": 1 } } }
+  ],
+  "$defs": {
+    "label": { "type": "string", "minLength": 1, "maxLength": 36, "pattern": "^[\\p{L}\\p{Nd} _().·-]+$", "not": { "pattern": "^ +$" } },
+    "field": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,15}$" },
+    "symbol": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,15}$" },
+    "value": { "type": "integer", "minimum": 0, "maximum": 16777216 },
+    "width": { "oneOf": [{ "type": "integer", "minimum": 1, "maximum": 32 }, { "$ref": "#/$defs/symbol" }] },
+    "parameter": {
+      "type": "object", "additionalProperties": false,
+      "required": ["name", "label", "minimum", "maximum", "defaultValue"],
+      "properties": {
+        "name": { "$ref": "#/$defs/symbol" },
+        "label": { "$ref": "#/$defs/label" },
+        "minimum": { "$ref": "#/$defs/value" },
+        "maximum": { "$ref": "#/$defs/value" },
+        "defaultValue": { "$ref": "#/$defs/value" }
+      }
+    },
+    "ports": {
+      "type": "array", "maxItems": 8,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["name", "width"],
+        "properties": { "name": { "$ref": "#/$defs/field" }, "width": { "$ref": "#/$defs/width" } }
+      }
+    },
+    "register": {
+      "type": "object", "additionalProperties": false,
+      "required": ["name", "width", "access"],
+      "properties": {
+        "name": { "$ref": "#/$defs/field" },
+        "width": { "$ref": "#/$defs/width" },
+        "access": { "enum": ["RW", "WO", "RO"] }
+      }
+    }
+  }
+}

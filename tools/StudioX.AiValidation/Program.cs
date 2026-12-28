@@ -276,6 +276,7 @@ try
     await ProtocolTransportChecks.RunAsync(Check);
     await CacheOptimizationChecks.RunAsync(projectA, root, Check);
     await AssistantRedesignChecks.RunAsync(projectA, root, Check);
+    await AgentBatchChecks.RunAsync(projectA, root, Check);
 
     Console.WriteLine($"PASS {checks} offline AI checks; no live API or toolchain access.");
 }

@@ -14,7 +14,17 @@ public sealed class ProcessRunner
         {
             throw new StudioXException("TOOL_MISSING", $"工具组件不存在：{request.Executable}");
         }
+        // Windows 默认管理所有工具进程组。明确要求进程树约束时，其他平台不能静默降低保证。
+        if (request.ContainProcessTree && !OperatingSystem.IsWindows())
+        {
+            throw new PlatformNotSupportedException("Contained tool processes currently require Windows.");
+        }
         using var toolLease = ToolUsageLease.ForExecutable(request.Executable);
+        if (OperatingSystem.IsWindows() && (request.WriteDirectories is not null || request.RequiresDeviceAccess))
+        {
+            using var workspace = new ToolWorkspace();
+            return await WindowsOfflineTool.RunRestrictedAsync(workspace, request, cancellationToken).ConfigureAwait(false);
+        }
         var start = new ProcessStartInfo(request.Executable)
         {
             WorkingDirectory = request.WorkingDirectory,
@@ -31,46 +41,30 @@ public sealed class ProcessRunner
         {
             start.ArgumentList.Add(argument);
         }
-        if (request.RemoveEnvironment is not null)
-        {
-            foreach (var key in request.RemoveEnvironment)
-            {
-                start.Environment.Remove(key);
-            }
-        }
-        if (request.Environment is not null)
-        {
-            foreach (var (key, value) in request.Environment)
-            {
-                start.Environment[key] = value;
-            }
-        }
         // 先校验超时配置，避免无效参数在启动之后留下无所有者的子进程。
         using var timeout = new CancellationTokenSource(request.Timeout);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, cancellationToken);
-        using var process = new Process { StartInfo = start };
-        using var job = request.ContainProcessTree ? new ProcessJob() : null;
         cancellationToken.ThrowIfCancellationRequested();
-        if (!process.Start())
-        {
-            throw new StudioXException("TOOL_START", "无法启动工具进程。");
-        }
-        job?.Add(process);
-        var output = DrainAsync(process.StandardOutput, linked.Token, request.Output, request.StreamCompleteOutput);
-        var error = DrainAsync(process.StandardError, linked.Token, request.Output, request.StreamCompleteOutput);
-        var input = WriteInputAsync(process, request.StandardInput, linked.Token);
+        using var process = ToolProcess.Launch(start, request.Environment, remove: request.RemoveEnvironment);
+        return await MonitorAsync(process, process.Job, process.StandardOutput, process.StandardError, process.StandardInput,
+            request, linked, cancellationToken);
+    }
+
+    internal static async Task<ProcessResult> MonitorAsync(Process process, ProcessJob? job, StreamReader stdoutReader,
+        StreamReader stderrReader, StreamWriter stdinWriter, ProcessRequest request, CancellationTokenSource linked,
+        CancellationToken cancellationToken)
+    {
+        var output = DrainAsync(stdoutReader, linked.Token, request.Output, request.StreamCompleteOutput);
+        var error = DrainAsync(stderrReader, linked.Token, request.Output, request.StreamCompleteOutput);
+        var input = WriteInputAsync(stdinWriter, request.StandardInput, linked.Token);
         var timedOut = false;
         try
         {
-            await Task.WhenAll(process.WaitForExitAsync(linked.Token),
+            await Task.WhenAll(WaitForToolAsync(process, job, linked.Token),
                 CancelOnFailureAsync(output, linked), CancelOnFailureAsync(error, linked), CancelOnFailureAsync(input, linked));
         }
         catch (OperationCanceledException)
         {
-            if (job is not null)
-            {
-                await job.StopAsync();
-            }
             try
             {
                 if (!process.HasExited)
@@ -89,10 +83,6 @@ public sealed class ProcessRunner
             // 输出观察器或管道故障同样结束整个工具树；进程句柄 Dispose 不会终止工具。
             try
             {
-                if (job is not null)
-                {
-                    await job.StopAsync();
-                }
                 if (!process.HasExited)
                 {
                     process.Kill(entireProcessTree: true);
@@ -107,12 +97,24 @@ public sealed class ProcessRunner
         }
         var stdout = await output;
         var stderr = await error;
-        if (job is not null)
-        {
-            await job.StopAsync();
-        }
         cancellationToken.ThrowIfCancellationRequested();
         return new ProcessResult(process.ExitCode, stdout.Text, stderr.Text, timedOut, stdout.Truncated || stderr.Truncated);
+    }
+
+    private static async Task WaitForToolAsync(Process process, ProcessJob? job, CancellationToken token)
+    {
+        try
+        {
+            await process.WaitForExitAsync(token).ConfigureAwait(false);
+        }
+        finally
+        {
+            // 孙进程可能仍持有管道。退出或取消即关闭进程组，不能等读到 EOF 后再回收。
+            if (job is not null)
+            {
+                await job.StopAsync().ConfigureAwait(false);
+            }
+        }
     }
 
     private static async Task CancelOnFailureAsync(Task operation, CancellationTokenSource lifetime)
@@ -129,13 +131,13 @@ public sealed class ProcessRunner
         }
     }
 
-    private static async Task WriteInputAsync(Process process, string? input, CancellationToken token)
+    private static async Task WriteInputAsync(StreamWriter writer, string? input, CancellationToken token)
     {
         try
         {
             if (input is not null)
             {
-                await process.StandardInput.WriteLineAsync(input.AsMemory(), token);
+                await writer.WriteLineAsync(input.AsMemory(), token);
             }
         }
         catch (IOException)
@@ -143,7 +145,7 @@ public sealed class ProcessRunner
         }
         finally
         {
-            process.StandardInput.Close();
+            writer.Close();
         }
     }
 

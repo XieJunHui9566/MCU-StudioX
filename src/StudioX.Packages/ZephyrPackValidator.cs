@@ -8,7 +8,7 @@ public static partial class ZephyrPackValidator
 {
     public const string SchemaId = "studiox.zephyr-pack";
     public const string ManifestFile = "zephyr-manifest.json";
-    public const string HashIndex = "files.sha256.json";
+    public const string HashIndex = PackArchive.HashIndex;
 
     /// <summary>完整校验清单和全部被引用的模板资源。</summary>
     public static void Validate(ZephyrPackManifest manifest, string root) => ValidateCore(manifest, root, requireFiles: true);

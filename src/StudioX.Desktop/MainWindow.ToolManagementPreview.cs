@@ -36,7 +36,12 @@ public partial class MainWindow
         Check(ToolsRootMenu.Items.OfType<MenuItem>().All(item => !Equals(item.Header, "开发环境组件管理…"))
             && DevelopmentComponentsMenu.Items.OfType<MenuItem>().Any(item => Equals(item.Header, "开发环境组件管理…")), "management has a single grouped entry rather than duplicate environment pages");
         Check(workbenchCommands.Single(command => command.Title == "校验当前工程的开发环境组件").Enabled() == false, "project verification is unavailable without a current project");
-        Check(ToolInventory.Text.Contains("使用此组件时校验") && !ToolInventory.Text.Contains("完整性与启动检查通过"), "startup inventory displays metadata without full hashing or version execution");
+        Check(ToolInventory.Text.Length == 0, "startup and component management skip the hidden plugin inventory");
+        ShowDocument(ExtensionsTab);
+        await SettleAsync();
+        await inventoryTask;
+        Check(ToolInventory.Text.Contains("使用此组件时校验") && !ToolInventory.Text.Contains("完整性与启动检查通过"), "visible inventory displays metadata without full hashing or version execution");
+        ShowDocument(toolManagementTab!);
         foreach (var theme in new[] { ThemeService.Dark, ThemeService.Light })
         {
             ApplyTheme(theme);

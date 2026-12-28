@@ -329,8 +329,7 @@ internal sealed class WorkspaceMcpTools(McpSessionContext context) : StudioXMcpT
         await RequireApprovalAsync("project_edit_file",
             $"替换源码 {path}；原 SHA-256 {original.DiskHash}；新文本 {content.Length} 字符 / SHA-256 {TextHash(content)}。",
             StudioXMcpPermission.FileWrite, cancellationToken).ConfigureAwait(false);
-        // SaveAsync 在真正覆盖前再次检查磁盘哈希，审批等待期间的外部修改不会丢失。
-        var saved = await Services.Files.SaveAsync(Project, original, content, cancellationToken).ConfigureAwait(false);
+        var saved = await SaveWithCheckpointAsync("project_edit_file", original, content, cancellationToken).ConfigureAwait(false);
         return JsonSerializer.Serialize(new
         {
             path,
@@ -418,8 +417,7 @@ internal sealed class WorkspaceMcpTools(McpSessionContext context) : StudioXMcpT
         await RequireApprovalAsync("project_patch_file",
             $"修改源码 {path}；原 SHA-256 {original.DiskHash}；新文本 SHA-256 {TextHash(content)}；{hunks.Length} 处差异：\n{preview}",
             StudioXMcpPermission.FileWrite, cancellationToken).ConfigureAwait(false);
-        // SaveAsync 在真正覆盖前再次验证哈希；审批等待期间文件发生变化则拒绝保存。
-        var saved = await Services.Files.SaveAsync(Project, original, content, cancellationToken).ConfigureAwait(false);
+        var saved = await SaveWithCheckpointAsync("project_patch_file", original, content, cancellationToken).ConfigureAwait(false);
         return JsonSerializer.Serialize(new
         {
             path,
@@ -427,6 +425,23 @@ internal sealed class WorkspaceMcpTools(McpSessionContext context) : StudioXMcpT
             saved = true,
             hunksApplied = hunks.Length
         });
+    }
+
+    private async Task<SourceDocument> SaveWithCheckpointAsync(string tool, SourceDocument original, string content, CancellationToken token)
+    {
+        await RequireSavedDocumentsAsync().ConfigureAwait(false);
+        using var lease = Context.BeginProjectWrite(token);
+        var capture = Context.Checkpoints.Capture(tool);
+        var before = ProjectFileService.Encode(original.Encoding, original.Text);
+        if (Convert.ToHexString(SHA256.HashData(before)) != original.DiskHash)
+
+        {
+            throw new StudioXException("CHECKPOINT_ENCODING", "原始字节不能无损还原，未修改。");
+        }
+        var saved = await Services.Files.SaveAsync(Project, original, content, token).ConfigureAwait(false);
+        capture([new(original.RelativePath, before, ProjectFileService.Encode(saved.Encoding, saved.Text))]);
+        Context.AgentEditor?.InvalidateValidation();
+        return saved;
     }
 
     [McpServerTool(Name = "project_create_file")]
@@ -450,13 +465,12 @@ internal sealed class WorkspaceMcpTools(McpSessionContext context) : StudioXMcpT
         await RequireApprovalAsync("project_create_file",
             $"新建源码 {path}；文本 {content.Length} 字符 / SHA-256 {TextHash(content)}。",
             StudioXMcpPermission.FileWrite, cancellationToken).ConfigureAwait(false);
-        var slash = path.LastIndexOf('/');
-        var parent = slash < 0 ? "" : path[..slash];
-        var name = path[(slash + 1)..];
-        await Services.Files.CreateEntryAsync(Project, parent, name, directory: false, token: cancellationToken)
-            .ConfigureAwait(false);
-        var empty = await Services.Files.ReadAsync(Project, path, cancellationToken).ConfigureAwait(false);
-        var saved = await Services.Files.SaveAsync(Project, empty, content, cancellationToken).ConfigureAwait(false);
+        await RequireSavedDocumentsAsync().ConfigureAwait(false);
+        using var lease = Context.BeginProjectWrite(cancellationToken);
+        var capture = Context.Checkpoints.Capture("project_create_file");
+        var saved = await Services.Files.CreateTextAsync(Project, path, content, cancellationToken).ConfigureAwait(false);
+        capture([new(path, null, ProjectFileService.Encode(saved.Encoding, saved.Text))]);
+        Context.AgentEditor?.InvalidateValidation();
         return JsonSerializer.Serialize(new
         {
             path,
@@ -482,6 +496,8 @@ internal sealed class WorkspaceMcpTools(McpSessionContext context) : StudioXMcpT
         await RequireSavedDocumentsAsync().ConfigureAwait(false);
         await RequireApprovalAsync("project_create_directory", $"新建源码目录 {path}。",
             StudioXMcpPermission.FileWrite, cancellationToken).ConfigureAwait(false);
+        await RequireSavedDocumentsAsync().ConfigureAwait(false);
+        using var lease = Context.BeginProjectWrite(cancellationToken);
         var parent = ProjectFileService.ParentDirectory(path);
         var name = path[(parent.Length == 0 ? 0 : parent.Length + 1)..];
         var created = await Services.Files.CreateEntryAsync(Project, parent, name, directory: true,

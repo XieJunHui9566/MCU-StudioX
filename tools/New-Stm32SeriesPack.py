@@ -264,6 +264,7 @@ def spl_modules(d, series):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--cli', type=Path, default=ROOT / 'src/StudioX.Cli/bin/Debug/net10.0/StudioX.Cli.exe')
     p.add_argument('--series', choices=['f1', 'f4'], required=True)
     p.add_argument('--cube', type=Path, required=True)
     p.add_argument(
@@ -608,10 +609,10 @@ def main():
     provenance = json.loads((stage / 'provenance.json').read_text(encoding='utf-8'))
     write(stage / 'manifest.json', json.dumps(manifest, ensure_ascii=False, indent=2))
     copy(RECIPE / 'README.md', stage / 'README.md')
-    cli = ROOT / 'src/StudioX.Cli/bin/Debug/net10.0/StudioX.Cli.dll'
+    cli = a.cli.resolve(strict=True)
     if not a.split:
         subprocess.run(
-            ['dotnet', str(cli), 'pack', str(stage), str(a.output.resolve())], check=True
+            [str(cli), 'pack', str(stage), str(a.output.resolve())], check=True
         )
         print(f'{len(catalog)} devices; staging: {stage}; sha256: {digest(a.output)}', flush=True)
         return
@@ -658,7 +659,7 @@ def main():
         if output.exists():
             raise ValueError('Output already exists: ' + str(output))
         subprocess.run(
-            ['dotnet', str(cli), 'pack', str(substage), str(output.resolve())], check=True
+            [str(cli), 'pack', str(substage), str(output.resolve())], check=True
         )
         print(f'{subfamily}: {len(members)} devices, sha256: {digest(output)}', flush=True)
 

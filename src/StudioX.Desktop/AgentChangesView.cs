@@ -30,6 +30,10 @@ internal sealed class AgentChangesView : Grid
     {
         get; set;
     }
+    public Func<string, Task>? RestoreRequested
+    {
+        get; set;
+    }
     public Func<string, Task>? UndoTaskRequested
     {
         get; set;
@@ -60,7 +64,7 @@ internal sealed class AgentChangesView : Grid
         Children.Add(heading);
         SetRow(plans, 1);
         Children.Add(plans);
-        for (var row = 0; row < 4; row++)
+        for (var row = 0; row < 3; row++)
         {
             details.RowDefinitions.Add(new()
             {
@@ -68,7 +72,7 @@ internal sealed class AgentChangesView : Grid
             });
         }
         details.RowDefinitions.Add(new());
-        SetRow(Comparison, 4);
+        SetRow(Comparison, 3);
         Comparison.Visibility = Visibility.Collapsed;
         details.Children.Add(Comparison);
         SetRow(details, 1);
@@ -108,7 +112,7 @@ internal sealed class AgentChangesView : Grid
     internal void BindTypography(TextEditor source) => Comparison.BindTypography(source);
     internal void RefreshTheme() => Comparison.RefreshTheme();
     public void Refresh(AgentEditorSession current, AgentEditPlan? focus = null)
-        => Refresh(current.TaskTitle, current.ValidationStatus, current.Plans, focus);
+        => Refresh(current.TaskTitle, current.ValidationStatus, current.ReviewPlans, focus);
 
     internal void Refresh(string taskTitle, string validationStatus, IReadOnlyList<AgentEditPlan> current, AgentEditPlan? focus = null)
     {
@@ -128,7 +132,11 @@ internal sealed class AgentChangesView : Grid
     private void RefreshPlans(string taskTitle, string validationStatus, IReadOnlyList<AgentEditPlan> current, AgentEditPlan? focus, AgentEditPlan? previous)
     {
         currentPlans = current;
-        heading.Text = taskTitle + "\n" + validationStatus + " · 修改在缓冲区，保存后才写入源码。";
+        heading.Text = taskTitle + " · " + validationStatus;
+        foreach (var id in selected.Keys.Except(current.Select(p => p.Id)).ToArray())
+        {
+            selected.Remove(id);
+        }
         plans.Items.Clear();
         foreach (var plan in current)
         {
@@ -138,6 +146,8 @@ internal sealed class AgentChangesView : Grid
                 "pending" => "待应用",
                 "applied" => "已应用",
                 "reverted" => "已撤销",
+                "checkpoint" => "磁盘检查点",
+                "restored" => "已恢复",
                 _ => "已拒绝"
             };
             var item = new ListBoxItem
@@ -200,9 +210,9 @@ internal sealed class AgentChangesView : Grid
         var actions = new WrapPanel();
         var action = new Button
         {
-            Content = plan.Status == "pending" ? "应用所选修改" : "撤销此计划",
+            Content = plan.Status is "checkpoint" or "restored" ? "恢复此检查点" : plan.Status == "pending" ? "应用所选修改" : "撤销此计划",
             HorizontalAlignment = HorizontalAlignment.Left,
-            IsEnabled = plan.Status is "pending" or "applied" && (CanAct?.Invoke() ?? true),
+            IsEnabled = plan.Status is "pending" or "applied" or "checkpoint" && (CanAct?.Invoke() ?? true),
             Margin = new(0, 0, 0, 8)
         };
         applyButton = action;
@@ -216,7 +226,11 @@ internal sealed class AgentChangesView : Grid
             {
                 await apply(plan.Id);
             }
-            else if (UndoRequested is { } undo)
+            else if (plan.Status == "checkpoint" && RestoreRequested is { } restore)
+            {
+                await restore(plan.Id);
+            }
+            else if (plan.Status == "applied" && UndoRequested is { } undo)
             {
                 await undo(plan.Id);
             }
@@ -227,7 +241,7 @@ internal sealed class AgentChangesView : Grid
         {
             var undoTask = new Button
             {
-                Content = "撤销整个任务的修改",
+                Content = "撤销本任务的编辑计划",
                 HorizontalAlignment = HorizontalAlignment.Left,
                 IsEnabled = CanAct?.Invoke() ?? true,
                 Margin = new(8, 0, 0, 8)
@@ -243,14 +257,16 @@ internal sealed class AgentChangesView : Grid
         }
         var hint = new TextBlock
         {
-            Text = plan.Status == "pending" ? plan.IsAtomic ? "语义重命名整体应用；点击修改块定位。" : "勾选要保留的块，点击定位；对照同步更新。" :
+            Text = plan.Status == "restored" ? "已恢复磁盘文件，请重新验证。" :
+                plan.Status == "checkpoint" ? "整组恢复磁盘文件，移除本次新建文件。仅本会话有效，遇冲突停止。" :
+                plan.Status == "pending" ? plan.IsAtomic ? "语义重命名整体应用；点击修改块定位。" : "勾选要保留的块，点击定位；对照同步更新。" :
                 "对照为此计划的原始快照与修改结果；后续手工编辑仍按冲突检查保护。",
             ToolTip = "Agent 等待授权时，请在聊天区允许。语义重命名须整体应用。",
             TextWrapping = TextWrapping.Wrap,
-            Margin = new(0, 0, 0, 8)
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new(8, 0, 0, 8)
         };
-        SetRow(hint, 1);
-        details.Children.Add(hint);
+        actions.Children.Add(hint);
         var picker = new DockPanel();
         if (files.Parent is Panel previousPicker)
         {
@@ -258,9 +274,10 @@ internal sealed class AgentChangesView : Grid
         }
         picker.Children.Add(new TextBlock { Text = "文件", VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 8, 8) });
         picker.Children.Add(files);
-        SetRow(picker, 2);
+        SetRow(picker, 1);
         details.Children.Add(picker);
-        SetRow(hunks, 3);
+        SetRow(hunks, 2);
+        hunks.Visibility = plan.Status is "checkpoint" or "restored" ? Visibility.Collapsed : Visibility.Visible;
         details.Children.Add(hunks);
         files.ItemsSource = plan.Changes;
         files.SelectedItem = plan.Changes.FirstOrDefault(c => c.Path == selectedPath) ?? plan.Changes.FirstOrDefault();

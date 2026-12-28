@@ -1,5 +1,6 @@
 namespace StudioX.Application.Serial;
 
+using System.Buffers;
 using System.Text;
 using System.Text.Json;
 using StudioX.Devices;
@@ -20,7 +21,9 @@ public sealed class SerialTerminalService(DeviceHub hub, string dataDirectory, F
     private CancellationTokenSource? lifetime;
     private Task consumer = Task.CompletedTask;
     private SerialTextMode mode;
-    private Decoder decoder = SerialCodec.EncodingFor(SerialTextMode.Utf8).GetDecoder();
+    private static readonly Encoding DefaultEncoding = SerialCodec.EncodingFor(SerialTextMode.Utf8);
+    private Encoding encoding = DefaultEncoding;
+    private Decoder decoder = DefaultEncoding.GetDecoder();
     private bool ansi = true, echo, connected, disposed;
     private string message = "未连接";
     private long received, sent, dropped, discarded;
@@ -151,11 +154,11 @@ public sealed class SerialTerminalService(DeviceHub hub, string dataDirectory, F
         {
             if (mode != SerialTextMode.Hex)
             {
-                var tail = new char[8];
-                var count = decoder.GetChars([], 0, 0, tail, 0, true);
+                Span<char> tail = stackalloc char[8];
+                var count = decoder.GetChars([], tail, true);
                 if (count > 0)
                 {
-                    terminal.Feed(new string(tail, 0, count), record.Time, ansi);
+                    terminal.Feed(tail[..count], record.Time, ansi);
                 }
             }
             decoder.Reset();
@@ -166,22 +169,40 @@ public sealed class SerialTerminalService(DeviceHub hub, string dataDirectory, F
         {
             if (echo)
             {
-                terminal.Echo(mode == SerialTextMode.Hex ? Convert.ToHexString(record.Data.AsSpan()) : SerialCodec.EncodingFor(mode).GetString(record.Data), record.Time);
+                terminal.Echo(mode == SerialTextMode.Hex ? Convert.ToHexString(record.Data.AsSpan()) : encoding.GetString(record.Data), record.Time);
             }
             return;
         }
         if (mode == SerialTextMode.Hex)
         {
+            const string digits = "0123456789ABCDEF";
+            Span<char> line = stackalloc char[16 * 3 + 1];
             for (var i = 0; i < record.Data.Length; i += 16)
             {
-                terminal.Feed(string.Join(' ', record.Data.Skip(i).Take(16).Select(b => b.ToString("X2"))) + "\r\n", record.Time, false);
+                var length = 0;
+                foreach (var value in record.Data.AsSpan(i, Math.Min(16, record.Data.Length - i)))
+                {
+                    line[length++] = digits[value >> 4];
+                    line[length++] = digits[value & 15];
+                    line[length++] = ' ';
+                }
+                line[length - 1] = '\r';
+                line[length++] = '\n';
+                terminal.Feed(line[..length], record.Time, false);
             }
         }
         else
         {
-            var buffer = new char[SerialCodec.EncodingFor(mode).GetMaxCharCount(record.Data.Length)];
-            var count = decoder.GetChars(record.Data, 0, record.Data.Length, buffer, 0, false);
-            terminal.Feed(new string(buffer, 0, count), record.Time, ansi);
+            var buffer = ArrayPool<char>.Shared.Rent(encoding.GetMaxCharCount(record.Data.Length));
+            try
+            {
+                var count = decoder.GetChars(record.Data, buffer, false);
+                terminal.Feed(buffer.AsSpan(0, count), record.Time, ansi);
+            }
+            finally
+            {
+                ArrayPool<char>.Shared.Return(buffer, clearArray: true);
+            }
         }
     }
     public async Task SetDisplayAsync(SerialTextMode newMode, bool color, bool showTransmit)
@@ -193,7 +214,8 @@ public sealed class SerialTerminalService(DeviceHub hub, string dataDirectory, F
                 mode = newMode;
                 ansi = color;
                 echo = showTransmit;
-                decoder = SerialCodec.EncodingFor(mode == SerialTextMode.Hex ? SerialTextMode.Utf8 : mode).GetDecoder();
+                encoding = mode == SerialTextMode.Hex ? DefaultEncoding : SerialCodec.EncodingFor(mode);
+                decoder = encoding.GetDecoder();
                 terminal.Clear();
                 foreach (var record in records)
                 {

@@ -11,8 +11,9 @@ public static class HdlDiagramLayout
     private sealed record Link(string Source, string SourcePort, string Target, string TargetPort,
         List<HdlDiagramBit> Bits, List<string> Mappings);
 
-    public static HdlDiagram Create(HdlModule module)
+    public static HdlDiagram Create(HdlModule module, CancellationToken token = default)
     {
+        token.ThrowIfCancellationRequested();
         var nodes = module.Ports.Select(port => new Node("port:" + port.Name, port.Name, port.Direction, port.Source ?? module.Source,
             port.Direction is "output" or "inout" ? [port] : [], port.Direction is "input" or "inout" ? [port] : [])).ToList();
         nodes.AddRange(module.Cells.Select((cell, index) => new Node("cell:" + cell.Name,
@@ -26,6 +27,7 @@ public static class HdlDiagramLayout
         var drivers = new Dictionary<string, List<End>>(StringComparer.Ordinal);
         foreach (var node in nodes)
         {
+            token.ThrowIfCancellationRequested();
             foreach (var port in node.Outputs)
             {
                 for (var bit = 0; bit < port.Bits.Length; bit++)
@@ -41,6 +43,7 @@ public static class HdlDiagramLayout
         var links = new Dictionary<(string, string, string, string), Link>();
         foreach (var node in nodes)
         {
+            token.ThrowIfCancellationRequested();
             foreach (var port in node.Inputs)
             {
                 for (var bit = 0; bit < port.Bits.Length; bit++)
@@ -105,6 +108,7 @@ public static class HdlDiagramLayout
         var feedback = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var route in routed)
         {
+            token.ThrowIfCancellationRequested();
             Track(route.FromRank, route.Net, false);
             if (!route.Direct)
             {
@@ -128,6 +132,8 @@ public static class HdlDiagramLayout
         var totalHeight = columnHeight.Values.DefaultIfEmpty(112).Max();
         var pinOrder = nodes.SelectMany(node => node.Inputs.Select((port, index) => ((node.Id, port.Name), index)))
             .ToDictionary(pair => pair.Item1, pair => pair.index);
+        var outputOrder = nodes.SelectMany(node => node.Outputs.Select((port, index) => ((node.Id, port.Name), index)))
+            .ToDictionary(pair => pair.Item1, pair => pair.index);
         var exitOrder = routed.Where(route => route.Direct)
             .GroupBy(route => route.Link.Source).ToDictionary(group => group.Key,
                 group => group.Average(route => pinOrder[(route.Link.Target, route.Link.TargetPort)]));
@@ -144,6 +150,7 @@ public static class HdlDiagramLayout
                 .ThenBy(node => node.Id, StringComparer.Ordinal);
             foreach (var node in ordered)
             {
+                token.ThrowIfCancellationRequested();
                 var size = sizes[node.Id];
                 var left = x + (width - size.Width) / 2;
                 var shape = HdlSchematicGlyph.For(node.Type);
@@ -200,10 +207,11 @@ public static class HdlDiagramLayout
         var wires = new List<HdlDiagramWire>();
         foreach (var route in routed)
         {
+            token.ThrowIfCancellationRequested();
             var link = route.Link;
             var source = placed[link.Source];
-            var start = source.Outputs.Single(port => port.Name == link.SourcePort).Position;
-            var end = placed[link.Target].Inputs.Single(port => port.Name == link.TargetPort).Position;
+            var start = source.Outputs[outputOrder[(link.Source, link.SourcePort)]].Position;
+            var end = placed[link.Target].Inputs[pinOrder[(link.Target, link.TargetPort)]].Position;
             var exitX = Channel(route.FromRank, route.Net, false);
             HdlPoint[] points;
             if (route.Direct)
@@ -234,23 +242,24 @@ public static class HdlDiagramLayout
         var labelRows = new Dictionary<int, List<(double Top, double Left, double Right)>>();
         foreach (var group in wires.Select((wire, index) => (wire, index)).GroupBy(entry => entry.wire.Net))
         {
+            token.ThrowIfCancellationRequested();
             var width = group.First().wire.BitMappings.Length;
             var segments = group.SelectMany(entry => entry.wire.Points.Zip(entry.wire.Points.Skip(1),
                 (a, b) => (entry.index, A: a, B: b))).Where(segment => segment.A != segment.B).ToArray();
             if (group.Skip(1).Any())
             {
                 // 分支端点必须属于同一有序位集合。异网交叉不产生连接点。
-                var horizontal = segments.Where(s => s.A.Y == s.B.Y).ToLookup(s => s.A.Y);
-                var vertical = segments.Where(s => s.A.X == s.B.X).ToLookup(s => s.A.X);
+                var horizontal = segments.Where(s => s.A.Y == s.B.Y).GroupBy(s => s.A.Y)
+                    .ToDictionary(g => g.Key, g => new Intervals(g.Select(s => (s.A.X, s.B.X))));
+                var vertical = segments.Where(s => s.A.X == s.B.X).GroupBy(s => s.A.X)
+                    .ToDictionary(g => g.Key, g => new Intervals(g.Select(s => (s.A.Y, s.B.Y))));
                 foreach (var point in group.SelectMany(entry => entry.wire.Points).Distinct())
                 {
-                    var alongX = horizontal[point.Y].Where(s => s.A.X <= point.X && point.X <= s.B.X || s.B.X <= point.X && point.X <= s.A.X);
-                    var alongY = vertical[point.X].Where(s => s.A.Y <= point.Y && point.Y <= s.B.Y || s.B.Y <= point.Y && point.Y <= s.A.Y);
-                    var degree = (alongX.Any(s => Math.Min(s.A.X, s.B.X) < point.X) ? 1 : 0) +
-                        (alongX.Any(s => Math.Max(s.A.X, s.B.X) > point.X) ? 1 : 0) +
-                        (alongY.Any(s => Math.Min(s.A.Y, s.B.Y) < point.Y) ? 1 : 0) +
-                        (alongY.Any(s => Math.Max(s.A.Y, s.B.Y) > point.Y) ? 1 : 0);
-                    if (degree >= 3)
+                    if (!horizontal.TryGetValue(point.Y, out var row) || !vertical.TryGetValue(point.X, out var column))
+                    {
+                        continue;
+                    }
+                    if (row.Degree(point.X) + column.Degree(point.Y) >= 3)
                     {
                         junctions.Add(new(group.Key, point, width));
                     }
@@ -285,7 +294,7 @@ public static class HdlDiagramLayout
                 break;
             }
         }
-        HdlDiagramCrossings.SplitHorizontalStrokes(wires);
+        HdlDiagramCrossings.SplitHorizontalStrokes(wires, token);
         var diagramWidth = Math.Max(400, placed.Values.Select(node => node.X + node.Width).DefaultIfEmpty(360).Max() + 30);
         var last = rightEdges.Keys.Max();
         if (tracks.ContainsKey(last))
@@ -301,8 +310,7 @@ public static class HdlDiagramLayout
         double AlignInput(Node node, HdlPort port, double currentY)
         {
             // 同一个输入端可能由多个总线切片拼成。只有源端共用一行时才调整位置。
-            var rows = directInputs[(node.Id, port.Name)].Select(route => placed[route.Link.Source].Outputs
-                .Single(pin => pin.Name == route.Link.SourcePort).Position.Y).Distinct().Take(2).ToArray();
+            var rows = directInputs[(node.Id, port.Name)].Select(route => placed[route.Link.Source].Outputs[outputOrder[(route.Link.Source, route.Link.SourcePort)]].Position.Y).Distinct().Take(2).ToArray();
             return rows.Length == 1 && Math.Abs(rows[0] - currentY) <= PinGrid ? rows[0] : currentY;
         }
 
@@ -321,6 +329,33 @@ public static class HdlDiagramLayout
         {
             var lanes = lanesByRank[rank];
             return rightEdges[rank] + Gap(rank) / 2 + (lanes[(net, arrival)] - (lanes.Count - 1) / 2d) * 10;
+        }
+    }
+
+    // 时钟和复位线可有数千个分支。同一轨道按起点排序，前缀最远端覆盖的点无需逐线重扫。
+    private sealed class Intervals
+    {
+        private readonly double[] starts;
+        private readonly double[] ends;
+
+        internal Intervals(IEnumerable<(double A, double B)> segments)
+        {
+            var ranges = segments.GroupBy(s => Math.Min(s.A, s.B)).OrderBy(g => g.Key).ToArray();
+            starts = new double[ranges.Length];
+            ends = new double[ranges.Length];
+            for (var i = 0; i < ranges.Length; i++)
+            {
+                starts[i] = ranges[i].Key;
+                ends[i] = Math.Max(i == 0 ? double.NegativeInfinity : ends[i - 1], ranges[i].Max(s => Math.Max(s.A, s.B)));
+            }
+        }
+
+        internal int Degree(double point)
+        {
+            var i = Array.BinarySearch(starts, point);
+            var before = i < 0 ? ~i - 1 : i - 1;
+            var after = i < 0 ? before : i;
+            return (before >= 0 && ends[before] >= point ? 1 : 0) + (after >= 0 && ends[after] > point ? 1 : 0);
         }
     }
 

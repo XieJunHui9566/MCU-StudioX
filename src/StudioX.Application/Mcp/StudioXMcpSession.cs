@@ -25,6 +25,7 @@ public sealed class StudioXMcpSession : IAsyncDisposable
     }
 
     public string Project => tools.Project;
+    internal void RequireCurrentProject() => tools.RequireCurrentProject();
 
     /// <summary>内置 Agent 的提示目录与 MCP 工具使用同一工程技能设置。</summary>
     public AgentSkillDiscovery DiscoverSkills() => tools.Services.AiSkills.Discover(Project);
@@ -116,12 +117,7 @@ public sealed class StudioXMcpSession : IAsyncDisposable
         }
         catch (JsonException)
         {
-            return new(JsonSerializer.Serialize(new
-            {
-                error = "MCP_ARGUMENTS: 工具参数必须是 JSON 对象。",
-                code = "MCP_ARGUMENTS",
-                message = "工具参数必须是 JSON 对象。"
-            }), []);
+            arguments = null;
         }
         if (arguments is null)
         {
@@ -130,7 +126,10 @@ public sealed class StudioXMcpSession : IAsyncDisposable
                 error = "MCP_ARGUMENTS: 工具参数必须是 JSON 对象。",
                 code = "MCP_ARGUMENTS",
                 message = "工具参数必须是 JSON 对象。"
-            }), []);
+            }), [])
+            {
+                FailureCode = "MCP_ARGUMENTS"
+            };
         }
         var result = await client.CallToolAsync(name, arguments, cancellationToken: token)
             .ConfigureAwait(false);
@@ -153,10 +152,16 @@ public sealed class StudioXMcpSession : IAsyncDisposable
                 code = match.Groups["code"].Value,
                 message = match.Groups["message"].Value
             }), [])
+            {
+                FailureCode = match.Groups["code"].Value
+            }
             : new(JsonSerializer.Serialize(new
             {
                 error = content
-            }), []);
+            }), [])
+            {
+                FailureCode = "MCP_TOOL_ERROR"
+            };
     }
 
     public async ValueTask DisposeAsync()

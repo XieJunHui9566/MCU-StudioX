@@ -71,7 +71,15 @@ for (var i = 0; i < 2200; i++)
 {
     terminal.Feed(i + "\r\n", now, true);
 }
-Check(terminal.Snapshot(false).TrimmedLines > 0 && terminal.Snapshot(false).Text.Split('\n').Length <= 2000, "Scrollback limit failed");
+var rolled = terminal.Snapshot(false);
+Check(rolled.TrimmedLines == 201 && rolled.Text.StartsWith("201\n202\n", StringComparison.Ordinal) &&
+    rolled.Text.EndsWith("2199\n", StringComparison.Ordinal) && rolled.Text.Split('\n').Length == 2000, "Scrollback order failed");
+terminal.Feed("\x1b[3;1H\x1b[s\x1b[2000;1Hnew\r\n\x1b[uX", now, true);
+Check(terminal.Snapshot(false).Text.StartsWith("202\nX03\n204\n", StringComparison.Ordinal), "Saved cursor did not scroll with history");
+terminal.Feed("\x1b[2;2H\x1b[JY", now, true);
+Check(terminal.Snapshot(false).Text == "202\nXY", "Erase below cursor used physical row");
+terminal.Feed("\x1b[2J\x1b[32mOK", now, true);
+Check(terminal.Snapshot(false).Text == "OK" && rolled.Text.StartsWith("201\n", StringComparison.Ordinal), "Clear or snapshot independence failed");
 foreach (var mode in new[] { SerialTextMode.Utf8, SerialTextMode.Gb2312 })
 {
     var encoding = SerialCodec.EncodingFor(mode);

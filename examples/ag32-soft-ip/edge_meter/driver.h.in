@@ -1,0 +1,2 @@
+static inline int {{ip}}_Clear(void) { return {{write:clear}}({{mask:all}}); }
+static inline int {{ip}}_Count(uint32_t *value) { return {{read:count}}(value); }

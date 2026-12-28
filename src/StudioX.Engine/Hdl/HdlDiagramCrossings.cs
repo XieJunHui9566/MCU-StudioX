@@ -5,7 +5,7 @@ internal static class HdlDiagramCrossings
 {
     private sealed record Vertical(string Net, double X, double MinY, double MaxY);
 
-    internal static void SplitHorizontalStrokes(List<HdlDiagramWire> wires)
+    internal static void SplitHorizontalStrokes(List<HdlDiagramWire> wires, CancellationToken token)
     {
         // 大图保持常规原理图规则，异网交叉无连接点。
         if (wires.Sum(wire => (long)wire.Points.Length) > 12000)
@@ -19,6 +19,7 @@ internal static class HdlDiagramCrossings
         var coordinates = verticals.Select(group => group.Key).ToArray();
         for (var i = 0; i < wires.Count; i++)
         {
+            token.ThrowIfCancellationRequested();
             var wire = wires[i];
             var strokes = new List<HdlPoint[]>();
             var current = new List<HdlPoint> { wire.Points[0] };

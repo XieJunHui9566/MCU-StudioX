@@ -18,8 +18,10 @@ internal static class McpErrorPropagationChecks
         var providers = ((System.Collections.IEnumerable)typeof(StudioXMcpTools)
             .GetField("providers", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(tools)!)
             .Cast<object>().ToArray();
-        // LVGL-PC 预览已移除，注册表保留其余 21 个独立工具组。
-        check(providers.Select(provider => provider.GetType()).Distinct().Count() == 21 &&
+        check(providers.Length == 24 && providers.Select(provider => provider.GetType()).Distinct().Count() == providers.Length &&
+              providers.Any(provider => provider.GetType().Name == "HardwareContextMcpTools") &&
+              providers.Any(provider => provider.GetType().Name == "CheckpointMcpTools") &&
+              providers.Any(provider => provider.GetType().Name == "Ag32InterconnectMcpTools") &&
               providers.Any(provider => provider.GetType().Name == "CustomServerMcpTools") &&
               providers.Any(provider => provider.GetType().Name == "ManagedDownloadMcpTools") &&
               typeof(StudioXMcpTools).GetMethods().All(method =>
@@ -30,10 +32,12 @@ internal static class McpErrorPropagationChecks
             .Where(method => method.GetCustomAttribute<McpServerToolAttribute>() is not null)
             .Select(method => McpServerTool.Create(method, provider)))
             .OrderBy(tool => tool.ProtocolTool.Name, StringComparer.Ordinal).ToArray();
-        check(wrapped.Count == original.Length &&
-              wrapped.Zip(original).All(pair =>
-                  JsonSerializer.Serialize(pair.First.ProtocolTool) == JsonSerializer.Serialize(pair.Second.ProtocolTool)),
-            "MCP error adapter preserves every advertised tool schema and description");
+        var differences = wrapped.Zip(original)
+            .Where(pair => JsonSerializer.Serialize(pair.First.ProtocolTool) != JsonSerializer.Serialize(pair.Second.ProtocolTool))
+            .ToArray();
+        check(wrapped.Count == original.Length && differences.Length == 0,
+            "MCP error adapter preserves every advertised tool schema and description " +
+            string.Join(", ", differences.Select(pair => pair.First.ProtocolTool.Name)));
 
         var adapterType = typeof(StudioXMcpTools).Assembly.GetType(
             "StudioX.Application.Mcp.StudioXMcpDiagnosticFunction", throwOnError: true)!;
@@ -122,10 +126,16 @@ internal static class McpErrorPropagationChecks
         var transport = new StdioClientTransport(new StdioClientTransportOptions
         {
             Command = cliExecutable,
-            Arguments = ["mcp", project, runtimeDirectory],
+            Arguments = ["mcp", project, runtimeDirectory, Path.Combine(Path.GetDirectoryName(project)!, "stdio-data")],
             Name = "StudioX external MCP diagnostic validation"
         });
         await using var client = await McpClient.CreateAsync(transport);
+        var denied = await client.CallToolAsync("project_create_file",
+            new Dictionary<string, object?> { ["path"] = "src/denied.c", ["content"] = "int denied;" });
+        check(denied.IsError == true && denied.Content.OfType<TextContentBlock>().Any(b =>
+                  b.Text?.Contains("MCP_APPROVAL_DENIED", StringComparison.Ordinal) == true) &&
+              !File.Exists(Path.Combine(project, "src", "denied.c")),
+            "external stdio host denies writes without explicit grants");
         var result = await client.CallToolAsync("project_build_log",
             new Dictionary<string, object?> { ["offsetBytes"] = -1 });
         var content = string.Join("\n", result.Content.OfType<TextContentBlock>().Select(block => block.Text));

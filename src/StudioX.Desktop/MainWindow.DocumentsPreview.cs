@@ -197,12 +197,21 @@ public partial class MainWindow
                 "AI 写入覆盖了编辑器未保存的用户修改。");
 
             aiEditor.Buffer.UndoStack.Undo();
+            // 撤销只恢复编辑前的文本，磁盘上的版本已经不同，显式放弃冲突后再测试干净文档同步。
+            Check(aiEditor.DiskConflict is not null && aiEditor.IsDirty && aiEditor.Buffer.Text == "int ai_value = 3;\n",
+                "撤销编辑不应清除需要确认的磁盘冲突。");
+            await CloseWorkspaceTabAsync(aiEditor.Tab, _ => MessageBoxResult.No);
+            await OpenSourceAsync(aiPath, CancellationToken.None);
+            aiEditor = activeEditor!;
+            Check(!aiEditor.IsDirty && aiEditor.Buffer.Text == "int ai_value = 4;\n", "重新打开没有取得最新磁盘文本。");
             var longAiSource = string.Join('\n', Enumerable.Range(1, 140)
                 .Select(index => $"// AI scroll row {index:D3}: " + new string('x', 180))) + "\n";
             await File.WriteAllTextAsync(aiFile, longAiSource);
             OnAiToolCompletedForEditor(new(AiAgentProgressKind.ToolCallCompleted, 4,
                 Text: aiPath, ToolName: "project_edit_file"));
             await aiEditorSyncTask;
+            Check(aiEditor.Buffer.Text == longAiSource && SourceEditor.Document == aiEditor.Buffer,
+                "干净文件未同步滚动测试所需的长文本。");
             SourceEditor.Select(SourceEditor.Document.GetLineByNumber(85).Offset + 4, 9);
             SourceEditor.CaretOffset = SourceEditor.SelectionStart + SourceEditor.SelectionLength;
             await Layout();

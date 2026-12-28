@@ -114,7 +114,7 @@ internal static class Mx251BuildService
                 if (qualified)
                 {
                     progress?.Report("检查 MX251 构建输入");
-                    inputKey = await Mx251BuildCache.InputsAsync(root, project, sourceStamp, tools, buildTools, token);
+                    inputKey = await Mx251BuildCache.InputsAsync(root, project, sourceStamp, tools, buildTools, environment, token);
                     reused = await Mx251BuildCache.TryReuseAsync(root, inputKey, token);
                 }
             }
@@ -130,7 +130,10 @@ internal static class Mx251BuildService
             }
             progress?.Report(reused ? "工程未变化，复用本次启动的构建产物" : "编译 MX251 固件");
             var result = reused ? new ProcessResult(0, "MX251: inputs unchanged; reusing completed build.\n", "", false, false)
-                : await new ProcessRunner().RunAsync(command, token);
+                : await new ProcessRunner().RunAsync(command with
+                {
+                    WriteDirectories = [PathBoundary.Resolve(root, ".build")]
+                }, token);
             log.AppendLine(result.StandardOutput);
             log.AppendLine(result.StandardError);
             // 原入口为每个进程保存原始诊断；同时汇入 IDE 输出，让用户可直接定位第一个编译错误。

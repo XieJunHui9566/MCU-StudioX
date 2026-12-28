@@ -4,6 +4,46 @@
     <OutputType>Exe</OutputType>
   </PropertyGroup>
   <ItemGroup>
+    <None
+      Update="fixtures/motion.v"
+      CopyToOutputDirectory="PreserveNewest" />
+    <None
+      Update="fixtures/fabric.v"
+      CopyToOutputDirectory="PreserveNewest" />
+    <None
+      Update="fixtures/open.v"
+      CopyToOutputDirectory="PreserveNewest" />
+    <None
+      Update="fixtures/signal-boundaries.v"
+      CopyToOutputDirectory="PreserveNewest" />
+    <None
+      Update="fixtures/author.v"
+      CopyToOutputDirectory="PreserveNewest" />
+    <None
+      Update="fixtures/interlock.v"
+      CopyToOutputDirectory="PreserveNewest" />
+    <None
+      Update="fixtures/atomic_outputs/*;fixtures/peak_monitor/*;fixtures/pulse_counter/*"
+      CopyToOutputDirectory="PreserveNewest" />
+    <None
+      Update="fixtures/serial.v"
+      CopyToOutputDirectory="PreserveNewest" />
+    <None
+      Update="fixtures/routed.v"
+      CopyToOutputDirectory="PreserveNewest" />
+    <None
+      Update="fixtures/onewire.v"
+      CopyToOutputDirectory="PreserveNewest" />
+    <None
+      Update="fixtures/onewire-hold.v"
+      CopyToOutputDirectory="PreserveNewest" />
+    <None
+      Update="fixtures/onewire-driver.c"
+      CopyToOutputDirectory="PreserveNewest" />
+    <None
+      Include="../../examples/packs/agm.ag32-series/freertos/user_logic.v"
+      Link="fixtures/freertos-loop.v"
+      CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference
       Include="../../src/StudioX.Engine/StudioX.Engine.csproj" />
   </ItemGroup>

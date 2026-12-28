@@ -15,9 +15,12 @@ public partial class App : System.Windows.Application
         WindowMouseWheel.Install();
         installationMutex = new Mutex(false, "MCUStudioX.Desktop.InstallLock");
         var showProductivity = e.Args is ["--show-ide-next", _, _];
-        var acceptanceWorkbench = e.Args is ["--acceptance-workbench", _, _] or ["--acceptance-workbench", _, _, _];
+        var showInterconnect = e.Args is ["--acceptance-workbench", _, _, _, "--ag32-interconnect"];
+        var acceptanceWorkbench = showInterconnect || e.Args is ["--acceptance-workbench", _, _] or ["--acceptance-workbench", _, _, _];
+        var interconnectPreview = e.Args is ["--preview-ag32-interconnect", _, _, _];
         var showAgentWorkspace = e.Args is ["--show-agent-workspace", _, _];
         var agentWorkspacePreview = e.Args is ["--preview-agent-workspace", _, _];
+        var agentEntryPreview = e.Args is ["--preview-agent-entry", _];
         var agentReviewPreview = e.Args is ["--preview-agent-review", _];
         var productivityPreview = e.Args is ["--preview-ide-next", _, _] or ["--preview-ide-next-recovery", _, _];
         var smoke = e.Args is ["--smoke", _];
@@ -54,6 +57,7 @@ public partial class App : System.Windows.Application
         var cCompletionPreview = e.Args is ["--preview-c-completion", _, _, _];
         var editorUsabilityPreview = e.Args is ["--preview-editor-usability", _];
         var findPerformancePreview = e.Args is ["--preview-find-performance", _];
+        var buildPerformancePreview = e.Args is ["--preview-build-performance", _];
         var cmakePreview = e.Args is ["--preview-cmake", _, _];
         var pythonPreview = e.Args is ["--preview-python", _];
         var microPythonPreview = e.Args is ["--preview-micropython", _, _, _];
@@ -68,7 +72,8 @@ public partial class App : System.Windows.Application
         var recentProjectsPreview = e.Args is ["--preview-recent-projects", _, _];
         var arduinoPreview = e.Args is ["--preview-arduino", _, _, _];
         var arduinoTemplatesPreview = e.Args is ["--preview-arduino-templates", _, _, _, _];
-        var uiStylePreview = e.Args is ["--preview-ui-style", _];
+        var uiStylePreview = e.Args is ["--preview-ui-style", _] or ["--preview-ui-style", _, _];
+        var workbenchFitPreview = e.Args is ["--preview-workbench-fit", _];
         var assemblyPreview = e.Args is ["--preview-build-assembly", _, _, _];
         var picPreview = e.Args is ["--preview-pic", _, _, _, _];
         var buildPreview = e.Args is ["--preview-build", _, _];
@@ -78,7 +83,7 @@ public partial class App : System.Windows.Application
         var editingPreview = e.Args is ["--preview-editing", _, _];
         var bracketsPreview = e.Args is ["--preview-brackets", _, _];
         var projectPreview = e.Args is ["--preview-project", _, _];
-        var cubeMxPreview = e.Args is ["--preview-cubemx", _, _];
+        var cubeMxPreview = e.Args is ["--preview-cubemx", _, _] or ["--preview-cubemx", _, _, _];
         var downloadPreview = e.Args is ["--preview-download", _, _];
         var espressifPreview = e.Args is ["--preview-espressif", _, _];
         var espressifModulePreview = e.Args is ["--preview-espressif-module", _, _];
@@ -101,9 +106,9 @@ public partial class App : System.Windows.Application
         var mcuFavoritesPreview = e.Args is ["--preview-mcu-favorites", _];
         var editableCombosPreview = e.Args is ["--preview-editable-combos", _];
         var breakpointsPreview = e.Args is ["--preview-breakpoints", _, _];
-        var importPerformancePreview = e.Args is ["--preview-import-performance", _, _];
+        var importPerformancePreview = e.Args is ["--preview-import-performance", _, _] or ["--preview-import-performance", _, _, _];
         var largeProjectPreview = e.Args is ["--preview-large-project", _, _];
-        var projectOpenPerformancePreview = e.Args is ["--preview-project-open-performance", _, _];
+        var projectOpenPerformancePreview = e.Args is ["--preview-project-open-performance", _, _] or ["--preview-project-open-performance", _, _, _];
         var stm32Preview = e.Args is ["--preview-stm32", _, _] or ["--preview-stm32", _, _, _];
         var rp2350Preview = e.Args is ["--preview-rp2350", _, _];
         var rp2040Preview = e.Args is ["--preview-rp2040", _, _];
@@ -135,18 +140,22 @@ public partial class App : System.Windows.Application
         anyPreview |= recentProjectsPreview;
         anyPreview |= arduinoPreview;
         anyPreview |= arduinoTemplatesPreview;
-        anyPreview |= picPreview || uiStylePreview;
+        anyPreview |= picPreview || uiStylePreview || workbenchFitPreview;
         anyPreview |= assemblyPreview;
         anyPreview |= zephyrTemplatesPreview;
         anyPreview |= mcuFavoritesPreview;
         anyPreview |= editorUsabilityPreview;
+        anyPreview |= agentEntryPreview;
         anyPreview |= findPerformancePreview;
+        anyPreview |= buildPerformancePreview;
         anyPreview |= gitLayoutPreview;
+        anyPreview |= interconnectPreview;
         var data = showMcuConfiguration ? Path.GetFullPath(e.Args[3]) : (acceptanceWorkbench || showAgentWorkspace || showProductivity || showDebugDemo || showBreakpointsDemo) && e.Args.Length >= 3 ? Path.GetFullPath(e.Args[2]) : smoke || anyPreview ? Path.Combine(Path.GetFullPath(e.Args[1]), "user-data") :
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MCUStudioX");
+        StudioX.Foundation.ToolWorkspace.Configure(data);
         var services = new WorkbenchService(acceptanceWorkbench ? Path.GetFullPath(e.Args[1])
             : cCompletionPreview ? Path.GetFullPath(e.Args[2])
-            : assemblyPreview || ag32UartPreview ? Path.GetFullPath(e.Args[2])
+            : assemblyPreview || ag32UartPreview || interconnectPreview ? Path.GetFullPath(e.Args[2])
             : mx251DownloadPreview || mx251MemoryPreview ? Path.GetFullPath(e.Args[3])
             : zephyrTemplatesPreview ? Path.GetFullPath(e.Args[2])
             : arduinoPreview ? Path.GetFullPath(e.Args[3])
@@ -155,6 +164,7 @@ public partial class App : System.Windows.Application
             : buildOutputPreview ? Path.GetFullPath(e.Args[3])
             : peripheralDevelopmentPreview ? Path.GetFullPath(e.Args[3])
             : workspaceEditingPreview && e.Args.Length == 4 ? Path.GetFullPath(e.Args[3])
+            : (cubeMxPreview || projectOpenPerformancePreview || importPerformancePreview) && e.Args.Length == 4 ? Path.GetFullPath(e.Args[3])
             : startupRecoveryPreview ? Path.GetFullPath(e.Args[2])
             : inactiveCodePreview ? Path.GetFullPath(e.Args[3])
             : toolManagementPreview && e.Args.Length == 4 ? Path.GetFullPath(e.Args[3])
@@ -186,6 +196,10 @@ public partial class App : System.Windows.Application
                 {
                     await window.RenderCCompletionPreviewAsync(directory, Path.GetFullPath(e.Args[3]));
                 }
+                else if (buildPerformancePreview)
+                {
+                    await window.RenderBuildPerformancePreviewAsync(directory);
+                }
                 else if (findPerformancePreview)
                 {
                     await window.RenderFindPerformancePreviewAsync(directory);
@@ -198,9 +212,13 @@ public partial class App : System.Windows.Application
                 {
                     await window.RenderMcuFavoritesPreviewAsync(directory);
                 }
+                else if (workbenchFitPreview)
+                {
+                    await window.RenderWorkbenchFitAsync(directory);
+                }
                 else if (uiStylePreview)
                 {
-                    await window.RenderUiStylePreviewAsync(directory);
+                    await window.RenderUiStylePreviewAsync(directory, e.Args.ElementAtOrDefault(2));
                 }
                 else if (gitLayoutPreview)
                 {
@@ -366,6 +384,10 @@ public partial class App : System.Windows.Application
                 {
                     await window.RenderAgentReviewPreviewAsync(directory);
                 }
+                else if (agentEntryPreview)
+                {
+                    await window.RenderAgentEntryPreviewAsync(directory);
+                }
                 else if (agentWorkspacePreview)
                 {
                     await window.RenderAgentWorkspacePreviewAsync(directory, Path.GetFullPath(e.Args[2]));
@@ -385,6 +407,10 @@ public partial class App : System.Windows.Application
                 else if (hdlPreview)
                 {
                     await window.RenderHdlPreviewAsync(directory, Path.GetFullPath(e.Args[2]));
+                }
+                else if (interconnectPreview)
+                {
+                    await window.RenderInterconnectPreviewAsync(directory, Path.GetFullPath(e.Args[3]));
                 }
                 else if (ag32MappingPreview)
                 {
@@ -614,6 +640,12 @@ public partial class App : System.Windows.Application
             {
                 await window.OpenFromCommandLineAsync(mappingProject);
                 await window.ShowAg32PinMappingPageAsync();
+            }
+            else if (showInterconnect || e.Args is ["--open", _, "--ag32-interconnect"])
+            {
+                await window.OpenFromCommandLineAsync(e.Args[showInterconnect ? 3 : 1]);
+                await window.ShowAg32PinMappingPageAsync();
+                await window.ShowAg32InterconnectAsync();
             }
             else if (acceptanceWorkbench && e.Args.Length == 4)
             {

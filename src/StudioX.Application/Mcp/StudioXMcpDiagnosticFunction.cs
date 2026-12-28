@@ -7,6 +7,10 @@ using StudioX.Foundation;
 /// <summary>向内置和外部 MCP 客户端传递可修复的业务错误，同时保留 SDK 对未知异常的泛化处理。</summary>
 internal sealed class StudioXMcpDiagnosticFunction(AIFunction innerFunction) : DelegatingAIFunction(innerFunction)
 {
+    internal McpProjectBinding? Binding
+    {
+        get; init;
+    }
     private static readonly Regex UrlCredentials = new(
         @"(https?://)[^/\s@]+@", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex SecretAssignment = new(
@@ -20,6 +24,8 @@ internal sealed class StudioXMcpDiagnosticFunction(AIFunction innerFunction) : D
     {
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            Binding?.RequireCurrent();
             return await InnerFunction.InvokeAsync(arguments, cancellationToken).ConfigureAwait(false);
         }
         catch (StudioXException ex) when (SafeCode(ex.Code) is { } code)

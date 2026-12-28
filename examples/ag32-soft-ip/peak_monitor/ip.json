@@ -1,0 +1,80 @@
+{
+  "formatVersion": 3,
+  "id": "peak_monitor",
+  "version": "2.0.0",
+  "title": "双通道越限计数器",
+  "parameters": [
+    {
+      "name": "WIDTH",
+      "label": "采样位宽",
+      "minimum": 1,
+      "maximum": 15,
+      "defaultValue": 8
+    },
+    {
+      "name": "BITS",
+      "label": "计数位宽",
+      "minimum": 2,
+      "maximum": 16,
+      "defaultValue": 10
+    }
+  ],
+  "inputs": [
+    {
+      "name": "a",
+      "width": "WIDTH"
+    },
+    {
+      "name": "b",
+      "width": "WIDTH"
+    },
+    {
+      "name": "valid",
+      "width": 1
+    }
+  ],
+  "outputs": [
+    {
+      "name": "peak",
+      "width": "WIDTH"
+    },
+    {
+      "name": "alarm",
+      "width": 1
+    }
+  ],
+  "registers": [
+    {
+      "name": "limit",
+      "width": "WIDTH",
+      "access": "WO",
+      "offset": 0,
+      "reset": 0,
+      "fields": []
+    },
+    {
+      "name": "mask",
+      "width": "WIDTH",
+      "access": "RW",
+      "offset": 4,
+      "reset": 0,
+      "fields": []
+    },
+    {
+      "name": "hits",
+      "width": "BITS",
+      "access": "RO",
+      "offset": 8,
+      "reset": 0,
+      "fields": []
+    }
+  ],
+  "resources": {
+    "lut": 52,
+    "m9k": 0,
+    "parameter": "WIDTH",
+    "lutPerUnit": 6,
+    "m9kPerUnit": 0
+  },
+  "windowBytes": 16
+}

@@ -71,10 +71,12 @@ public partial class MainWindow
         SourceEditor.FontStyle = settings.Italic ? FontStyles.Italic : FontStyles.Normal;
         ApplyEditorTheme();
     }
+    private bool darkEditor;
+
     private void ApplyEditorTheme()
     {
         var background = (Color)ColorConverter.ConvertFromString(currentTheme.Colors["Background"]);
-        var dark = (background.R * .299 + background.G * .587 + background.B * .114) < 140;
+        var dark = darkEditor = (background.R * .299 + background.G * .587 + background.B * .114) < 140;
         System.Windows.Application.Current.Resources["DebugChanged"] = new SolidColorBrush((Color)ColorConverter.ConvertFromString(dark ? "#F3C66E" : "#946600"));
         var view = SourceEditor.TextArea.TextView;
         SourceEditor.LineNumbersForeground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(dark ? "#727680" : "#92959C"));
@@ -84,11 +86,20 @@ public partial class MainWindow
         SourceEditor.TextArea.SelectionForeground = null;
         view.Effect = null;
         editorGlow?.Configure(dark && editorSettings.SoftGlow, editorSettings.GlowStrength, editorSettings.FontSize);
+        sourceFolding?.ApplyTheme();
+        mirrorFolding?.ApplyTheme();
+        ApplyMirrorAppearance();
+        ApplyDocumentLanguage();
+    }
+
+    // 标签切换只重新绑定文档相关的高亮和分析，不能重写应用资源或逐个重绘工程树图标。
+    private void ApplyDocumentLanguage()
+    {
         var language = CodeLanguage.ForFile(activeDocument?.RelativePath ?? "");
         EditorLigatures.Apply(SourceEditor, language);
         try
         {
-            SourceEditor.SyntaxHighlighting = CodeLanguage.Get(language, dark);
+            SourceEditor.SyntaxHighlighting = CodeLanguage.Get(language, darkEditor);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -96,10 +107,12 @@ public partial class MainWindow
             SourceEditor.SyntaxHighlighting = null;
             ReportHighlightingFailure(language, ex);
         }
-        bracketColors?.Configure(CodeLanguage.ForFile(activeDocument?.RelativePath ?? ""), dark);
-        sourceFolding?.ApplyTheme();
-        mirrorFolding?.ApplyTheme();
+        bracketColors?.Configure(language, darkEditor);
         RefreshInactiveCode();
+    }
+
+    private void RefreshFileIconTheme()
+    {
         InvalidateFileIcons(ProjectTree);
         foreach (var session in editorDocuments)
         {
@@ -151,7 +164,6 @@ public partial class MainWindow
     }
     private void SourceEditor_TextChanged(object? sender, EventArgs e)
     {
-        QueueLiveDiagnostics();
         CancelCodeRequest();
         CancelSymbolRequests();
         DebugSourceChanged();

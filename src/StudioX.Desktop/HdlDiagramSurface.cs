@@ -3,6 +3,7 @@ namespace StudioX.Desktop;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using StudioX.Engine.Hdl;
 
 /// <summary>以单个绘图表面显示网表，避免每条连线和引脚都产生 WPF 控件。</summary>
@@ -21,8 +22,10 @@ public sealed class HdlDiagramSurface : FrameworkElement
 
     private HdlDiagram? diagram;
     private object? selection;
-    private (HdlDiagramWire Wire, Geometry Geometry)[] traces = [];
-    private (HdlDiagramNode Node, (Geometry Geometry, bool Filled)[] Shapes, HdlSchematicGlyph.Label[] Labels)[] glyphs = [];
+    private readonly Dictionary<HdlDiagramWire, Geometry> traces = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<HdlDiagramNode, ((Geometry Geometry, bool Filled)[] Shapes, HdlSchematicGlyph.Label[] Labels)> glyphs = new(ReferenceEqualityComparer.Instance);
+    private Rect viewport = Rect.Empty;
+    private double zoom = 1;
     private object? hovered;
     private IReadOnlySet<string>? traceNets;
     private HdlPoint? traceEndpoint;
@@ -74,15 +77,22 @@ public sealed class HdlDiagramSurface : FrameworkElement
         diagram = value;
         Width = value?.Width ?? 600;
         Height = value?.Height ?? 400;
-        traces = value?.Wires.Select(wire => (wire, Trace(wire))).ToArray() ?? [];
-        glyphs = value?.Nodes.Select(node =>
-        {
-            var drawing = HdlSchematicGlyph.Create(node);
-            return (node, drawing.Paths.Select(path => (FrozenPath(path.Data), path.Filled)).ToArray(), drawing.Labels);
-        }).ToArray() ?? [];
+        traces.Clear();
+        glyphs.Clear();
         hovered = null;
         ToolTip = null;
         Select(null);
+    }
+
+    internal void SetViewport(Rect rect, double scale)
+    {
+        if (viewport == rect && scale == zoom)
+        {
+            return;
+        }
+        viewport = rect;
+        zoom = scale;
+        InvalidateVisual();
     }
 
     public void Select(object? value)
@@ -121,45 +131,88 @@ public sealed class HdlDiagramSurface : FrameworkElement
                 .Select(wire => wire.Net).ToHashSet(StringComparer.Ordinal),
             _ => []
         });
-        foreach (var highlighted in new[] { false, true })
+        // 大图只为视口内的对象创建几何和文字。总览保留实际连线路径，放大后再绘制细节。
+        var area = viewport.IsEmpty ? new Rect(RenderSize) : viewport;
+        area.Inflate(90, 45);
+        if (zoom < .14)
         {
-            foreach (var (wire, geometry) in traces)
+            DrawOverview(context, area, palette, accent, activeNets);
+            return;
+        }
+        var busPen = new Pen(palette.Bus, Math.Max(2.4, .42 / zoom));
+        var wirePen = new Pen(palette.Wire, Math.Max(1.25, .32 / zoom));
+        var activePen = new Pen(accent, Math.Max(3, 1.6 / zoom));
+        var outline = new Pen(palette.Outline, Math.Max(1.45, .8 / zoom));
+        var junctionPen = new Pen(background, .7);
+        for (var pass = 0; pass <= (activeNets.Count == 0 ? 0 : 1); pass++)
+        {
+            foreach (var wire in diagram.Wires)
             {
-                if (activeNets.Contains(wire.Net) != highlighted)
+                if (activeNets.Contains(wire.Net) != (pass == 1))
                 {
                     continue;
                 }
-                var bus = wire.BitMappings.Length > 1;
-                var pen = new Pen(highlighted ? accent : bus ? palette.Bus : palette.Wire, highlighted ? 3 : bus ? 2.4 : 1.25);
-                context.DrawGeometry(null, pen, geometry);
+                var pen = pass == 1 ? activePen : wire.BitMappings.Length > 1 ? busPen : wirePen;
+                for (var i = 1; i < wire.Points.Length; i++)
+                {
+                    var first = Point(wire.Points[i - 1]);
+                    var last = Point(wire.Points[i]);
+                    if (!area.IntersectsWith(new Rect(first, last)))
+                    {
+                        continue;
+                    }
+                    if (!traces.TryGetValue(wire, out var geometry))
+                    {
+                        traces.Add(wire, geometry = Trace(wire));
+                    }
+                    context.DrawGeometry(null, pen, geometry);
+                    break;
+                }
             }
         }
         foreach (var junction in diagram.Junctions)
         {
+            if (!area.Contains(Point(junction.Position)))
+            {
+                continue;
+            }
             var brush = activeNets.Contains(junction.Net) ? accent : junction.Width > 1 ? palette.Bus : palette.Wire;
             var radius = junction.Width > 1 ? 3.5 : 2.8;
-            context.DrawEllipse(brush, new Pen(background, .7), Point(junction.Position), radius, radius);
+            context.DrawEllipse(brush, junctionPen, Point(junction.Position), radius, radius);
         }
-        foreach (var (node, shapes, labels) in glyphs)
+        foreach (var node in diagram.Nodes)
         {
-            var selected = Equals(node, selection);
+            var rect = new Rect(node.X, node.Y, node.Width, node.Height);
+            if (!area.IntersectsWith(rect))
+            {
+                continue;
+            }
+            var pen = Equals(node, selection) ? activePen : outline;
+            if (!glyphs.TryGetValue(node, out var glyph))
+            {
+                var drawing = HdlSchematicGlyph.Create(node);
+                glyph = (drawing.Paths.Select(path => (FrozenPath(path.Data), path.Filled)).ToArray(), drawing.Labels);
+                glyphs.Add(node, glyph);
+            }
             context.PushTransform(new TranslateTransform(node.X, node.Y));
-            var pen = new Pen(selected ? accent : palette.Outline, selected ? 2.1 : 1.45);
-            foreach (var (geometry, filled) in shapes)
+            foreach (var (geometry, filled) in glyph.Shapes)
 
             {
                 context.DrawGeometry(filled ? palette.Body : null, pen, geometry);
             }
-            foreach (var label in labels)
+            foreach (var label in glyph.Labels)
 
             {
-                Text(context, label, palette.Text);
+                if (area.Contains(node.X + label.X, node.Y + label.Y))
+                {
+                    Text(context, label, palette.Text);
+                }
             }
             context.Pop();
         }
         foreach (var wire in diagram.Wires)
         {
-            if (wire.LabelPosition is not { } point)
+            if (wire.LabelPosition is not { } point || !area.Contains(Point(point)))
             {
                 continue;
             }
@@ -171,6 +224,96 @@ public sealed class HdlDiagramSurface : FrameworkElement
 
         {
             context.DrawEllipse(background, new Pen(accent, 2), Point(endpoint), 4, 4);
+        }
+    }
+
+    private void DrawOverview(DrawingContext context, Rect area, Palette palette, Brush accent, IReadOnlySet<string> active)
+    {
+        // 数千个平行分支在总览里落到相同像素。只合成当前视口，避免 WPF 为每条长线执行抗锯齿。
+        area.Intersect(new Rect(RenderSize));
+        if (diagram is null || area.IsEmpty || area.Width <= 0 || area.Height <= 0)
+        {
+            return;
+        }
+        var scale = Math.Min(zoom, 4096 / Math.Max(area.Width, area.Height));
+        var width = Math.Max(1, (int)Math.Ceiling(area.Width * scale));
+        var height = Math.Max(1, (int)Math.Ceiling(area.Height * scale));
+        var pixels = new uint[width * height];
+        var wireColor = Pixel(palette.Wire, 120);
+        var busColor = Pixel(palette.Bus, 175);
+        var highlight = Pixel(accent, 255);
+        var body = Pixel(palette.Body, 255);
+        var outline = Pixel(palette.Outline, 255);
+        int X(double x) => (int)Math.Floor((x - area.Left) * scale);
+        int Y(double y) => (int)Math.Floor((y - area.Top) * scale);
+
+        for (var pass = 0; pass <= (active.Count > 0 ? 1 : 0); pass++)
+        {
+            foreach (var wire in diagram.Wires)
+            {
+                if (active.Contains(wire.Net) != (pass == 1))
+                {
+                    continue;
+                }
+                var color = pass == 1 ? highlight : wire.BitMappings.Length > 1 ? busColor : wireColor;
+                for (var i = 1; i < wire.Points.Length; i++)
+                {
+                    var a = wire.Points[i - 1];
+                    var b = wire.Points[i];
+                    if (a.Y == b.Y)
+                    {
+                        var y = Y(a.Y);
+                        var left = Math.Max(0, X(Math.Min(a.X, b.X)));
+                        var right = Math.Min(width - 1, X(Math.Max(a.X, b.X)));
+                        if ((uint)y < (uint)height && right >= left)
+
+                        {
+                            pixels.AsSpan(y * width + left, right - left + 1).Fill(color);
+                        }
+                    }
+                    else
+                    {
+                        var x = X(a.X);
+                        if ((uint)x >= (uint)width)
+                        {
+                            continue;
+                        }
+                        var bottom = Math.Min(height - 1, Y(Math.Max(a.Y, b.Y)));
+                        for (var y = Math.Max(0, Y(Math.Min(a.Y, b.Y))); y <= bottom; y++)
+
+                        {
+                            pixels[y * width + x] = color;
+                        }
+                    }
+                }
+            }
+        }
+        foreach (var node in diagram.Nodes)
+        {
+            var left = Math.Max(0, X(node.X));
+            var right = Math.Min(width - 1, X(node.X + node.Width));
+            if (left > right)
+            {
+                continue;
+            }
+            var top = Math.Max(0, Y(node.Y));
+            var bottom = Math.Min(height - 1, Y(node.Y + node.Height));
+            var color = ReferenceEquals(node, selection) ? highlight : outline;
+            for (var y = top; y <= bottom; y++)
+            {
+                var row = pixels.AsSpan(y * width + left, right - left + 1);
+                row.Fill(y == top || y == bottom ? color : body);
+                row[0] = row[^1] = color;
+            }
+        }
+        var frame = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, pixels, width * 4);
+        frame.Freeze();
+        context.DrawImage(frame, new Rect(area.X, area.Y, width / scale, height / scale));
+
+        static uint Pixel(Brush brush, int opacity)
+        {
+            var color = (brush as SolidColorBrush)?.Color ?? Colors.White;
+            return (uint)(opacity << 24 | color.R << 16 | color.G << 8 | color.B);
         }
     }
 
@@ -189,7 +332,7 @@ public sealed class HdlDiagramSurface : FrameworkElement
         double distance = 5;
         foreach (var wire in diagram.Wires)
         {
-            if (wire.LabelPosition is { } label &&
+            if (zoom >= .14 && wire.LabelPosition is { } label &&
                 Math.Abs(point.Y - label.Y) <= 7 &&
                 Math.Abs(point.X - label.X) <= Math.Clamp(wire.Label.Length * 3.5 + 4, 15, 69))
 

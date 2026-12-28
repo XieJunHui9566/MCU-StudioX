@@ -1,6 +1,10 @@
 <Project
   Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <InternalsVisibleTo
+      Include="StudioX.Ag32MappingValidation" />
+    <InternalsVisibleTo
+      Include="StudioX.CubeMxValidation" />
     <PackageReference
       Include="SharpCompress" />
     <PackageReference
@@ -22,10 +26,20 @@
     <EmbeddedResource
       Include="Resources/Ag32/StudioX_System.c" />
     <EmbeddedResource
+      Include="Resources/Ag32/SoftIp/RegisterStoreLegacy.v"
+      LogicalName="StudioX.Ag32.SoftIp.RegisterStoreLegacy.v" />
+    <EmbeddedResource
+      Include="../../examples/ag32-soft-ip/**/ip.json;../../examples/ag32-soft-ip/**/core.v;../../examples/ag32-soft-ip/**/driver.h.in;../../examples/ag32-soft-ip/**/tb.v"
+      LogicalName="StudioX.Ag32.Library.%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource
       Include="Resources/Ag32/Peripherals/*"
       LogicalName="StudioX.Ag32.Peripherals.%(Filename)%(Extension)" />
     <EmbeddedResource
       Include="Resources/stm32-download.json" />
+    <EmbeddedResource
+      Include="Resources/stm32-cubemx.json" />
+    <EmbeddedResource
+      Include="Resources/dap-targets.json" />
     <EmbeddedResource
       Include="Resources/studiox-stcgal-guard.py" />
     <EmbeddedResource

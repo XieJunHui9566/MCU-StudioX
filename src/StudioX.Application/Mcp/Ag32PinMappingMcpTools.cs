@@ -49,12 +49,14 @@ internal sealed class Ag32PinMappingMcpTools(McpSessionContext context) : Studio
                 + "之后普通编译同时生成 MCU 固件和映射镜像，下载仍须单独确认两份镜像。",
             StudioXMcpPermission.FileWrite, cancellationToken).ConfigureAwait(false);
         await RequireSavedDocumentsAsync().ConfigureAwait(false);
+        using var lease = Context.BeginProjectWrite(cancellationToken);
         if (manifestHash != await HashAsync(manifestPath, cancellationToken).ConfigureAwait(false) ||
             veHash != await HashAsync(vePath, cancellationToken).ConfigureAwait(false))
         {
             throw new StudioXException("AG32_MAPPING_CHANGED", "审批期间工程清单或 VE 文件已变化，请重新启用。");
         }
         var enabled = await ProjectService.EnableAg32PinMappingAsync(Project, cancellationToken).ConfigureAwait(false);
+        Context.AgentEditor?.InvalidateValidation();
         return JsonSerializer.Serialize(new
         {
             enabled = true,
@@ -111,13 +113,16 @@ internal sealed class Ag32PinMappingMcpTools(McpSessionContext context) : Studio
         await RequireApprovalAsync("ag32_pin_plan_apply", summary, StudioXMcpPermission.FileWrite, cancellationToken)
             .ConfigureAwait(false);
         await RequireSavedDocumentsAsync().ConfigureAwait(false);
+        using var lease = Context.BeginProjectWrite(cancellationToken);
         if (manifestHash != await HashAsync(manifestPath, cancellationToken).ConfigureAwait(false) ||
             !string.Equals(expected_source_sha256, snapshot.SourceSha256, StringComparison.OrdinalIgnoreCase))
         {
             throw new StudioXException("AG32_PIN_PLAN_STALE", "审批期间工程目标已变化，或请求不是当前 VE 的散列，请重新读取图形规划。");
         }
         var result = await Services.Ag32PinPlanning.ApplyAsync(Project, snapshot,
-            assignments, new(hse_mhz, sys_mhz, bus_mhz), cancellationToken).ConfigureAwait(false);
+            assignments, new(hse_mhz, sys_mhz, bus_mhz), cancellationToken,
+            Context.Checkpoints.Capture("ag32_pin_plan_apply")).ConfigureAwait(false);
+        Context.AgentEditor?.InvalidateValidation();
         return JsonSerializer.Serialize(new
         {
             applied = true,

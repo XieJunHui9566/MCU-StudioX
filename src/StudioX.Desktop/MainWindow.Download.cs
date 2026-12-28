@@ -24,6 +24,16 @@ public partial class MainWindow
             downloadConfiguration = configuration;
             supportsDownload = ProjectCapabilities.For(currentProjectManifest).Download && (IsPicProject || IsArduinoProject || IsMicroPythonProject || IsMx251Project || IsStcSdccProject || IsEspressifProject || configuration is not null);
             DownloadProbeLabel.Visibility = DownloadProbePicker.Visibility = IsPicProject || IsArduinoProject || IsMx251Project || IsStcSdccProject || IsEspressifProject || IsZephyrProject || IsMicroPythonProject ? Visibility.Collapsed : Visibility.Visible;
+            var unavailable = !supportsDownload && currentProjectManifest is { Kind: ProjectKind.Pack or ProjectKind.CubeMx } project &&
+                !IsStcSdccProject && !IsMx251Project && !IsEspressifProject
+                ? OpenOcdService.UnavailableMessage(project) : null;
+            DownloadProbeLabel.Text = unavailable is null ? "烧录器" : "暂无下载配置";
+            DownloadProbeLabel.ToolTip = unavailable;
+            if (unavailable is not null)
+            {
+                DownloadProbePicker.Visibility = Visibility.Collapsed;
+            }
+            FitToolbar();
             DownloadProbePicker.ItemsSource = configuration?.OpenOcd.Probes;
             DownloadProbePicker.SelectedValue = configuration?.Options.ProbeId;
             var probe = configuration?.OpenOcd.Probes.Single(p => p.Id == configuration.Options.ProbeId);
@@ -34,13 +44,15 @@ public partial class MainWindow
                 IsMx251Project ? ProjectCapabilities.For(currentProjectManifest).RuntimeWorkflow :
                 IsStcSdccProject ? "保存、编译并通过普通串口 ISP 下载；完成后运行，不进入调试" :
                 !ProjectCapabilities.For(currentProjectManifest).Download ? ProjectCapabilities.For(currentProjectManifest).Scope :
-                configuration is null ? "当前器件尚未提供匹配的下载配置" :
+                configuration is null ? unavailable ?? "打开工程后选择烧录器" :
                 $"保存、编译并下载 · {probe!.DisplayName} · {configuration.Options.SpeedKhz} kHz";
-            DownloadSettingsButton.ToolTip = IsPicProject ? "选择 PICkit3 序列号与校验后运行方式" : IsArduinoProject ? "Arduino 工程与库管理；上传时明确选择 USB 串口" : IsMicroPythonProject ? "MicroPython 串口、脚本与 REPL" :
+            DownloadMenu.ToolTip = DownloadButton.ToolTip;
+            DownloadSettingsButton.ToolTip = unavailable ?? (IsPicProject ? "选择 PICkit3 序列号与校验后运行方式" : IsArduinoProject ? "Arduino 工程与库管理；上传时明确选择 USB 串口" : IsMicroPythonProject ? "MicroPython 串口、脚本与 REPL" :
                 IsZephyrProject ? "Zephyr 自定义板卡的调试器配置尚待板级适配。" :
                 IsEspressifProject ? "ESP 下载设置：COM 端口与波特率" :
                 IsMx251Project ? ProjectCapabilities.For(currentProjectManifest).Scope :
-                IsStcSdccProject ? "STC 串口、时钟与下载设置" : "下载设置：速度与序列号";
+                IsStcSdccProject ? "STC 串口、时钟与下载设置" : "下载设置：速度与序列号");
+            DownloadSettingsMenu.ToolTip = DownloadSettingsButton.ToolTip;
             DownloadProbePicker.ToolTip = configuration is null ? "打开工程后选择该器件支持的烧录器" :
                 $"{configuration.Device.Id} · {probe!.DisplayName} · {probe.Transport.ToUpperInvariant()} · {configuration.Options.SpeedKhz} kHz\n选择按当前工程保存；速度与序列号可在下载设置中修改。";
         }
@@ -167,7 +179,7 @@ public partial class MainWindow
         var configuration = await services.Downloads.ConfigurationAsync(root, token);
         if (configuration is null)
         {
-            Status.Text = "当前器件尚未提供匹配的下载配置。";
+            Status.Text = OpenOcdService.UnavailableMessage(await ProjectService.ReadAsync(root, token));
             return;
         }
         ApplyDownloadConfiguration(configuration);

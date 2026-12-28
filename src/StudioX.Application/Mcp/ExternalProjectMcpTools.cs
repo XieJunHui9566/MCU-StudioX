@@ -30,6 +30,22 @@ internal sealed class ExternalProjectMcpTools(McpSessionContext context) : Studi
     public Task<string> ExternalProjectRootsAsync(CancellationToken cancellationToken = default)
         => Context.ExternalProjects.ListRootsAsync(cancellationToken);
 
+    [McpServerTool(Name = "external_project_close", Idempotent = true)]
+    [Description("撤销本次会话对一个外部目录的只读授权并释放其浏览游标。rootId 来自 external_project_roots。不会删除文件。")]
+    public async Task<string> ExternalProjectCloseAsync(string rootId, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var revoked = Context.ExternalProjects.Close(rootId);
+        if (revoked)
+        {
+            await DisposeCursorsAsync(rootId).ConfigureAwait(false);
+        }
+        return JsonSerializer.Serialize(new
+        {
+            revoked
+        });
+    }
+
     [McpServerTool(Name = "external_project_list_files")]
     [Description("分页列出已授权外部目录的下一层安全文件和目录；将 nextCursor 传给下次调用继续。")]
     public async Task<string> ExternalProjectListFilesAsync(
@@ -241,6 +257,7 @@ internal sealed class ExternalProjectMcpTools(McpSessionContext context) : Studi
             throw new StudioXException("MCP_EXTERNAL_READ_LIMIT", "外部文本超过 1 MiB，或读取行号/数量无效。");
         }
         var document = await Services.Files.ReadAsync(root, path, cancellationToken).ConfigureAwait(false);
+        Context.ExternalProjects.RequireCurrent(rootId);
         var lines = document.Text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
         if (startLine > lines.Length)
         {
@@ -621,6 +638,7 @@ internal sealed class ExternalProjectMcpTools(McpSessionContext context) : Studi
     /// <summary>未输出的目录项或行继续留在游标中，避免响应长度限制造成漏项。</summary>
     private string? FinishExternalBrowsePage(ExternalBrowseCursor browse)
     {
+        Context.ExternalProjects.RequireCurrent(browse.RootId);
         browse.LastUsedUtc = DateTimeOffset.UtcNow;
         if (browse.Frames.Count != 0 || browse.PendingEntry is not null ||
             browse.PendingFile is not null || browse.PendingLines is not null)
@@ -646,10 +664,16 @@ internal sealed class ExternalProjectMcpTools(McpSessionContext context) : Studi
         }
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync() => DisposeCursorsAsync(null);
+
+    private async ValueTask DisposeCursorsAsync(string? rootId)
     {
         foreach (var (id, browse) in externalBrowseCursors)
         {
+            if (rootId != null && rootId != browse.RootId)
+            {
+                continue;
+            }
             await browse.Gate.WaitAsync().ConfigureAwait(false);
             try
             {

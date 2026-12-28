@@ -22,7 +22,18 @@ public sealed class DebugLaunchService(DebugSessionService debugger, OpenOcdServ
         }
     }
 
-    public async Task StartAsync(string project, bool connectUnderReset, CancellationToken token = default)
+    public static IReadOnlyList<DebugLaunchStep> CreateSteps(bool starting = false) =>
+    [
+        new("prepare", "本地准备", starting ? "进行中" : "等待", "核对工程、源码与 ELF、工具完整性"),
+        new("symbols", "调试器启动", "等待", "GDB 核对独立 ELF 与源码信息"),
+        new("probe", "探针连接", "等待", "取得 StudioX 探针独占租约"),
+        new("target", "目标识别", "等待", "核对器件身份与容量"),
+        new("verify", "固件校验", "等待", "只读校验，未确认匹配前不展示源码快照"),
+        new("snapshot", "暂停快照", "等待", "源码、断点与寄存器"),
+        new("restore", "退出恢复", "等待", "结束时才核对目标恢复运行")
+    ];
+
+    public async Task StartAsync(string project, bool connectUnderReset, CancellationToken token = default, bool useStLinkHla = false)
     {
         if (Interlocked.CompareExchange(ref connecting, 1, 0) != 0)
         {
@@ -32,26 +43,19 @@ public sealed class DebugLaunchService(DebugSessionService debugger, OpenOcdServ
         {
             lock (sync)
             {
-                current = new(DateTimeOffset.UtcNow, true, new[]
-                {
-                    new DebugLaunchStep("prepare", "本地准备", "进行中", "核对工程、源码与 ELF、工具完整性"),
-                    new("probe", "探针连接", "等待", "取得 StudioX 探针独占租约"),
-                    new("target", "目标识别", "等待", "核对器件身份与容量"),
-                    new("symbols", "调试器启动", "等待", "加载独立 ELF"),
-                    new("verify", "固件校验", "等待", "只读校验，未确认匹配前不展示源码快照"),
-                    new("snapshot", "暂停快照", "等待", "源码、断点与寄存器"),
-                    new("restore", "退出恢复", "等待", "结束时才核对目标恢复运行")
-                });
+                current = new(DateTimeOffset.UtcNow, true, CreateSteps(starting: true));
             }
             Changed?.Invoke();
             var preparation = await HardwareDebugPreparer.PrepareAsync(project, downloads, token);
             preparation = preparation with
             {
                 ConnectUnderReset = connectUnderReset,
+                UseStLinkHla = useStLinkHla,
                 Progress = new Reporter(this)
             };
             // 配置阶段即拒绝不支持的复位模式，不启动探针后再报参数错误。
-            _ = OpenOcdDebugPlanner.Create(project, preparation.Configuration, preparation.Tools, preparation.Elf, connectUnderReset: connectUnderReset);
+            _ = OpenOcdDebugPlanner.Create(project, preparation.Configuration, preparation.Tools, preparation.Elf,
+                connectUnderReset: connectUnderReset, useStLinkHla: useStLinkHla);
             Set(new("prepare", "本地源码、ELF、连接模式与工具检查通过。", true));
             lock (sync)
             {

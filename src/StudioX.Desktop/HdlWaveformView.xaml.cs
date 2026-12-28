@@ -11,6 +11,7 @@ public partial class HdlWaveformView : UserControl
 {
     private sealed record TimeScale(long Span, string Label);
     private HdlWaveform? waveform;
+    private TimeScale[] standardScales = [];
     private decimal? wheelAnchor;
     private int wheelDelta;
     private bool updating;
@@ -26,6 +27,8 @@ public partial class HdlWaveformView : UserControl
     public void SetWaveform(HdlWaveform? value)
     {
         waveform = value;
+        TargetTime.Clear();
+        TimeTools.IsEnabled = value is not null;
         wheelDelta = 0;
         Surface.SetWaveform(value, SignalFilter.Text);
         SignalScroll.ScrollToTop();
@@ -48,7 +51,7 @@ public partial class HdlWaveformView : UserControl
             }
             scales.Add(new(value.EndTick, "全程"));
         }
-        Timebase.ItemsSource = scales;
+        Timebase.ItemsSource = standardScales = scales.ToArray();
         Timebase.SelectedIndex = scales.Count - 1;
     }
 
@@ -110,7 +113,120 @@ public partial class HdlWaveformView : UserControl
             ? "Δt " + HdlWaveformSurface.FormatTime(Math.Abs(b - a) * scale) : "Δt —";
         CursorText.Text = $"{Readout(active)}     {Readout(reference)}";
         SampleText.Text = Surface.ActiveSample;
+        NavigationHint.Visibility = Visibility.Collapsed;
+        ZoomInterval.IsEnabled = active?.Position is { Tick: var first } &&
+            reference?.Position is { Tick: var second } && first != second;
+        UpdateEdgeButtons();
         ClearCursorsButton.IsEnabled = Surface.HasCursors || (waveform is not null && Surface.MeasurementCursors.Count != 2);
+    }
+
+    private void RadixChanged(object sender, SelectionChangedEventArgs e) =>
+        Surface?.ChangeRadix((HdlWaveValues.Radix)Radix.SelectedIndex);
+
+    private void EdgeKindChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (Surface is not null)
+        {
+            UpdateEdgeButtons();
+        }
+    }
+
+    private void UpdateEdgeButtons()
+    {
+        var row = Surface.ActiveCursor?.Position?.Row;
+        EdgeKind.IsEnabled = row is { IsBus: false };
+        if (row is { IsBus: true } && EdgeKind.SelectedIndex != 0)
+        {
+            EdgeKind.SelectedIndex = 0;
+        }
+        PreviousEdge.IsEnabled = NextEdge.IsEnabled = row is not null;
+    }
+
+    private void Edge_Click(object sender, RoutedEventArgs e)
+    {
+        if (Surface.ActiveCursor?.Position is not { Row: { } row } position)
+        {
+            return;
+        }
+        var forward = sender == NextEdge;
+        bool? rising = EdgeKind.SelectedIndex switch
+        {
+            1 => true,
+            2 => false,
+            _ => null
+        };
+        if (row.Trace.FindEdge(position.Tick, forward, rising) is long tick)
+
+        {
+            Navigate(tick, true);
+        }
+        else
+
+        {
+            ShowNavigationHint(forward ? "该信号后面没有匹配的边沿。" : "该信号前面没有匹配的边沿。");
+        }
+    }
+
+    private void TargetTime_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter)
+        {
+            return;
+        }
+        e.Handled = true;
+        GoToTime_Click(sender, e);
+    }
+
+    private void GoToTime_Click(object sender, RoutedEventArgs e)
+    {
+        if (waveform is null)
+        {
+            return;
+        }
+        if (HdlWaveValues.TryParseTick(TargetTime.Text, waveform.NanosecondsPerTick, waveform.EndTick, out var tick))
+
+        {
+            Navigate(tick, false);
+        }
+        else
+
+        {
+            ShowNavigationHint($"请输入 0 到 {HdlWaveformSurface.FormatTime(waveform.EndTick * waveform.NanosecondsPerTick)} 之间的时间，步长为 {HdlWaveformSurface.FormatTime(waveform.NanosecondsPerTick)}，默认单位 ns。");
+        }
+    }
+
+    private void ShowNavigationHint(string message)
+    {
+        NavigationHint.Text = message;
+        NavigationHint.Visibility = Visibility.Visible;
+    }
+
+    private void Navigate(long tick, bool edge)
+    {
+        if (waveform is null)
+        {
+            return;
+        }
+        var span = Surface.SpanTicks;
+        MoveWindow(Math.Clamp(tick - span / 2, 0, waveform.EndTick - span), span);
+        Surface.GoToTick(tick, edge);
+    }
+
+    private void ZoomInterval_Click(object sender, RoutedEventArgs e)
+    {
+        if (waveform is null || Surface.ActiveCursor?.Position is not { Tick: var a } ||
+            Surface.ReferenceCursor?.Position is not { Tick: var b } || a == b)
+        {
+            return;
+        }
+        var span = Math.Abs(b - a);
+        // 自定义窗口严格对齐两端原始 tick，仅保留最近一次自定义档位。
+        var scales = standardScales.Any(scale => scale.Span == span) ? standardScales :
+            standardScales.Append(new(span, "光标区间")).OrderBy(scale => scale.Span).ToArray();
+        Timebase.ItemsSource = scales;
+        Timebase.SelectedIndex = Array.FindIndex(scales, scale => scale.Span == span);
+        MoveWindow(Math.Min(a, b), span);
+        NavigationHint.Visibility = Visibility.Collapsed;
     }
 
     private void TimebaseChanged(object sender, SelectionChangedEventArgs e)
@@ -122,11 +238,17 @@ public partial class HdlWaveformView : UserControl
         var anchor = wheelAnchor ?? Surface.CursorFraction;
         var start = Surface.StartTick + decimal.Round((Surface.SpanTicks - scale.Span) * anchor);
         var maximum = waveform.EndTick - scale.Span;
-        Surface.SetTimeWindow((long)Math.Clamp(start, 0, maximum), scale.Span);
+        MoveWindow((long)Math.Clamp(start, 0, maximum), scale.Span);
+    }
+
+    private void MoveWindow(long start, long span)
+    {
+        var maximum = waveform!.EndTick - span;
+        Surface.SetTimeWindow(start, span);
         updating = true;
         TimeScroll.Maximum = maximum;
-        TimeScroll.LargeChange = Math.Max(1, scale.Span);
-        TimeScroll.SmallChange = Math.Max(1, scale.Span / 10);
+        TimeScroll.LargeChange = Math.Max(1, span);
+        TimeScroll.SmallChange = Math.Max(1, span / 10);
         TimeScroll.Value = Surface.StartTick;
         updating = false;
         TimeScroll.IsEnabled = FitButton.IsEnabled = ZoomOutButton.IsEnabled = maximum > 0;

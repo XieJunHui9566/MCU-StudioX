@@ -8,16 +8,24 @@ using StudioX.Packages;
 public sealed partial class Ag32NativeBuildService
 {
     private const string ToolLockPath = ".studiox/ag32-logic-toolchain.lock.json";
+    public static Task<ProjectManifest> RequireSettingsProjectAsync(string root, CancellationToken token = default)
+        => HdlSchematicInputs.RequireProjectAsync(root, token);
+
     public async Task<Ag32NativeBuildSettings> ReadSettingsAsync(string root, CancellationToken token = default)
     {
         var project = await HdlSchematicInputs.RequireProjectAsync(root, token);
+        return await ReadDesignAsync(root, project.Logic!.VerilogFile, token);
+    }
+
+    internal static async Task<Ag32NativeBuildSettings> ReadDesignAsync(string root, string entry, CancellationToken token)
+    {
         var path = PathBoundary.Resolve(root, Ag32NativeBuildSettings.RelativePath);
         if (File.Exists(path))
         {
             return await JsonStore.ReadAsync<Ag32NativeBuildSettings>(path, token);
         }
         // 自动发现只作初始值；厂商生成物和 testbench 不进入实际硬件综合。
-        var sources = HdlSchematicInputs.DiscoverSources(root, project.Logic!.VerilogFile)
+        var sources = HdlSchematicInputs.DiscoverSources(root, entry)
             .Where(source => !source.Split('/').Any(part => part is "alta_db" or "logic_db" or "sim" or "tb"))
             .Where(source => Path.GetFileName(source) is not ("pins.v" or "pins_routed.v" or "user_logic_tmpl.v"))
             .Where(source => !Path.GetFileName(source).StartsWith("tb_", StringComparison.OrdinalIgnoreCase)).ToArray();
@@ -26,13 +34,13 @@ public sealed partial class Ag32NativeBuildService
 
     public async Task SaveSettingsAsync(string root, Ag32NativeBuildSettings settings, CancellationToken token = default)
     {
-        await HdlSchematicInputs.RequireProjectAsync(root, token);
+        await RequireSettingsProjectAsync(root, token);
         ValidateSettings(root, settings);
         await JsonStore.WriteAsync(PathBoundary.Resolve(root, Ag32NativeBuildSettings.RelativePath), settings, token);
         Invalidate(root);
     }
 
-    private static void ValidateSettings(string root, Ag32NativeBuildSettings settings)
+    public static void ValidateSettings(string root, Ag32NativeBuildSettings settings)
     {
         if (settings.FormatVersion != 1 || settings.SdcFiles is null || settings.Sources is null ||
             settings.IncludeDirectories is null || settings.Defines is null)
@@ -88,6 +96,13 @@ public sealed partial class Ag32NativeBuildService
         {
             throw new StudioXException("AG32_LOGIC_REPORT", "请选择 setup、hold、Fmax 或覆盖率报告。");
         }
+        // 失败的最近一次布局也应能打开报告，但不能借此取得下载镜像。
+        await HdlSchematicInputs.RequireProjectAsync(root, token);
+        var relative = ".build/ag32-logic/latest/" + report;
+        if (File.Exists(PathBoundary.Resolve(root, relative)))
+        {
+            return relative;
+        }
         var image = await RequireImageAsync(root, token);
         return Path.GetRelativePath(root, Path.Combine(Path.GetDirectoryName(image.Path)!, report)).Replace('\\', '/');
     }
@@ -104,6 +119,18 @@ public sealed partial class Ag32NativeBuildService
         var receipt = await JsonStore.ReadAsync<Ag32NativeBuildReceipt>(path, token);
         var mappingSettings = project.PinMapping!;
         var logicSettings = project.Logic!;
+        var veSource = await File.ReadAllBytesAsync(PathBoundary.Resolve(root, logicSettings.PinMapFile), token);
+        var ipDesign = Ag32SoftIpDesign.Read(veSource);
+        decimal? storeMhz = null;
+        if (ipDesign.Any(p => p.NeedsRegisteredPaths))
+        {
+            var top = await File.ReadAllTextAsync(PathBoundary.Resolve(root, logicSettings.VerilogFile), token);
+            Ag32SoftIpGenerator.Strip(top, ipDesign, out var busStore);
+            if (busStore)
+            {
+                storeMhz = new Ag32PinPlanDocument(veSource).Clocks.BusMhz;
+            }
+        }
         var mapping = await catalog.ResolveAsync(mappingSettings.ToolsetId, mappingSettings.ToolsetVersion, mappingSettings.CompilerId, token);
         var native = await catalog.ResolveAsync(logicSettings.ToolsetId, logicSettings.ToolsetVersion, logicSettings.CompilerId, token);
         if (receipt.FormatVersion != 1 || receipt.Inputs is null || receipt.Artifacts is null || receipt.Settings is null ||
@@ -128,6 +155,19 @@ public sealed partial class Ag32NativeBuildService
             throw new StudioXException("AG32_LOGIC_STALE", "逻辑源文件集合已变化，请重新编译。");
         }
         var image = PathBoundary.Resolve(root, receipt.ImageRelativePath);
+        var run = Path.GetDirectoryName(image)!;
+        // 旧版本也会给负余量结果签发凭据。下载前须核对相同目录的完整报告。
+        foreach (var report in Ag32NativeTiming.ReportFiles)
+        {
+            if (!receipt.Artifacts.ContainsKey(Path.GetRelativePath(root, Path.Combine(run, report)).Replace('\\', '/')))
+
+            {
+                throw new StudioXException("AG32_LOGIC_STALE", $"逻辑凭据缺少 {report}，请重新编译。");
+            }
+        }
+        var routeLog = await File.ReadAllTextAsync(Path.Combine(run, "supra.log"), token);
+        var preserveRegisters = ipDesign.Any(p => p.NeedsRegisteredPaths);
+        (await Ag32NativeTiming.ReadAsync(run, routeLog, preserveRegisters, token, storeMhz)).RequirePassing(run, preserveRegisters);
         if (new FileInfo(image).Length is <= 0 or > 102400)
         {
             throw new StudioXException("AG32_LOGIC_IMAGE", "逻辑镜像必须位于保留的 100 KiB 区域内。");

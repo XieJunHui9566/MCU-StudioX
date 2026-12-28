@@ -23,9 +23,13 @@ public partial class MainWindow
         foreach (var tab in WorkspaceTabs.Items.OfType<TabItem>())
         {
             var label = new TextBlock { Text = tab.Header?.ToString(), VerticalAlignment = VerticalAlignment.Center };
+            if (tab == Ag32InterconnectTab)
+            {
+                interconnectLabel = label;
+            }
             tab.Header = CreateTabHeader(tab, label);
             tab.Padding = new Thickness(12, 4, 8, 4);
-            tab.Height = 34;
+            tab.MinHeight = 34;
             AttachTabMouseActions(tab);
         }
         WorkspaceTabs.SelectionChanged += WorkspaceTabs_SelectionChanged;
@@ -82,17 +86,17 @@ public partial class MainWindow
             RefreshFirstProjectGuide();
             QueuePluginDocumentEvent("document.changed", session);
             services.Intelligence.InvalidateDiagnostics();
-            HideSymbolHover();
+            // 先进入等待停笔状态，再由清理构建诊断统一刷新一次标记。
+            RestartDiagnosticDebounce();
             ClearBuildDiagnostics();
             agentEditorSession?.InvalidateValidation();
-            QueueLiveDiagnostics();
             CommandManager.InvalidateRequerySuggested();
         };
         session.Buffer.TextChanged += session.Changed;
         editorDocuments.Add(session);
         WorkspaceTabs.Items.Insert(editorDocuments.Count(e => e.Group == 0), session.Tab);
         AttachTabMouseActions(session.Tab);
-        UpdateEditorHeaders();
+        UpdateMatchingHeaders(session);
         QueuePluginDocumentEvent("document.opened", session);
         return session;
     }
@@ -113,6 +117,7 @@ public partial class MainWindow
         else
         {
             CaptureEditorView();
+            RefreshSplitMirror();
         }
         if (tabs.SelectedItem is TabItem selected)
         {
@@ -161,14 +166,17 @@ public partial class MainWindow
                 activeEditor.Tab.Content = null;
             }
             activeEditor = session;
+            if (stackedEditors)
+            {
+                FitEditorGroups();
+            }
             if (buildAssemblyCatalog is not null)
             {
                 buildAssembly.SelectSource(session.Source.RelativePath);
             }
             if (mirroredSession == session)
             {
-                session.Tab.Content = null;
-                mirroredSession = null;
+                DetachSplitMirror();
             }
             session.Tab.Content = EditorSurface;
             sourceFolding!.SetDocument(session);
@@ -176,15 +184,8 @@ public partial class MainWindow
             var start = Math.Clamp(session.SelectionStart, 0, session.Buffer.TextLength);
             SourceEditor.Select(start, Math.Clamp(session.SelectionLength, 0, session.Buffer.TextLength - start));
             SourceEditor.CaretOffset = Math.Clamp(session.CaretOffset, 0, session.Buffer.TextLength);
-            var document = session.Source;
-            EditorBreadcrumb.Text = document.RelativePath.Replace("/", "  ›  ");
-            EditorBreadcrumb.ToolTip = document.RelativePath;
-            EditorLanguage.Text = $"{CodeLanguage.ForFile(document.RelativePath)}    ·    {document.Encoding.WebName.ToUpperInvariant()}    ·    {(session.Buffer.Text.Contains("\r\n") ? "CRLF" : "LF")}" + (document.IsReadOnly ? "    ·    " + (document.ReadOnlyReason ?? "只读") : "");
-            StatusLanguage.Text = IsMicroPythonProject && CodeLanguage.ForFile(document.RelativePath) == "Python" ? "MicroPython" : CodeLanguage.ForFile(document.RelativePath);
-            StatusEncoding.Text = document.Encoding.WebName.ToUpperInvariant();
-            ApplyEditorTheme();
+            RefreshActiveEditorMetadata();
             UpdateEditorPosition();
-            RefreshDiagnosticMarkers();
             UpdateBreakpointAnchors();
             RefreshDebugMarkers();
             var revision = ++editorViewRevision;
@@ -207,23 +208,67 @@ public partial class MainWindow
         }
         RefreshSplitMirror();
         QueueOutlineRefresh(clear: true);
-        QueueLiveDiagnostics();
+        RestartDiagnosticDebounce();
+        RefreshDiagnosticMarkers();
     }
 
     private void UpdateEditorHeaders()
     {
+        ApplyMirrorAppearance();
+        // 文件夹改名可同时改变多个标签的同名关系，按名称分组一次即可。
+        foreach (var group in editorDocuments.GroupBy(s => Path.GetFileName(s.Source.RelativePath), StringComparer.OrdinalIgnoreCase))
+        {
+            var duplicate = group.Count() > 1;
+            foreach (var session in group)
+            {
+                session.HasDuplicateName = duplicate;
+                UpdateEditorHeader(session);
+            }
+        }
+    }
+
+    private void UpdateMatchingHeaders(EditorDocumentSession changed)
+    {
+        // 打开和关闭只影响同名标签，输入时复用上一次判定，不遍历其它文档。
+        var name = Path.GetFileName(changed.Source.RelativePath.AsSpan());
+        EditorDocumentSession? first = null;
+        var duplicate = false;
         foreach (var session in editorDocuments)
         {
+            if (!Path.GetFileName(session.Source.RelativePath.AsSpan()).Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            if (first is null)
+            {
+                first = session;
+                continue;
+            }
+            duplicate = true;
+            session.HasDuplicateName = true;
             UpdateEditorHeader(session);
+        }
+        if (first is not null)
+        {
+            first.HasDuplicateName = duplicate;
+            UpdateEditorHeader(first);
         }
     }
     private void UpdateEditorHeader(EditorDocumentSession session)
     {
-        var name = Path.GetFileName(session.Source.RelativePath);
-        var duplicate = editorDocuments.Count(other => Path.GetFileName(other.Source.RelativePath).Equals(name, StringComparison.OrdinalIgnoreCase)) > 1;
-        var directory = Path.GetDirectoryName(session.Source.RelativePath)?.Replace('\\', '/');
-        session.Label.Text = name + (duplicate ? " — " + (string.IsNullOrEmpty(directory) ? "根目录" : directory) : "") + (session.Source.IsMissing ? " [已删除]" : session.DiskConflict is not null ? " [磁盘冲突]" : "") + (session.Source.IsReadOnly ? " [只读]" : "") + (session.IsDirty ? " •" : "");
-        session.Tab.ToolTip = session.Source.RelativePath + (session.IsDirty ? "（未保存）" : "") + (session.DiskConflict is { } conflict ? "\n" + conflict : "") + (session.Source.ReadOnlyReason is { } reason ? "\n" + reason : "");
+        var source = session.Source;
+        var duplicate = session.HasDuplicateName;
+        var dirty = session.IsDirty;
+        var state = (source.RelativePath, duplicate, dirty, source.IsMissing, source.IsReadOnly, session.DiskConflict, source.ReadOnlyReason);
+        if (session.DisplayedHeader == state)
+        {
+            return;
+        }
+        session.DisplayedHeader = state;
+        var name = Path.GetFileName(source.RelativePath);
+        var directory = duplicate ? Path.GetDirectoryName(source.RelativePath)?.Replace('\\', '/') : null;
+        session.Label.Text = name + (duplicate ? " — " + (string.IsNullOrEmpty(directory) ? "根目录" : directory) : "") + (session.Source.IsMissing ? " [已删除]" : session.DiskConflict is not null ? " [磁盘冲突]" : "") + (session.Source.IsReadOnly ? " [只读]" : "") + (dirty ? " •" : "");
+        session.Tab.ToolTip = session.Source.RelativePath + (dirty ? "（未保存）" : "") + (session.DiskConflict is { } conflict ? "\n" + conflict : "") + (session.Source.ReadOnlyReason is { } reason ? "\n" + reason : "");
         AutomationProperties.SetName(session.Tab, session.Label.Text);
     }
 
@@ -237,6 +282,7 @@ public partial class MainWindow
         var text = session.Buffer.Text;
         session.Source = await services.Files.SaveAsync(directory, session.Source, text, token);
         session.DiskConflict = null;
+        await ProtectCubeMxSourceAsync(directory, session.Source, "CubeMX 保存后", token);
         guideSaved = true;
         guideBuild = null;
         RefreshFirstProjectGuide();
@@ -246,6 +292,7 @@ public partial class MainWindow
     }
     private async Task SaveAllSourcesAsync(string directory, CancellationToken token)
     {
+        RequireAppliedInterconnect();
         var savePinPlan = ag32PinPlanProject == directory && Ag32PinMapping.Planner.HasChanges;
         if (savePinPlan && Ag32PinMapping.Planner.Snapshot is { } snapshot && FindEditor(snapshot.SourcePath)?.IsDirty == true)
         {
@@ -290,6 +337,10 @@ public partial class MainWindow
     }
     private async Task<bool> ConfirmDocumentsAsync(Func<SourceDocument, MessageBoxResult>? decide = null, bool retainEditorDrafts = false)
     {
+        if (!closing && !await ConfirmAg32DraftAsync("离开当前工程"))
+        {
+            return false;
+        }
         if (!await ConfirmPluginConfigurationDraftsAsync(decide))
         {
             return false;
@@ -309,7 +360,7 @@ public partial class MainWindow
                 }
                 if (choice == MessageBoxResult.Yes)
                 {
-                    await SaveAg32PinPlanAsync(RequireProject(), CancellationToken.None);
+                    await SaveAg32PinPlanAsync(RequireProject(), CancellationToken.None, leavingProject: true);
                 }
             }
             foreach (var session in retainEditorDrafts ? Array.Empty<EditorDocumentSession>() : editorDocuments.ToArray())
@@ -329,6 +380,14 @@ public partial class MainWindow
 
     private async Task CloseWorkspaceTabAsync(TabItem tab, Func<SourceDocument, MessageBoxResult>? decide = null)
     {
+        if (tab == Ag32InterconnectTab || tab == Ag32ImportTab)
+        {
+            if (tab == Ag32ImportTab || await ConfirmAg32DraftAsync("关闭标签"))
+            {
+                CloseAg32Tab(tab);
+            }
+            return;
+        }
         if (await ClosePluginDebugViewAsync(tab))
         {
             return;
@@ -369,6 +428,10 @@ public partial class MainWindow
             {
                 await OpenOcdPlotPanel.CloseSessionAsync();
             }
+            if (tab == buildHistoryTab)
+            {
+                buildHistoryView?.SetSnapshots([]);
+            }
             var selected = WorkspaceTabs.SelectedItem == tab;
             tab.Visibility = Visibility.Collapsed;
             if (selected)
@@ -377,7 +440,7 @@ public partial class MainWindow
             }
         }
     }
-    private void RemoveEditor(EditorDocumentSession session)
+    private void RemoveEditor(EditorDocumentSession session, bool clearing = false)
     {
         projectChangeSession?.UntrackPath(session.Source.RelativePath);
         services.Intelligence.InvalidateDiagnostics();
@@ -405,11 +468,17 @@ public partial class MainWindow
             DocumentTabs(session).Items.Remove(session.Tab);
             if (mirroredSession == session)
             {
-                mirroredSession = null;
-                mirrorFolding!.SetDocument(null);
+                DetachSplitMirror();
+            }
+            if (clearing)
+            {
+                return;
             }
             UpdateSplitVisibility();
-            UpdateEditorHeaders();
+            if (session.HasDuplicateName)
+            {
+                UpdateMatchingHeaders(session);
+            }
         }
         finally
         {
@@ -437,12 +506,16 @@ public partial class MainWindow
         {
             foreach (var session in editorDocuments.ToArray())
             {
-                RemoveEditor(session);
+                RemoveEditor(session, clearing: true);
             }
         }
         finally
         {
             changingEditor = false;
+            UpdateSplitVisibility();
+            RefreshSplitMirror();
+            RefreshDiagnosticMarkers();
+            QueueLiveDiagnostics();
         }
     }
     private async void CloseDocument_Click(object sender, RoutedEventArgs e)

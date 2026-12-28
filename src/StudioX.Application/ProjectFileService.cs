@@ -1,5 +1,7 @@
 namespace StudioX.Application;
 
+using System.Buffers;
+using System.IO.Enumeration;
 using System.Security.Cryptography;
 using System.Text;
 using StudioX.Engine;
@@ -19,40 +21,67 @@ public sealed partial class ProjectFileService(Editing.LocalHistoryService? hist
     {
         token.ThrowIfCancellationRequested();
         var directory = relativeDirectory.Length == 0 ? Path.GetFullPath(project) : PathBoundary.Resolve(project, relativeDirectory);
-        foreach (var item in new DirectoryInfo(directory).EnumerateFileSystemInfos())
+        // 工程树和快速打开只需名称与属性，避免为每个 SDK 头文件分配 FileInfo 及完整绝对路径。
+        var entries = new FileSystemEnumerable<ProjectEntry>(directory, (ref FileSystemEntry item) =>
+        {
+            var name = item.FileName.ToString();
+            var relative = relativeDirectory.Length == 0 ? name : relativeDirectory + "/" + name;
+            return new(name, relative, item.IsDirectory, (item.Attributes & FileAttributes.ReparsePoint) != 0);
+        }, new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false });
+        foreach (var item in entries)
         {
             token.ThrowIfCancellationRequested();
             if (item.Name == ".git" || item.Name.StartsWith(".studiox-copy-", StringComparison.Ordinal) || item.Name.StartsWith(".studiox-rename-", StringComparison.Ordinal))
             {
                 continue;
             }
-            yield return new(item.Name, Path.GetRelativePath(project, item.FullName).Replace('\\', '/'),
-                (item.Attributes & FileAttributes.Directory) != 0, (item.Attributes & FileAttributes.ReparsePoint) != 0);
+            yield return item;
         }
     }
 
     public async Task<SourceDocument> ReadAsync(string project, string relativePath, CancellationToken token = default)
     {
+        token.ThrowIfCancellationRequested();
         var path = PathBoundary.Resolve(project, relativePath);
-        if (new FileInfo(path).Length > 4 * 1024 * 1024)
+        // 从同一句柄取得长度和内容，避免检查大小后文件被替换导致无界分配。
+        await using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1, FileOptions.Asynchronous);
+        var length = input.Length;
+        if (length > 4 * 1024 * 1024)
         {
             throw new StudioXException("EDITOR_FILE_SIZE", "当前编辑器支持不超过 4 MiB 的文本文件。");
         }
-        var bytes = await File.ReadAllBytesAsync(path, token);
+        var buffer = ArrayPool<byte>.Shared.Rent((int)length);
+        try
+        {
+            await input.ReadExactlyAsync(buffer.AsMemory(0, (int)length), token).ConfigureAwait(false);
+            if (input.Length != length)
+            {
+                throw new StudioXException("EDITOR_FILE_CHANGED", "读取期间磁盘文件发生变化，请重新打开文件。");
+            }
+            return Decode(path, relativePath, buffer.AsSpan(0, (int)length), token);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+        }
+    }
+
+    private static SourceDocument Decode(string path, string relativePath, ReadOnlySpan<byte> bytes, CancellationToken token)
+    {
         // 按 BOM 保留编码；无 BOM 仅接受严格 UTF-8，防止保存时悄悄替换原始字节。
         Encoding encoding = new UTF8Encoding(false, true);
         var offset = 0;
-        if (bytes.AsSpan().StartsWith(new byte[] { 0xef, 0xbb, 0xbf }))
+        if (bytes is [0xef, 0xbb, 0xbf, ..])
         {
             encoding = new UTF8Encoding(true, true);
             offset = 3;
         }
-        else if (bytes.AsSpan().StartsWith(new byte[] { 0xff, 0xfe }))
+        else if (bytes is [0xff, 0xfe, ..])
         {
             encoding = new UnicodeEncoding(false, true, true);
             offset = 2;
         }
-        else if (bytes.AsSpan().StartsWith(new byte[] { 0xfe, 0xff }))
+        else if (bytes is [0xfe, 0xff, ..])
         {
             encoding = new UnicodeEncoding(true, true, true);
             offset = 2;
@@ -60,7 +89,7 @@ public sealed partial class ProjectFileService(Editing.LocalHistoryService? hist
         string text;
         try
         {
-            text = encoding.GetString(bytes, offset, bytes.Length - offset);
+            text = encoding.GetString(bytes[offset..]);
         }
         catch (DecoderFallbackException)
         {
@@ -72,6 +101,22 @@ public sealed partial class ProjectFileService(Editing.LocalHistoryService? hist
             managed ? "只读 · 系统生成文件；AG32 引脚和时钟请通过引脚分配页面修改，构建配置请修改根目录 CMakeLists.txt" : null);
     }
 
+    internal static byte[] Encode(Encoding encoding, string text)
+    {
+        var preamble = encoding.Preamble;
+        var bytes = new byte[checked(preamble.Length + encoding.GetByteCount(text))];
+        preamble.CopyTo(bytes);
+        encoding.GetBytes(text, bytes.AsSpan(preamble.Length));
+        return bytes;
+    }
+
+    internal Task<SourceDocument> CreateTextAsync(string project, string path, string text, CancellationToken token)
+    {
+        _ = NewEntryPath(project, ParentDirectory(path), Path.GetFileName(path));
+        // 直接按“文件必须不存在”发布完整内容，不能先创建空文件再读回并覆盖。
+        return SaveAsync(project, new(path, "", new UTF8Encoding(false, true), "", false, IsMissing: true), text, token);
+    }
+
     public async Task<SourceDocument> SaveAsync(string project, SourceDocument document, string text, CancellationToken token = default)
     {
         if (document.IsReadOnly)
@@ -80,7 +125,7 @@ public sealed partial class ProjectFileService(Editing.LocalHistoryService? hist
         }
         EditorTextSafety.Validate(text, token);
         var path = PathBoundary.Resolve(project, document.RelativePath);
-        var bytes = document.Encoding.GetPreamble().Concat(document.Encoding.GetBytes(text)).ToArray();
+        var bytes = Encode(document.Encoding, text);
         var temporary = path + ".tmp-" + Guid.NewGuid().ToString("N");
         if (history is not null)
         {
@@ -101,10 +146,13 @@ public sealed partial class ProjectFileService(Editing.LocalHistoryService? hist
             }
             else
             {
-                var disk = await File.ReadAllBytesAsync(path, token);
-                if (Convert.ToHexString(SHA256.HashData(disk)) != document.DiskHash)
+                // 外部程序可能已将文件替换为大型二进制；只需流式核对原内容，移动前释放句柄。
+                await using (var disk = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.Asynchronous))
                 {
-                    throw new StudioXException("EDITOR_FILE_CHANGED", "磁盘文件已被其他程序修改，未覆盖。请保留当前修改后重新打开文件。");
+                    if (Convert.ToHexString(await SHA256.HashDataAsync(disk, token).ConfigureAwait(false)) != document.DiskHash)
+                    {
+                        throw new StudioXException("EDITOR_FILE_CHANGED", "磁盘文件已被其他程序修改，未覆盖。请保留当前修改后重新打开文件。");
+                    }
                 }
                 token.ThrowIfCancellationRequested();
                 File.Move(temporary, path, overwrite: true);

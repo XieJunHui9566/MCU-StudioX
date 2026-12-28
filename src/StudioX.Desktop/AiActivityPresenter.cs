@@ -368,9 +368,12 @@ internal sealed class AiActivityPresenter(
         AddAiActivityStep($"{toolName} · 已返回");
     }
 
-    public void Finish()
+    public void Finish(bool discardProgress = false)
     {
-        DrainProgress();
+        if (!discardProgress)
+        {
+            DrainProgress();
+        }
         if (timer is not null)
         {
             timer.Stop();

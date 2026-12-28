@@ -16,7 +16,7 @@ internal sealed class ModeAuthorizer : IStudioXMcpAuthorizer
     {
         token.ThrowIfCancellationRequested();
         OnApproval?.Invoke(request);
-        if (AgentAccessService.Allows(Mode, request.Permission))
+        if (AgentAccessService.Allows(Mode, request))
         {
             return Task.FromResult(true);
         }

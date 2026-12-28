@@ -21,7 +21,10 @@ public sealed class PluginClient(string hostExecutable)
         var request = new DecoderRequest(1, Guid.NewGuid().ToString("N"), Convert.ToBase64String(payload.Span));
         var response = await new ProcessRunner().RunAsync(new ProcessRequest(Path.GetFullPath(hostExecutable),
             ["--plugin", Path.GetFullPath(manifestPath)], Path.GetDirectoryName(Path.GetFullPath(hostExecutable))!, TimeSpan.FromSeconds(5),
-            StandardInput: JsonSerializer.Serialize(request, JsonStore.Options).Replace("\r", "").Replace("\n", "")), cancellationToken);
+            StandardInput: JsonSerializer.Serialize(request, JsonStore.Options).Replace("\r", "").Replace("\n", ""))
+        {
+            WriteDirectories = []
+        }, cancellationToken);
         if (!response.Success)
         {
             throw new StudioXException(response.TimedOut ? "PLUGIN_TIMEOUT" : "PLUGIN_EXIT",

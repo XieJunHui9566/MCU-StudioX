@@ -14,6 +14,11 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args is ["--icon-drawings", var directory])
+        {
+            IconDrawingChecks.Run(Path.GetFullPath(directory));
+            return;
+        }
         if (args is ["--ui-style"])
         {
             UiStyleChecks.Run(Check);
@@ -157,6 +162,48 @@ internal static class Program
         Check(items.Children.Count == 1, "待授权时显示核对卡");
         ApprovalButton(items, "允许本次").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Check(WaitOnDispatcher(allowTask) && items.Children.Count == 0, "批准后立即移除授权卡");
+        var details = string.Concat(Enumerable.Repeat("自定义端口 · 连接到 MCU，保留 AHB 地址和位宽。\n", 80)) + "SHA-256 END";
+        foreach (var dark in new[] { false, true })
+        {
+            var surface = dark ? System.Windows.Media.Brushes.Black : System.Windows.Media.Brushes.White;
+            var text = dark ? System.Windows.Media.Brushes.White : System.Windows.Media.Brushes.Black;
+            items.Resources["ChromeSurface"] = surface;
+            items.Resources["Text"] = items.Resources["Muted"] = text;
+            items.Resources["Accent"] = System.Windows.Media.Brushes.MediumOrchid;
+            var diagram = approvals.RequestAsync(request with
+            {
+                Tool = "ag32_interconnect_apply",
+                Summary = details
+            }, 1, CancellationToken.None);
+            var card = (Border)items.Children[^1];
+            var body = (StackPanel)card.Child;
+            var viewer = body.Children.OfType<ScrollViewer>().Single();
+            var content = (TextBlock)viewer.Content;
+            content.FontSize = 20;
+            card.Measure(new Size(340, double.PositiveInfinity));
+            card.Arrange(new Rect(new Size(340, card.DesiredSize.Height)));
+            Check(card.Background == surface && card.BorderBrush == items.Resources["Accent"] && content.Foreground == text &&
+                content.Text == details && viewer.ActualHeight <= viewer.MaxHeight && ApprovalButton(items, "允许本次").IsEnabled,
+                $"连连看多实例授权保留完整内容与主题资源 · {(dark ? "深色" : "浅色")}大字");
+            ApprovalButton(items, "拒绝").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(!WaitOnDispatcher(diagram), "拒绝画布写入");
+        }
+        var ordinary = approvals.RequestAsync(request with
+        {
+            Summary = details
+        }, 1, CancellationToken.None);
+        Check(!ApprovalButton(items, "允许本次").IsEnabled, "普通工具的授权长度限制保持不变");
+        ApprovalButton(items, "拒绝").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        _ = WaitOnDispatcher(ordinary);
+        var archive = approvals.RequestAsync(request with
+        {
+            Tool = "ag32_interconnect_apply",
+            Permission = StudioXMcpPermission.IpLibraryWrite
+        }, 1, CancellationToken.None);
+        var heading = (TextBlock)((StackPanel)((Border)items.Children[^1]).Child).Children[0];
+        Check(heading.Text.Contains("个人软 IP 库"), "个人库归档与工程写入分别展示");
+        ApprovalButton(items, "拒绝").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        _ = WaitOnDispatcher(archive);
         using var cancellation = new CancellationTokenSource();
         var cancelTask = approvals.RequestAsync(request, 1, cancellation.Token);
         cancellation.Cancel();

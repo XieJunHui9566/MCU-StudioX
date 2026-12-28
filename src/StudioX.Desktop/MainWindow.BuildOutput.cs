@@ -96,6 +96,5 @@ public partial class MainWindow
         // 最终状态取实际报告；不把任务计数包装成整个构建的 100%。
         BuildLog.UpdateProgress($"[{DateTime.Now:HH:mm:ss}] [{buildOutputState}] {message} · 耗时 {buildOutputClock.Elapsed:hh\\:mm\\:ss}");
         BuildLog.CommitProgress();
-        BuildLog.ScrollToEnd();
     }
 }

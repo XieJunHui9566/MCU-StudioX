@@ -21,8 +21,18 @@ public sealed class ToolsetCatalog
         }
     }
     private readonly SemaphoreSlim verificationGate = new(1, 1);
-    private readonly Dictionary<string, VerifiedTree> verified = new(StringComparer.OrdinalIgnoreCase);
-    private sealed record VerifiedTree(string Fingerprint, ToolsetSnapshot Snapshot, IReadOnlyDictionary<string, VerifiedToolFile> Files);
+    private readonly Dictionary<string, VerifiedTree> verified = new(HostPlatform.PathComparer);
+    private sealed record VerifiedTree(string Fingerprint, ToolsetManifest Manifest, ToolsetSnapshot Snapshot,
+        IReadOnlyDictionary<string, VerifiedToolFile> Files);
+
+    // 清单公开了可变字典，调用方改动自己的解析结果不能污染下一次校验。
+    private static ToolsetManifest CopyManifest(ToolsetManifest manifest) => manifest with
+    {
+        Executables = new(manifest.Executables, StringComparer.Ordinal),
+        Sha256 = new(manifest.Sha256, StringComparer.Ordinal),
+        ComponentVersions = manifest.ComponentVersions is null ? null : new(manifest.ComponentVersions, StringComparer.Ordinal),
+        ResourceDirectories = manifest.ResourceDirectories is null ? null : new(manifest.ResourceDirectories, StringComparer.Ordinal)
+    };
     public string RootDirectory
     {
         get;
@@ -107,8 +117,23 @@ public sealed class ToolsetCatalog
         {
             throw new StudioXException("TOOLSET_MISSING", $"缺少开发环境组件：{id} {version}。请通过“准备工程开发环境组件”下载，或导入对应版本的 .mcutoolchain 文件。");
         }
+        // 每次复核清单原始字节及完整目录快照。命中时无需重新解析大型哈希表、计算文件集差集。
+        if (!forceVerification && verified.TryGetValue(root, out var previous) &&
+            previous.Manifest.Id == id && previous.Manifest.Version == version && previous.Manifest.CompilerId == compilerId)
+        {
+            await using var source = new FileStream(manifestPath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.Asynchronous);
+            var current = Convert.ToHexStringLower(await SHA256.HashDataAsync(source, cancellationToken));
+            if (current == previous.Fingerprint &&
+                previous.Snapshot.Matches(ToolsetSnapshot.Capture(root, cancellationToken, previous.Snapshot.Count)))
+            {
+                var copy = CopyManifest(previous.Manifest);
+                cancellationToken.ThrowIfCancellationRequested();
+                progress?.Report($"开发环境组件 {id} / {version} 未变化，复用本次启动的校验结果（{copy.Sha256.Count:N0} 个文件）。");
+                return new ResolvedToolset(copy, root, current) { VerifiedFiles = previous.Files };
+            }
+        }
         var manifestBytes = await File.ReadAllBytesAsync(manifestPath, cancellationToken);
-        var fingerprint = Convert.ToHexString(SHA256.HashData(manifestBytes)).ToLowerInvariant();
+        var fingerprint = Convert.ToHexStringLower(SHA256.HashData(manifestBytes));
         var jsonOffset = manifestBytes is [0xef, 0xbb, 0xbf, ..] ? 3 : 0;
         var manifest = JsonSerializer.Deserialize<ToolsetManifest>(manifestBytes.AsSpan(jsonOffset), JsonStore.Options)
             ?? throw new StudioXException("TOOLSET_MANIFEST", "工具清单没有有效内容。");
@@ -177,13 +202,12 @@ public sealed class ToolsetCatalog
                 throw new StudioXException("TOOL_HASH", $"工具入口未纳入校验：{relative}");
             }
         }
-        var actualFiles = snapshot.Files.Where(p => p != "toolset.json").ToHashSet(StringComparer.Ordinal);
         // GDB 内嵌 Python 可能在发行后的 share/gdb/python 下生成字节码。只容许有已索引 .py
         // 源文件对应的标准 CPython 缓存；任意其他新增文件仍视为开发环境组件被改动。
-        var unexpected = actualFiles.Except(manifest.Sha256.Keys, StringComparer.Ordinal)
-            .Where(path => !IsGdbPythonCache(path, manifest.Sha256))
+        var unexpected = snapshot.Files.Where(path => path != "toolset.json" && !manifest.Sha256.ContainsKey(path) &&
+            !IsGdbPythonCache(path, manifest.Sha256))
             .ToArray();
-        var missing = manifest.Sha256.Keys.Where(path => !actualFiles.Contains(path)).ToArray();
+        var missing = manifest.Sha256.Keys.Where(path => path == "toolset.json" || !snapshot.ContainsFile(path)).ToArray();
         if (unexpected.Length != 0 || missing.Length != 0)
         {
             var details = new List<string>();
@@ -198,11 +222,6 @@ public sealed class ToolsetCatalog
             throw new StudioXException("TOOL_HASH", $"工具目录与发行索引不一致：{id} / {version}。\n" + string.Join('\n', details));
         }
         var indexedCount = manifest.Sha256.Count;
-        if (!forceVerification && verified.TryGetValue(root, out var previous) && previous.Fingerprint == fingerprint && previous.Snapshot.Matches(snapshot))
-        {
-            progress?.Report($"开发环境组件 {id} / {version} 未变化，复用本次启动的校验结果（{indexedCount:N0} 个文件）。");
-            return new ResolvedToolset(manifest, root, fingerprint) { VerifiedFiles = previous.Files };
-        }
         // 只复用本进程内成功校验的结果；重启、文件/目录元数据变化或手动检查均重新完整哈希。
         // 取消/失败不能留下可复用结果，仍覆盖 DLL、库、头文件和 OpenOCD 脚本，而不只是入口 exe。
         verified.Remove(root);
@@ -213,21 +232,34 @@ public sealed class ToolsetCatalog
         }
         var completed = 0;
         var lastProgress = Stopwatch.GetTimestamp();
-        foreach (var (relative, expected) in manifest.Sha256)
+        // 组件级验证仍由 verificationGate 串行化。每批最多四个文件，避免大 SDK 同时打开过多句柄。
+        var options = new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = Math.Min(4, Environment.ProcessorCount) };
+        var progressGate = new Lock();
+        await Parallel.ForEachAsync(manifest.Sha256, options, async (entry, stop) =>
         {
-            await using var source = File.OpenRead(PathBoundary.Resolve(root, relative));
-            if (!Convert.ToHexString(await SHA256.HashDataAsync(source, cancellationToken)).Equals(expected, StringComparison.OrdinalIgnoreCase))
+            var (relative, expected) = entry;
+            using var source = File.OpenRead(PathBoundary.Resolve(root, relative));
+            // 小头文件已在后台线程，避免每次 Read 都调度异步工作。大文件保留内容校验中的取消点。
+            var hash = source.Length <= 64 * 1024 ? SHA256.HashData(source) : await SHA256.HashDataAsync(source, stop);
+            if (!Convert.ToHexString(hash).Equals(expected, StringComparison.OrdinalIgnoreCase))
             {
                 throw new StudioXException("TOOL_HASH", $"内置工具文件已损坏：{relative}");
             }
-            completed++;
-            if (progress is not null && Stopwatch.GetElapsedTime(lastProgress).TotalMilliseconds >= 250)
+            if (progress is null)
             {
-                progress.Report($"校验开发环境组件 {id} / {version}… {completed * 100 / indexedCount}%（{completed:N0}/{indexedCount:N0}）");
-                lastProgress = Stopwatch.GetTimestamp();
+                return;
             }
-        }
-        var after = ToolsetSnapshot.Capture(root, cancellationToken);
+            lock (progressGate)
+            {
+                completed++;
+                if (Stopwatch.GetElapsedTime(lastProgress).TotalMilliseconds >= 250)
+                {
+                    progress.Report($"校验开发环境组件 {id} / {version}… {completed * 100 / indexedCount}%（{completed:N0}/{indexedCount:N0}）");
+                    lastProgress = Stopwatch.GetTimestamp();
+                }
+            }
+        });
+        var after = ToolsetSnapshot.Capture(root, cancellationToken, snapshot.Count);
         var afterManifest = await File.ReadAllBytesAsync(manifestPath, cancellationToken);
         if (!snapshot.Matches(after) || !manifestBytes.AsSpan().SequenceEqual(afterManifest))
         {
@@ -236,7 +268,7 @@ public sealed class ToolsetCatalog
         }
         cancellationToken.ThrowIfCancellationRequested();
         var verifiedFiles = after.VerifiedFiles(manifest.Sha256);
-        verified[root] = new(fingerprint, after, verifiedFiles);
+        verified[root] = new(fingerprint, CopyManifest(manifest), after, verifiedFiles);
         progress?.Report($"校验开发环境组件 {id} / {version}… 100%（{completed:N0}/{indexedCount:N0}）");
         return new ResolvedToolset(manifest, root, fingerprint) { VerifiedFiles = verifiedFiles };
     }

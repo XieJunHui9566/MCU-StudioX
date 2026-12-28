@@ -20,13 +20,19 @@ internal sealed record BuildReceipt(ProjectManifest Project, string ToolFingerpr
             var sdcc = project.ToolsetId is "stc.sdcc" or Mx251Profile.ToolsetId;
             var symbols = project.Kind == ProjectKind.CubeMx ? image : sdcc ?
                 (await ProjectBuildSettings.ReadAsync(root, token)).DebugInfo == CompilerDebugInfo.Standard ? Path.ChangeExtension(image, ".cdb") : "" : Path.ChangeExtension(image, ".elf");
+            var imageHash = Convert.ToHexString(await SHA256.HashDataAsync(stream, token));
             string? symbolsHash = null;
-            if (File.Exists(symbols))
+            if (symbols == image)
+            {
+                // CubeMX 使用同一个 ELF 下载和调试，两侧绑定同一次读取。
+                symbolsHash = imageHash;
+            }
+            else if (File.Exists(symbols))
             {
                 await using var elf = File.OpenRead(symbols);
                 symbolsHash = Convert.ToHexString(await SHA256.HashDataAsync(elf, token));
             }
-            entries.Add(new(relative, project.Kind == ProjectKind.CubeMx ? "elf" : sdcc ? "ihex" : "bin", Convert.ToHexString(await SHA256.HashDataAsync(stream, token)),
+            entries.Add(new(relative, project.Kind == ProjectKind.CubeMx ? "elf" : sdcc ? "ihex" : "bin", imageHash,
                 symbolsHash is null ? null : Path.GetRelativePath(root, symbols).Replace('\\', '/'), symbolsHash));
         }
         var sources = project.ToolsetId == "stc.sdcc" && entries.Any(entry => entry.SymbolsPath is not null) ? await StcDebugArtifacts.ReadCompiledSourcesAsync(root, token) : null;

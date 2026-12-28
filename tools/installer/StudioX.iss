@@ -68,7 +68,7 @@ CloseApplications=no
 RestartApplications=no
 AlwaysRestart=no
 WizardStyle=modern
-WizardSizePercent=110
+WizardSizePercent=138,132
 WizardResizable=yes
 Compression=lzma2/normal
 SolidCompression=yes
@@ -102,6 +102,12 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+
+; 固实压缩按文件顺序解包。展示资源必须在运行时、工具链和器件包之前。
+#ifndef ShowcaseDirectory
+  #define ShowcaseDirectory SourcePath
+#endif
+#include AddBackslash(ShowcaseDirectory) + "Showcase.iss"
 
 [Files]
 ; 只写入 IDE 发行目录；不包含用户的 AppData、背景图、工程或已安装器件包仓库。

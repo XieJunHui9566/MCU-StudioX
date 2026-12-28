@@ -1,0 +1,24 @@
+{
+  "formatVersion": 2,
+  "id": "peak_monitor",
+  "version": "1.0.0",
+  "title": "双通道越限计数器",
+  "parameters": [
+    { "name": "WIDTH", "label": "采样位宽", "minimum": 1, "maximum": 15, "defaultValue": 8 },
+    { "name": "BITS", "label": "计数位宽", "minimum": 2, "maximum": 16, "defaultValue": 10 }
+  ],
+  "inputs": [
+    { "name": "a", "width": "WIDTH" },
+    { "name": "b", "width": "WIDTH" },
+    { "name": "valid", "width": 1 }
+  ],
+  "outputs": [
+    { "name": "peak", "width": "WIDTH" },
+    { "name": "alarm", "width": 1 }
+  ],
+  "registers": [
+    { "name": "limit", "width": "WIDTH", "access": "WO" },
+    { "name": "mask", "width": "WIDTH", "access": "RW" },
+    { "name": "hits", "width": "BITS", "access": "RO" }
+  ]
+}

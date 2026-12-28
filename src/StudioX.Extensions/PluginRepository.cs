@@ -140,7 +140,8 @@ public sealed class PluginRepository
             throw new StudioXException("PLUGIN_OUTPUT", "输出须为源目录之外的 .studioxplugin 文件。");
         }
         CheckAncestors(Path.GetDirectoryName(output)!);
-        var repository = new PluginRepository(Path.Combine(Path.GetTempPath(), "StudioX-plugin-pack-" + Guid.NewGuid().ToString("N")));
+        using var workspace = new ToolWorkspace();
+        var repository = new PluginRepository(workspace.TemporaryDirectory);
         var staging = Path.Combine(repository.root, ".pack");
         Directory.CreateDirectory(staging);
         var temporary = output + ".tmp-" + Guid.NewGuid().ToString("N");
@@ -224,9 +225,11 @@ public sealed class PluginRepository
             throw new StudioXException("PLUGIN_ARCHIVE", "插件归档文件数量无效。");
         }
         HashSet<string> paths = new(StringComparer.OrdinalIgnoreCase);
+        var transfer = new ArchiveTransfer();
         long total = 0;
         foreach (var entry in zip.Entries)
         {
+            token.ThrowIfCancellationRequested();
             var path = PathBoundary.Resolve(destination, entry.FullName);
             // Windows 的大小写不敏感和 ZIP 的 Unix 链接属性都须在写文件前检查。
             if (!paths.Add(entry.FullName) || (entry.ExternalAttributes >> 16 & 0xf000) is 0xa000 or 0x4000 ||
@@ -234,27 +237,16 @@ public sealed class PluginRepository
             {
                 throw new StudioXException("PLUGIN_ARCHIVE", "归档含重复路径、目录项或链接。");
             }
-            total = checked(total + entry.Length);
-            if (entry.Length > MaximumFileBytes || total > MaximumTotalBytes ||
+            if (entry.Length < 0 || entry.Length > MaximumFileBytes || entry.Length > MaximumTotalBytes - total ||
                 (entry.Length > 1024 * 1024 && entry.Length / Math.Max(1, entry.CompressedLength) > 500))
             {
                 throw new StudioXException("PLUGIN_LIMIT", "插件超过解压大小限制。");
             }
+            total += entry.Length;
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             await using var input = entry.Open();
-            await using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-            byte[] buffer = new byte[65536];
-            long written = 0;
-            int count;
-            while ((count = await input.ReadAsync(buffer, token).ConfigureAwait(false)) > 0)
-            {
-                written += count;
-                if (written > entry.Length)
-                {
-                    throw new StudioXException("PLUGIN_ARCHIVE", "实际数据超过 ZIP 声明长度。");
-                }
-                await output.WriteAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
-            }
+            await using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.Asynchronous);
+            var written = await transfer.CopyAsync(input, output, entry.Length, "PLUGIN_ARCHIVE", token, hash: null).ConfigureAwait(false);
             if (written != entry.Length)
             {
                 throw new StudioXException("PLUGIN_ARCHIVE", "实际数据与 ZIP 声明长度不一致。");

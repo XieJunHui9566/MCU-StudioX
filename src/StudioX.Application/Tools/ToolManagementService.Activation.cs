@@ -65,8 +65,7 @@ public sealed partial class ToolManagementService
             }
             token.ThrowIfCancellationRequested();
             progress?.Report("检查 " + role + " --version…");
-            var result = await new ProcessRunner().RunAsync(new(resolved.Tool(role), role.StartsWith("gdb", StringComparison.Ordinal) ? ["--nx", "--nh", "--version"] : ["--version"], resolved.RootDirectory,
-                TimeSpan.FromSeconds(20), ToolsetEnvironment.Create(resolved), RemoveEnvironment: ToolsetEnvironment.AmbientVariables), token);
+            var result = await ToolVersionProbe.RunAsync(resolved, role, TimeSpan.FromSeconds(20), token);
             lines.Add($"\n[{role}] exit={result.ExitCode}, timeout={result.TimedOut}, truncated={result.OutputTruncated}\n" + result.StandardOutput + result.StandardError);
             if (!result.Success)
             {

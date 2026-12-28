@@ -60,6 +60,7 @@ internal static class Stm32TargetChecks
                     Kind = ProjectKind.CubeMx,
                     CubeMx = new("test.ioc", "cmake/gcc-arm-none-eabi.cmake", null)
                 });
+                await File.WriteAllTextAsync(Path.Combine(cubeProject, "test.ioc"), $"Mcu.CPN={device.Id}\nProjectManager.ProjectName={device.Id}\n");
                 var packConfig = (await downloads.ConfigurationAsync(packProject))!;
                 var cubeConfig = (await downloads.ConfigurationAsync(cubeProject))!;
                 Check(cubeConfig.TargetScriptText == script, "CubeMX exact per-device target script " + device.Id);
@@ -127,11 +128,12 @@ internal static class Stm32TargetChecks
             {
                 DeviceId = id
             });
+            await File.WriteAllTextAsync(Path.Combine(configDirectory, "test.ioc"), $"Mcu.CPN={id}\nProjectManager.ProjectName={project.Name}\n");
             var config = (await downloads.ConfigurationAsync(configDirectory))!;
             Check(OpenOcdDebugPlanner.ResolveTarget(config).DeviceId == id[..11].ToUpperInvariant(), "Full ordering suffix " + id);
         }
         var valid = reference!;
-        foreach (var bad in new[] { "STM32F407FAKE", "STM32F999ZG", "STM32H743ZI", "STM32F103C(E-G)", "AG32VF303CCT6" })
+        foreach (var bad in new[] { "STM32F407FAKE", "STM32F999ZG", "STM32H563ZI", "STM32F103C(E-G)", "AG32VF303CCT6" })
         {
             Check(Stm32DebugTarget.Find(valid.Device with { Id = bad }) is null, "Reject unknown/ambiguous model " + bad);
         }

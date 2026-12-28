@@ -1,31 +1,41 @@
 namespace StudioX.Engine;
 
 using System.Security.Cryptography;
-using System.Text;
 using StudioX.Foundation;
 
 /// <summary>独立构建后端的工程输入快照；排除 IDE/Git 目录并拒绝链接。</summary>
 internal static class ProjectSourceSnapshot
 {
-    public static IEnumerable<string> Files(string root, string relative = "")
+    public static IEnumerable<string> Files(string root, string relative = "", CancellationToken token = default)
+        => Enumerate(root, relative, ordered: true, token);
+
+    private static IEnumerable<string> Enumerate(string root, string relative, bool ordered, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         var directory = relative.Length == 0 ? Path.GetFullPath(root) : PathBoundary.Resolve(root, relative);
         if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0)
         {
             throw new StudioXException("PATH_LINK", "构建输入不接受目录链接。");
         }
-        foreach (var entry in Directory.EnumerateFileSystemEntries(directory).Order(StringComparer.Ordinal))
+        var entries = new DirectoryInfo(directory).EnumerateFileSystemInfos();
+        // 复制和外部调用保留逐目录顺序。快照会按完整相对路径排序，遍历时无需重复排序。
+        foreach (var entry in ordered ? entries.OrderBy(item => item.Name, StringComparer.Ordinal) : entries)
         {
-            var name = Path.GetFileName(entry);
+            token.ThrowIfCancellationRequested();
+            var name = entry.Name;
             if (relative.Length == 0 && name is ".git" or ".studiox" or ".build")
             {
                 continue;
             }
-            var child = Path.GetRelativePath(root, entry).Replace('\\', '/');
-            _ = PathBoundary.Resolve(root, child);
-            if (Directory.Exists(entry))
+            PathBoundary.ValidateFileName(name);
+            if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
             {
-                foreach (var file in Files(root, child))
+                throw new StudioXException("PATH_LINK", "构建输入不接受链接：" + entry.FullName);
+            }
+            var child = relative.Length == 0 ? name : relative + "/" + name;
+            if (entry is DirectoryInfo)
+            {
+                foreach (var file in Enumerate(root, child, ordered, token))
                 {
                     yield return file;
                 }
@@ -37,27 +47,35 @@ internal static class ProjectSourceSnapshot
         }
     }
 
-    public static async Task<string> HashAsync(string root, bool project, CancellationToken token)
+    public static Task<string> HashAsync(string root, bool project, CancellationToken token)
+        => Task.Run(() => SourceFingerprint.Compute(Inputs(root, project, token), token), token);
+
+    internal static Task<(string Project, string Inputs)> HashPairAsync(string root, CancellationToken token)
+        => Task.Run(() =>
+        {
+            using var inputs = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            var project = SourceFingerprint.Compute(Inputs(root, true, token), token, inputs);
+            return (project, Convert.ToHexString(inputs.GetHashAndReset()));
+        }, token);
+
+    private static IEnumerable<(string Relative, string Path)> Inputs(string root, bool project, CancellationToken token)
     {
-        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        var files = Files(root).ToList();
+        var files = Enumerate(root, "", ordered: false, token);
         if (project)
         {
-            files.Add(".studiox/project.json");
+            files = files.Append(SourceFingerprint.ProjectFile);
         }
         foreach (var relative in files.Order(StringComparer.Ordinal))
         {
-            hash.AppendData(Encoding.UTF8.GetBytes(relative + "\0"));
-            await using var input = File.OpenRead(PathBoundary.Resolve(root, relative));
-            hash.AppendData(await SHA256.HashDataAsync(input, token));
+            token.ThrowIfCancellationRequested();
+            yield return (relative, PathBoundary.Resolve(root, relative));
         }
-        return Convert.ToHexString(hash.GetHashAndReset());
     }
 
     public static async Task CopyAsync(string source, string target, CancellationToken token)
     {
         Directory.CreateDirectory(target);
-        foreach (var relative in Files(source))
+        foreach (var relative in Files(source, token: token))
         {
             var destination = PathBoundary.Resolve(target, relative);
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);

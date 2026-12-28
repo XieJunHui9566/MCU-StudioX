@@ -15,8 +15,8 @@ public partial class MainWindow
     private Task ShowToolEnvironmentForProjectAsync(string? checkedProject) => ShowToolManagementAsync(checkedProject);
     private TabItem AddToolTab(string title, UIElement content)
     {
-        var tab = new TabItem { Content = content, Height = 34 };
-        tab.Header = CreateTabHeader(tab, new TextBlock { Text = title });
+        var tab = new TabItem { Content = content, MinHeight = 34, Padding = new Thickness(12, 4, 8, 4) };
+        tab.Header = CreateTabHeader(tab, new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center });
         WorkspaceTabs.Items.Add(tab);
         AttachTabMouseActions(tab);
         return tab;

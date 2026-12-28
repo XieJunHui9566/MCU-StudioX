@@ -103,7 +103,8 @@ public sealed record ProjectBuildSettings(int FormatVersion = 1,
         return value;
     }
 
-    internal async Task<string> PrepareCMakeAsync(string build, ProjectManifest project, CancellationToken token, int? stcClockHz = null, int? stcClockDivider = null)
+    internal async Task<string> PrepareCMakeAsync(string build, ProjectManifest project, CancellationToken token, int? stcClockHz = null,
+        int? stcClockDivider = null, bool mapDebugPaths = false)
     {
         var hook = Path.Combine(build, "studiox-compiler-options.cmake").Replace('\\', '/');
         if (hook.Contains(';') || hook.Contains("]]", StringComparison.Ordinal))
@@ -151,6 +152,13 @@ public sealed record ProjectBuildSettings(int FormatVersion = 1,
                 endif()
             endforeach()
             """;
+        if (mapDebugPaths)
+        {
+            // 私有副本路径不进入 DWARF。两个前缀分别覆盖绝对源码名和编译工作目录，GDB 按工程根还原。
+            script = (HasOverrides ? script + "\n" : "") + """
+                add_compile_options("-fdebug-prefix-map=${CMAKE_SOURCE_DIR}=." "-fdebug-prefix-map=${CMAKE_BINARY_DIR}=.")
+                """;
+        }
         await File.WriteAllTextAsync(hook, script, token);
         var bootstrap = Path.Combine(build, "studiox-compiler-bootstrap.cmake");
         // -C 在预设参数之后读取，追加现有注入列表，不丢弃工程自带的 project include。

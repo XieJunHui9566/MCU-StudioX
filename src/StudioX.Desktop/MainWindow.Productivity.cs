@@ -46,19 +46,19 @@ public partial class MainWindow
         Add(DebugTopMenu, "固件故障分析…", "", () => !projectActionsBusy, ShowFaultAnalysisAsync);
         Add(DebugTopMenu, "调试连接记录…", "", () => true, () =>
         {
-            new DebugConnectionWindow(services.DebugLaunch, "最近一次连接与恢复记录", false, (_, _) => Task.CompletedTask, review: true) { Owner = this }.ShowDialog();
+            new DebugConnectionWindow(services.DebugLaunch, "最近一次连接与恢复记录", false, (_, _, _) => Task.CompletedTask, review: true) { Owner = this }.ShowDialog();
             return Task.CompletedTask;
         });
         Add(ProjectToolsMenu, "构建历史与对比…", "", () => projectDirectory is not null && !projectActionsBusy, ShowBuildHistoryAsync);
         Add(ExtensionsMenu, "软件与组件分发…", "", () => !projectActionsBusy, ShowDistributionAsync);
         Add(ExtensionsMenu, "插件设置…", "", () => pluginWorkspace is not null, () => ShowPluginSettingsAsync());
         Add(ExtensionsMenu, "调试快照扩展…", "", () => pluginWorkspace is not null, () => ShowPluginDebugAdaptersAsync());
-        Add(HelpRootMenu, "帮助手册…", "F1", () => true, () => ShowHelpAsync());
+        Add(HelpRootMenu, "帮助手册…", "F1", () => true, ShowContextHelpAsync);
         Add(HelpRootMenu, "快捷键速查…", "", () => true, () => ShowHelpAsync("shortcuts"));
         Add(HelpRootMenu, "故障处理指南…", "", () => true, () => ShowHelpAsync("troubleshooting"));
         Add(HelpRootMenu, "工程健康检查…", "", () => !projectActionsBusy, () => ShowProjectHealthAsync());
         Add(HelpRootMenu, "导出故障资料…", "", () => !projectActionsBusy, ExportSupportReportAsync);
-        InputBindings.Add(new KeyBinding(new PluginUiCommand(() => ShowHelpAsync(), () => true), new KeyGesture(Key.F1)));
+        InputBindings.Add(new KeyBinding(new PluginUiCommand(ShowContextHelpAsync, () => true), new KeyGesture(Key.F1)));
         workbenchCommands.Add(new("在工程中查找", "Ctrl+Shift+F", () => projectDirectory is not null, () =>
         {
             ShowWorkspaceSearch(false);

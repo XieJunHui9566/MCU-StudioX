@@ -2,7 +2,6 @@ namespace StudioX.Extensions;
 
 using System.Collections.Concurrent;
 using System.Runtime.ExceptionServices;
-using System.Text;
 using System.Text.Json;
 using StudioX.Extensions.Abstractions;
 using StudioX.Foundation;
@@ -10,20 +9,19 @@ using StudioX.Foundation;
 /// <summary>JSON 行协议的双向关联与取消；读取循环独立于工具处理，避免嵌套回调死锁。</summary>
 public sealed class PluginProtocolConnection : IAsyncDisposable
 {
-    private const int MaximumLineLength = 1024 * 1024;
     private readonly TextReader input;
     private readonly TextWriter output;
     private readonly Func<string, JsonElement, CancellationToken, Task<JsonElement>> onRequest;
     private readonly Func<string, JsonElement, CancellationToken, Task> onEvent;
     private readonly CancellationTokenSource lifetime = new();
     private readonly SemaphoreSlim writerGate = new(1, 1);
-    private readonly ConcurrentDictionary<string, TaskCompletionSource<JsonElement>> pending = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TaskCompletionSource<JsonElement>> pending = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, CancellationTokenSource> incoming = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Task> handlers = new(StringComparer.Ordinal);
     private readonly object eventGate = new();
     private Task eventTail = Task.CompletedTask;
     private int eventCount;
-    private readonly JsonSerializerOptions options = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
     private readonly Task reader;
     private Exception? terminationError;
     private int disposed;
@@ -49,30 +47,34 @@ public sealed class PluginProtocolConnection : IAsyncDisposable
     public async Task<JsonElement> RequestAsync(string method, JsonElement payload, TimeSpan timeout, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(disposed != 0, this);
-        if (pending.Count >= 32)
-        {
-            throw new StudioXException("PLUGIN_BUSY", "插件在途请求超过限制。");
-        }
-        var id = Guid.NewGuid().ToString("N");
-        var completion = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (!pending.TryAdd(id, completion))
-        {
-            throw new InvalidOperationException("重复请求 ID。");
-        }
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lifetime.Token);
         deadline.CancelAfter(timeout);
+        var id = Guid.NewGuid().ToString("N");
+        var completion = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        // 先校验计时参数。容量判断和登记必须是同一个操作，且不能在持锁时等待管道。
+        lock (pending)
+        {
+            if (pending.Count >= 32)
+            {
+                throw new StudioXException("PLUGIN_BUSY", "插件在途请求超过限制。");
+            }
+            pending.Add(id, completion);
+        }
+        var sent = false;
         try
         {
             await SendAsync(new PluginProtocolMessage(2, "request", id, method, payload), deadline.Token).ConfigureAwait(false);
+            sent = true;
             return await completion.Task.WaitAsync(deadline.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (deadline.IsCancellationRequested)
         {
-            if (!lifetime.IsCancellationRequested)
+            if (sent && !lifetime.IsCancellationRequested)
             {
                 try
                 {
-                    using var cancelDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+                    using var cancelDeadline = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+                    cancelDeadline.CancelAfter(TimeSpan.FromSeconds(1));
                     await SendAsync(new PluginProtocolMessage(2, "cancel", id), cancelDeadline.Token).ConfigureAwait(false);
                 }
                 catch (Exception exception) when (exception is IOException or OperationCanceledException or ObjectDisposedException)
@@ -96,14 +98,19 @@ public sealed class PluginProtocolConnection : IAsyncDisposable
         }
         finally
         {
-            pending.TryRemove(id, out _);
+            lock (pending)
+            {
+                pending.Remove(id);
+            }
         }
     }
 
     /// <summary>发布 panel 或 log 等无需响应的数据事件。</summary>
-    public Task PublishAsync(string kind, JsonElement payload, CancellationToken cancellationToken)
+    public async Task PublishAsync(string kind, JsonElement payload, CancellationToken cancellationToken)
     {
-        return SendAsync(new PluginProtocolMessage(2, "event", Method: kind, Payload: payload), cancellationToken);
+        ObjectDisposedException.ThrowIf(disposed != 0, this);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lifetime.Token);
+        await SendAsync(new PluginProtocolMessage(2, "event", Method: kind, Payload: payload), linked.Token).ConfigureAwait(false);
     }
 
     /// <summary>等待已读取的回调快照，保证激活响应之前的面板事件已经交付应用。</summary>
@@ -147,16 +154,31 @@ public sealed class PluginProtocolConnection : IAsyncDisposable
 
     private async Task SendAsync(PluginProtocolMessage message, CancellationToken cancellationToken)
     {
-        var line = JsonSerializer.Serialize(message, options);
-        if (line.Length > MaximumLineLength)
+        cancellationToken.ThrowIfCancellationRequested();
+        var line = JsonSerializer.Serialize(message, Options);
+        if (line.Length > PluginLineReader.MaximumMessageLength)
         {
             throw new StudioXException("PLUGIN_PROTOCOL_LIMIT", "插件协议消息超过 1 MiB 字符限制。");
         }
         await writerGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await output.WriteLineAsync(line.AsMemory(), cancellationToken).ConfigureAwait(false);
-            await output.FlushAsync(cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                await output.WriteLineAsync(line.AsMemory(), cancellationToken).ConfigureAwait(false);
+                await output.FlushAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception error) when (!lifetime.IsCancellationRequested)
+            {
+                // 已开始写入后无法判定对端收到了多少字符。不能把下一条消息拼到残帧上。
+                var failure = error is OperationCanceledException
+                    ? new StudioXException("PLUGIN_TIMEOUT", "插件协议写入中断，连接已关闭。", error)
+                    : error;
+                Interlocked.CompareExchange(ref terminationError, failure, null);
+                await lifetime.CancelAsync().ConfigureAwait(false);
+                throw;
+            }
         }
         finally
         {
@@ -169,31 +191,13 @@ public sealed class PluginProtocolConnection : IAsyncDisposable
         Exception? failure = null;
         try
         {
-            var buffer = new char[4096];
-            var line = new StringBuilder();
+            var lines = PluginLineReader.ForExtension(input);
             while (!lifetime.IsCancellationRequested)
             {
-                var count = await input.ReadAsync(buffer.AsMemory(), lifetime.Token).ConfigureAwait(false);
-                if (count == 0)
-                {
-                    throw new StudioXException("PLUGIN_EXIT", "插件标准输出已关闭。");
-                }
-                for (var index = 0; index < count; index++)
-                {
-                    if (buffer[index] == '\n')
-                    {
-                        Dispatch(line.ToString().TrimEnd('\r'));
-                        line.Clear();
-                    }
-                    else
-                    {
-                        line.Append(buffer[index]);
-                        if (line.Length > MaximumLineLength)
-                        {
-                            throw new StudioXException("PLUGIN_PROTOCOL_LIMIT", "插件协议行超过限制。");
-                        }
-                    }
-                }
+                var line = await lines.ReadAsync(lifetime.Token).ConfigureAwait(false)
+                    ?? throw new StudioXException("PLUGIN_EXIT", "插件标准输出已关闭。");
+                lifetime.Token.ThrowIfCancellationRequested();
+                Dispatch(line.Span);
             }
             // ReadAsync 可以在取消竞态中返回已经读到的数据；此时循环直接退出，仍须传播回调原错。
             if (terminationError is { } callbackError)
@@ -220,24 +224,38 @@ public sealed class PluginProtocolConnection : IAsyncDisposable
         {
             var error = failure ?? terminationError ?? new StudioXException("PLUGIN_EXIT", "插件协议连接已结束。");
             Interlocked.CompareExchange(ref terminationError, error, null);
-            foreach (var completion in pending.Values)
-            {
-                completion.TrySetException(error);
-            }
+            FailPending(error);
             await lifetime.CancelAsync().ConfigureAwait(false);
         }
     }
 
-    private void Dispatch(string line)
+    private void FailPending(Exception error)
     {
-        var message = JsonSerializer.Deserialize<PluginProtocolMessage>(line, options);
+        lock (pending)
+        {
+            // 所有等待者都使用异步 continuation，不在这里执行外部回调。
+            foreach (var completion in pending.Values)
+            {
+                completion.TrySetException(error);
+            }
+        }
+    }
+
+    private void Dispatch(ReadOnlySpan<char> line)
+    {
+        var message = JsonSerializer.Deserialize<PluginProtocolMessage>(line, Options);
         if (message is null || message.ProtocolVersion != 2 || string.IsNullOrWhiteSpace(message.Kind))
         {
             throw new StudioXException("PLUGIN_PROTOCOL", "插件协议版本或消息无效。");
         }
         if (message.Kind == "response" && !string.IsNullOrWhiteSpace(message.RequestId))
         {
-            if (pending.TryGetValue(message.RequestId, out var completion))
+            TaskCompletionSource<JsonElement>? completion;
+            lock (pending)
+            {
+                pending.TryGetValue(message.RequestId, out completion);
+            }
+            if (completion is not null)
             {
                 if (message.ErrorCode is not null)
                 {
@@ -259,7 +277,14 @@ public sealed class PluginProtocolConnection : IAsyncDisposable
         {
             if (incoming.TryGetValue(message.RequestId, out var cancellation))
             {
-                cancellation.Cancel();
+                try
+                {
+                    cancellation.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // 处理器可能在查找请求后刚好发完响应并释放了令牌。
+                }
             }
             return;
         }
@@ -329,10 +354,7 @@ public sealed class PluginProtocolConnection : IAsyncDisposable
             if (completed.IsFaulted)
             {
                 Interlocked.CompareExchange(ref terminationError, completed.Exception!.GetBaseException(), null);
-                foreach (var completion in pending.Values)
-                {
-                    completion.TrySetException(completed.Exception!.GetBaseException());
-                }
+                FailPending(completed.Exception!.GetBaseException());
                 lifetime.Cancel();
             }
         }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);

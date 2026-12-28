@@ -2,6 +2,7 @@ namespace StudioX.Desktop;
 
 using System.ComponentModel;
 using System.Windows;
+using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using StudioX.Application;
 using StudioX.Foundation;
@@ -9,40 +10,57 @@ using StudioX.Foundation;
 public partial class AppearanceWindow : Window
 {
     private readonly WorkbenchService services;
-    private readonly Action<ThemeDefinition, BackgroundSettings, EditorSettings> preview;
+    private readonly Action<WorkbenchStyle, BackgroundSettings, BitmapImage?> preview;
+    private BitmapImage? committedImage;
+    private BitmapImage? draftImage;
+    private CancellationTokenSource? mediaOperation;
+    private IReadOnlyList<AppearanceService.BackgroundCopy>? reviewedCopies;
+    internal Task StorageTask { get; private set; } = Task.CompletedTask;
     private readonly List<ThemeDefinition> themes;
-    private ThemeDefinition committedTheme;
+    private WorkbenchStyle committedStyle;
     private BackgroundSettings committedBackground;
-    private EditorSettings committedEditor;
     private BackgroundKind kind;
     private string? asset;
     private bool ready;
     private bool busy;
     private string? mediaError;
-    public AppearanceWindow(WorkbenchService services, ThemeDefinition theme, BackgroundSettings background, EditorSettings editor, Action<ThemeDefinition, BackgroundSettings, EditorSettings> preview)
+    public AppearanceWindow(WorkbenchService services, WorkbenchStyle style, BackgroundSettings background,
+        Action<WorkbenchStyle, BackgroundSettings, BitmapImage?> preview, BitmapImage? currentImage = null)
     {
         this.services = services;
         this.preview = preview;
-        committedTheme = theme;
+        draftImage = committedImage = currentImage;
+        committedStyle = style;
+        var theme = style.Theme;
+        var editor = style.Editor;
         committedBackground = background;
         kind = background.Kind;
         asset = background.Asset;
-        committedEditor = editor;
         themes = [ThemeService.Dark, ThemeService.Light];
-        if (!themes.Any(t => t.Id == theme.Id))
+        // 内置主题每次读取都会创建新的颜色字典。保留当前实例，避免字号预览误判为换肤。
+        var activeIndex = themes.FindIndex(t => t.Id == theme.Id);
+        if (activeIndex >= 0)
+        {
+            themes[activeIndex] = theme;
+        }
+        else
         {
             themes.Add(theme);
         }
         InitializeComponent();
         ThemePicker.ItemsSource = themes;
-        ThemePicker.SelectedItem = themes.Single(t => t.Id == theme.Id);
-        var installed = TextFontCatalog.Families.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        FontPicker.ItemsSource = new[] { "Cascadia Mono", "Cascadia Code", "Consolas", "JetBrains Mono", editor.FontFamily }.Distinct().Where(installed.Contains).ToArray();
+        ThemePicker.SelectedItem = theme;
+        // 此处只提供四个常用候选及当前字体，无须遍历和打开全机字体文件。
+        FontPicker.ItemsSource = new[] { editor.FontFamily, "Cascadia Mono", "Cascadia Code", "Consolas", "JetBrains Mono" }
+            .Distinct(StringComparer.OrdinalIgnoreCase).Where(TextFontCatalog.IsTextFamily).ToArray();
         FontPicker.SelectedItem = editor.FontFamily;
         if (FontPicker.SelectedItem is null)
         {
             FontPicker.SelectedItem = "Consolas";
         }
+        InterfaceSize.Minimum = TypographySettings.MinimumSize;
+        InterfaceSize.Maximum = TypographySettings.MaximumSize;
+        InterfaceSize.Value = style.Typography.FontSize;
         FontSizeSlider.Value = editor.FontSize;
         GlowCheck.IsChecked = editor.SoftGlow;
         GlowStrengthSlider.Value = editor.GlowStrength;
@@ -59,13 +77,20 @@ public partial class AppearanceWindow : Window
         FitPicker.SelectedIndex == 1 ? BackgroundFit.Fit : BackgroundFit.Fill, PauseCheck.IsChecked == true,
         OpaqueWorkCheck.IsChecked == true);
     private ThemeDefinition SelectedTheme => (ThemeDefinition)ThemePicker.SelectedItem;
-    private EditorSettings EditorDraft => committedEditor with
+    private WorkbenchStyle StyleDraft => new(SelectedTheme,
+        committedStyle.Typography with
+        {
+            FontSize = InterfaceSize.Value
+        }, EditorDraft);
+    private EditorSettings EditorDraft => committedStyle.Editor with
     {
         FontFamily = FontPicker.SelectedItem as string ?? "Consolas",
-        FontSize = Math.Round(FontSizeSlider.Value),
+        FontSize = FontSizeSlider.Value,
         SoftGlow = GlowCheck.IsChecked == true,
-        GlowStrength = Math.Round(GlowStrengthSlider.Value)
+        GlowStrength = GlowStrengthSlider.Value
     };
+    private void ResetInterfaceSize_Click(object sender, RoutedEventArgs e) =>
+        InterfaceSize.Value = TypographySettings.DefaultSize;
     private void Settings_Changed(object sender, RoutedEventArgs e)
     {
         if (!ready || ThemePicker.SelectedItem is not ThemeDefinition)
@@ -78,7 +103,7 @@ public partial class AppearanceWindow : Window
     {
         try
         {
-            preview(SelectedTheme, Draft, EditorDraft);
+            preview(StyleDraft, Draft, draftImage);
             ErrorText.Text = mediaError ?? "";
             return mediaError is null;
         }
@@ -95,6 +120,7 @@ public partial class AppearanceWindow : Window
     }
     private void UpdateMediaLabel(string? name = null)
     {
+        ShowStorageSummary("");
         MediaName.Text = name ?? (kind == BackgroundKind.None ? "未设置背景" : kind == BackgroundKind.Image ? "已保存的背景图片" : "已保存的背景视频");
         MediaDescription.Text = kind switch
         {
@@ -102,6 +128,70 @@ public partial class AppearanceWindow : Window
             BackgroundKind.Video => "视频 · 静音循环 · 已复制到用户资源目录",
             _ => "默认使用纯色主题背景。"
         };
+    }
+
+    private void ShowStorageSummary(string message, IReadOnlyList<AppearanceService.BackgroundCopy>? copies = null)
+    {
+        reviewedCopies = copies;
+        StorageSummary.Text = message;
+        StorageSummary.Visibility = message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        // 保持检查按钮的位置，避免快速双击误触刚出现的删除操作。
+        RemoveCopies.Visibility = KeepCopies.Visibility = copies is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void ReviewCopies_Click(object sender, RoutedEventArgs e) => StorageTask = CheckStorageAsync(null);
+    private void KeepCopies_Click(object sender, RoutedEventArgs e) => ShowStorageSummary("");
+    private void RemoveCopies_Click(object sender, RoutedEventArgs e) => StorageTask = CheckStorageAsync(reviewedCopies);
+
+    private async Task CheckStorageAsync(IReadOnlyList<AppearanceService.BackgroundCopy>? plan)
+    {
+        if (busy)
+        {
+            return;
+        }
+        using var operation = new CancellationTokenSource();
+        mediaOperation = operation;
+        SetBusy(true);
+        ShowStorageSummary(plan is null ? "正在检查旧副本…" : "正在核对旧副本，可取消…");
+        try
+        {
+            if (plan is null)
+            {
+                var files = await services.Appearance.ReviewUnusedAsync(committedBackground, Draft, operation.Token);
+                if (files.Count == 0)
+                {
+                    ShowStorageSummary("没有可清理的旧背景副本。");
+                }
+                else
+                {
+                    ShowStorageSummary($"旧副本 {files.Count} 个，共 {Size(files.Sum(file => file.Bytes))}。保留已保存和预览中的背景。删除后无法恢复，请确认原文件仍在。", files);
+                }
+            }
+            else
+            {
+                var removed = await services.Appearance.RemoveUnusedAsync(plan, committedBackground, Draft, operation.Token);
+                ShowStorageSummary($"已删除 {plan.Count} 个旧背景副本，共 {Size(removed)}。");
+            }
+        }
+        catch (OperationCanceledException) when (operation.IsCancellationRequested)
+        {
+            ShowStorageSummary("已取消，未删除副本。");
+        }
+        catch (Exception error)
+        {
+            ShowStorageSummary("未完成清理。" + error.Message);
+        }
+        finally
+        {
+            mediaOperation = null;
+            SetBusy(false);
+            if (reviewedCopies != null)
+            {
+                RemoveCopies.BringIntoView();
+            }
+        }
+
+        static string Size(long bytes) => bytes < 1024 * 1024 ? $"{Math.Ceiling(bytes / 1024d):0} KiB" : $"{bytes / 1048576d:0.#} MiB";
     }
     private async void ChooseImage_Click(object sender, RoutedEventArgs e) => await ChooseMediaAsync(BackgroundKind.Image);
     private async void ChooseVideo_Click(object sender, RoutedEventArgs e) => await ChooseMediaAsync(BackgroundKind.Video);
@@ -123,26 +213,46 @@ public partial class AppearanceWindow : Window
         SetBusy(true);
         var previousKind = kind;
         var previousAsset = asset;
+        var previousImage = draftImage;
+        var previousError = mediaError;
+        using var operation = new CancellationTokenSource();
+        mediaOperation = operation;
+        MediaDescription.Text = "正在导入背景，可取消…";
         try
         {
-            var imported = await services.Appearance.ImportAsync(dialog.FileName, selectedKind);
+            var imported = await services.Appearance.ImportAsync(dialog.FileName, selectedKind, operation.Token);
+            var image = selectedKind == BackgroundKind.Image
+                ? await MainWindow.LoadWallpaperAsync(services.Appearance, new(Kind: selectedKind, Asset: imported), operation.Token)
+                : null;
+            operation.Token.ThrowIfCancellationRequested();
             kind = selectedKind;
             asset = imported;
+            draftImage = image;
             mediaError = null;
             if (!PreviewDraft())
             {
                 kind = previousKind;
                 asset = previousAsset;
+                draftImage = previousImage;
+                mediaError = previousError;
+                UpdateMediaLabel();
                 return;
             }
             UpdateMediaLabel(Path.GetFileName(dialog.FileName));
         }
+        catch (OperationCanceledException) when (operation.IsCancellationRequested)
+        {
+            UpdateMediaLabel();
+            MediaDescription.Text = "已取消导入，保留原背景。";
+        }
         catch (Exception ex)
         {
+            UpdateMediaLabel();
             ErrorText.Text = ex.Message;
         }
         finally
         {
+            mediaOperation = null;
             SetBusy(false);
         }
     }
@@ -154,6 +264,7 @@ public partial class AppearanceWindow : Window
         }
         kind = BackgroundKind.None;
         asset = null;
+        draftImage = null;
         mediaError = null;
         UpdateMediaLabel();
         PreviewDraft();
@@ -193,24 +304,58 @@ public partial class AppearanceWindow : Window
             SetBusy(false);
         }
     }
-    private async Task<bool> CommitAsync()
+    internal async Task<bool> CommitAsync()
     {
         if (busy || !PreviewDraft())
         {
             return false;
         }
         SetBusy(true);
-        var theme = SelectedTheme;
+        var style = StyleDraft;
         var background = Draft;
-        var editor = EditorDraft;
         try
         {
-            await services.Appearance.SaveAsync(background);
-            await services.Themes.SelectAsync(theme);
-            await services.EditorSettings.SaveAsync(editor);
-            committedTheme = theme;
+            if (background != committedBackground)
+            {
+                await services.Appearance.SaveAsync(background);
+            }
+            try
+            {
+                if (style.Theme == committedStyle.Theme && style.Editor == committedStyle.Editor)
+                {
+                    // 单独调界面字号时，不重写配色、壁纸或代码字体文件。
+                    if (style.Typography != committedStyle.Typography)
+                    {
+                        await services.Typography.SaveAsync(style.Typography);
+                    }
+                }
+                else
+                {
+                    await services.WorkbenchStyle.SaveAsync(style);
+                }
+            }
+            catch (Exception error)
+            {
+                if (background != committedBackground)
+                {
+                    try
+                    {
+                        await services.Appearance.SaveAsync(committedBackground);
+                    }
+                    catch (Exception rollback)
+                    {
+                        throw new AggregateException("外观保存和背景恢复均失败。", error, rollback);
+                    }
+                }
+                throw;
+            }
+            committedStyle = style;
+            if (committedBackground != background)
+            {
+                ShowStorageSummary("");
+            }
             committedBackground = background;
-            committedEditor = editor;
+            committedImage = draftImage;
             ErrorText.Text = "已保存。";
             return true;
         }
@@ -227,7 +372,7 @@ public partial class AppearanceWindow : Window
     private void SetBusy(bool value)
     {
         busy = value;
-        ApplyButton.IsEnabled = SaveButton.IsEnabled = ThemePicker.IsEnabled = !value;
+        ApplyButton.IsEnabled = SaveButton.IsEnabled = SettingsContent.IsEnabled = !value;
     }
     private async void Apply_Click(object sender, RoutedEventArgs e) => await CommitAsync();
     private async void Save_Click(object sender, RoutedEventArgs e)
@@ -239,6 +384,7 @@ public partial class AppearanceWindow : Window
     }
     private void Cancel_Click(object sender, RoutedEventArgs e)
     {
+        mediaOperation?.Cancel();
         if (!busy)
         {
             Close();
@@ -249,12 +395,13 @@ public partial class AppearanceWindow : Window
         base.OnClosing(e);
         if (busy)
         {
+            mediaOperation?.Cancel();
             e.Cancel = true;
             return;
         }
         try
         {
-            preview(committedTheme, committedBackground, committedEditor);
+            preview(committedStyle, committedBackground, committedImage);
         }
         catch (Exception ex)
         {

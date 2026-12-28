@@ -45,10 +45,33 @@ public sealed class OutputLogView : TextEditor
         }
     }
 
+    internal void AppendDeviceFrame(string text)
+    {
+        AppendText(text);
+        // 只删除过期前缀，避免每帧将整个文档复制为字符串再重新设置文本。
+        if (Document.TextLength > 12000)
+        {
+            Document.Remove(0, Document.TextLength - 8000);
+        }
+        ScrollToEnd();
+    }
+
+    internal bool FollowingTail
+    {
+        get
+        {
+            if (SelectionLength > 0)
+            {
+                return false;
+            }
+            var scroll = Template?.FindName("PART_ScrollViewer", this) as ScrollViewer;
+            return scroll is null || scroll.VerticalOffset >= scroll.ExtentHeight - scroll.ViewportHeight - 12;
+        }
+    }
+
     public void UpdateProgress(string text)
     {
-        var scroll = Template?.FindName("PART_ScrollViewer", this) as ScrollViewer;
-        var follow = scroll is null || scroll.VerticalOffset >= scroll.ExtentHeight - scroll.ViewportHeight - 12;
+        var follow = FollowingTail;
         if (ProgressLine() is { } line)
         {
             Document.Replace(line.Offset, line.Length, text);

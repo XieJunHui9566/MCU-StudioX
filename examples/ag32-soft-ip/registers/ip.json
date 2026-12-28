@@ -1,0 +1,86 @@
+{
+  "formatVersion": 3,
+  "id": "registers",
+  "version": "1.0.1",
+  "title": "AHB-Lite 寄存器组",
+  "binding": "Registers",
+  "parameters": [
+    {
+      "name": "WORDS",
+      "label": "寄存器字数",
+      "minimum": 1,
+      "maximum": 16,
+      "defaultValue": 2
+    }
+  ],
+  "inputs": [
+    {
+      "name": "htrans",
+      "width": 2
+    },
+    {
+      "name": "hready",
+      "width": 1
+    },
+    {
+      "name": "hwrite",
+      "width": 1
+    },
+    {
+      "name": "haddr",
+      "width": 32
+    },
+    {
+      "name": "hwdata",
+      "width": 32
+    },
+    {
+      "name": "hsize",
+      "width": 3
+    },
+    {
+      "name": "status",
+      "width": 32
+    }
+  ],
+  "outputs": [
+    {
+      "name": "hreadyout",
+      "width": 1
+    },
+    {
+      "name": "hresp",
+      "width": 1
+    },
+    {
+      "name": "hrdata",
+      "width": 32
+    },
+    {
+      "name": "clear",
+      "width": 32
+    },
+    {
+      "name": "irq",
+      "width": 1
+    }
+  ],
+  "windowBytes": 4096,
+  "registers": [],
+  "resources": {
+    "lut": 64,
+    "m9k": 0,
+    "parameter": "WORDS",
+    "lutPerUnit": 24,
+    "m9kPerUnit": 0,
+    "lutPerOwner": 8
+  },
+  "alternateResources": {
+    "lut": 120,
+    "m9k": 1,
+    "parameter": "WORDS",
+    "lutPerUnit": 1,
+    "m9kPerUnit": 0,
+    "lutPerOwner": 18
+  }
+}

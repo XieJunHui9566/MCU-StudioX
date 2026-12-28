@@ -16,15 +16,55 @@ public sealed class Ag32PinPlanService(ToolsetCatalog tools)
     public Task<Ag32PinPlanSnapshot> ReadAsync(string projectDirectory, CancellationToken cancellationToken = default)
         => Task.Run(async () => (await ReadContextAsync(Path.GetFullPath(projectDirectory), cancellationToken)).Snapshot, cancellationToken);
 
+    /// <summary>按当前组优先查找空闲连续位。只选位置，不拆除已有线或改变工程。</summary>
+    public static string? FindInterconnectSpace(Ag32PinPlanSnapshot snapshot, IReadOnlyList<Ag32InterconnectLink> links,
+        string? preferredBank, int width)
+    {
+        if (!snapshot.CanEdit || snapshot.Interconnect is not { } plan || width is < 1 or > 8)
+        {
+            return null;
+        }
+        var gpio = snapshot.Functions.Where(f => !f.IsVerilog && f.SharedGpio is not null).ToDictionary(f => f.Name, f => f.SharedGpio!);
+        var free = gpio.Where(p => p.Key == p.Value).Select(p => p.Key).ToHashSet(StringComparer.Ordinal);
+        free.ExceptWith(plan.Occupied.Keys);
+        foreach (var pin in snapshot.Assignments)
+
+        {
+            if (gpio.TryGetValue(pin.Function, out var bit))
+            {
+                free.Remove(bit);
+            }
+        }
+        foreach (var link in links)
+
+        {
+            for (var i = 0; i < link.Width; i++)
+            {
+                free.Remove(link.Bit(i));
+            }
+        }
+        foreach (var bit in free.OrderByDescending(b => b.StartsWith(preferredBank + "_", StringComparison.Ordinal))
+                     .ThenBy(b => b.Length).ThenBy(b => b, StringComparer.Ordinal))
+        {
+            var offset = bit[^1] - '0';
+            if (offset + width <= 8 && Enumerable.Range(0, width).All(i => free.Contains(bit[..^1] + (offset + i))))
+            {
+                return bit;
+            }
+        }
+        return null;
+    }
+
     public Task<Ag32PinPlanResult> ApplyAsync(string projectDirectory, string expectedSourceSha256,
         IReadOnlyList<Ag32PinAssignment> assignments, Ag32PinClockSettings clocks, CancellationToken cancellationToken = default)
         => Task.Run(() => ApplyCoreAsync(Path.GetFullPath(projectDirectory), expectedSourceSha256, null, assignments.ToArray(), clocks, null, null, cancellationToken), cancellationToken);
 
     /// <summary>界面草稿与审批绑定完整目标身份，VE 内容相同也不能跨型号提交。</summary>
     public Task<Ag32PinPlanResult> ApplyAsync(string projectDirectory, Ag32PinPlanSnapshot expectedSnapshot,
-        IReadOnlyList<Ag32PinAssignment> assignments, Ag32PinClockSettings clocks, CancellationToken cancellationToken = default)
+        IReadOnlyList<Ag32PinAssignment> assignments, Ag32PinClockSettings clocks, CancellationToken cancellationToken = default,
+        Action<IReadOnlyList<ProjectFileDelta>>? onWritten = null)
         => Task.Run(() => ApplyCoreAsync(Path.GetFullPath(projectDirectory), expectedSnapshot.SourceSha256,
-            expectedSnapshot, assignments.ToArray(), clocks, null, null, cancellationToken), cancellationToken);
+            expectedSnapshot, assignments.ToArray(), clocks, null, null, cancellationToken, onWritten: onWritten), cancellationToken);
 
     public Task<Ag32PinPlanResult> ApplyAsync(string projectDirectory, Ag32PinPlanSnapshot expectedSnapshot,
         IReadOnlyList<Ag32PinAssignment> assignments, Ag32PinClockSettings clocks, Ag32AnalogSettings analog,
@@ -58,8 +98,200 @@ public sealed class Ag32PinPlanService(ToolsetCatalog tools)
         => Task.Run(() => ApplyCoreAsync(Path.GetFullPath(root), snapshot.SourceSha256, snapshot, pins.ToArray(), clocks,
             analog, uarts.ToArray(), token, buses.ToArray(), timers.ToArray(), peripherals), token);
 
+    public static Ag32InterconnectPreview PreviewInterconnect(Ag32PinPlanSnapshot snapshot, Ag32InterconnectLink[] links)
+        => Ag32InterconnectGenerator.Preview(snapshot, links);
+
+    private static Ag32InterconnectLink[] ConnectSoftIp(Ag32PinPlanSnapshot snapshot, Ag32InterconnectLink[] links, Ag32SoftIp[] ips)
+    {
+        var connected = Ag32SoftIpDesign.Connect(snapshot, links, ips);
+        var plan = snapshot.Interconnect!;
+        Ag32AhbMap.CheckRouting(ips, plan.ReservedUnits);
+        if (ips.Any(p => p.Map is { Interrupt: >= 0 }) && plan.SystemPorts.Contains("local_int") &&
+            !plan.Ips.Any(p => p.Map is { Interrupt: >= 0 }))
+
+        {
+            throw Ag32SoftIpDesign.Error("手写逻辑已声明 local_int，请先处理该中断接口。");
+        }
+        if (ips.Length > 0 && (!plan.CanDeclare || !plan.SystemPorts.Contains("sys_clock") || !plan.SystemPorts.Contains("resetn")))
+
+        {
+            throw Ag32SoftIpDesign.Error("轻量 IP 需要带 sys_clock、resetn 的 ANSI user_logic 顶层。");
+        }
+        if (Ag32RegisterBank.UsesStore(ips) && !plan.SystemPorts.Contains("bus_clock"))
+
+        {
+            throw Ag32SoftIpDesign.Error("M9K 需要 user_logic 声明输入 bus_clock。请补齐端口或勾选“寄存器组不使用 BRAM”。");
+        }
+        if (ips.Any(p => p.Kind == Ag32SoftIpKind.Registers) &&
+            (snapshot.Analog?.Enabled == true || !plan.Ips.Any(p => p.Kind == Ag32SoftIpKind.Registers) &&
+                plan.SystemPorts.Any(p => p.StartsWith("mem_ahb_", StringComparison.Ordinal))))
+
+        {
+            throw Ag32SoftIpDesign.Error("mem_ahb 已由手写逻辑或模拟 IP 使用，不能接入第二个 AHB 从端。");
+        }
+        return connected;
+    }
+
+    // 示例和导入共用清单内的相对地址与权限。显式选择窗口，给通用接线和后续扩容留出空间。
+    private static Ag32SoftIp[] ExampleWithWindows(Ag32SoftIp[] ips, params int[] offsets)
+    {
+        var bank = ips[^1];
+        var map = bank.Map!;
+        var i = 0;
+        for (var slot = 0; slot < ips.Length; slot++)
+        {
+            var ip = ips[slot];
+            if (ip.Settings == null)
+            {
+                continue;
+            }
+            var start = offsets[i++];
+            var config = ip.Settings!;
+            foreach (var (j, reg) in ip.Package!.Layout!.Registers.Index())
+
+            {
+                map = map.WithWord(config.Words[j], new(start + reg.Offset!.Value, reg.Access));
+            }
+            ips[slot] = ip with
+            {
+                Settings = config with
+                {
+                    WindowOffset = start,
+                    Locked = true
+                }
+            };
+        }
+        ips[^1] = bank with
+        {
+            Map = map
+        };
+        return ips;
+    }
+
+    public static Ag32SoftIp[] InterlockExample(int channels = 4)
+    {
+        var guard = Ag32BuiltInIp.Load("interlock");
+        var router = Ag32BuiltInIp.Load("frame_router");
+        // 四路独立停机输入先同步。控制字和串行命令分开，片选保持期间路由不会跟随地址改变。
+        Ag32SoftIp[] design = [
+            .. Enumerable.Range(0, 4).Select(i => new Ag32SoftIp($"stop{i}", Ag32SoftIpKind.Sync, "PAD", 2, "local")),
+            new("guard", Ag32SoftIpKind.Open, "ports", 0, "local")
+            {
+                Package = guard, Settings = guard.Layout!.Defaults() with
+                {
+                    Sources = ["stop0.out", "stop1.out", "stop2.out", "stop3.out", "regs.0.4", "regs.0.5", "regs.0.6"],
+                    Targets = ["pads", "pads", "status.0"]
+                }
+            },
+            new("bus", Ag32SoftIpKind.Spi, "PAD", 8, "local")
+                { Word = 1, LeadTicks = 16, TailTicks = 10, ActiveTicks = 16, IdleTicks = 16 },
+            new("route", Ag32SoftIpKind.Open, "ports", 0, "local")
+            {
+                Package = router, Settings = router.Layout!.Defaults() with
+                {
+                    Values = [channels, 0, 0],
+                    Sources = ["regs.0.0", "regs.0.3", "guard.fault", "bus.cs", "bus.mosi", "bus.sck"],
+                    Targets = ["pads", "local", "pads", "pads", "status.1"]
+                }
+            },
+            new("regs", Ag32SoftIpKind.Registers, "AHB", 2, "local")
+        ];
+        Ag32SoftIpDesign.Validate(design);
+        return design;
+    }
+
+    public static Ag32SoftIp[] HandshakeExample()
+    {
+        var bridge = Ag32BuiltInIp.Load("event_bridge");
+        return [
+            new("request", Ag32SoftIpKind.Sync, "MCU", 3, "local"),
+            new("rx", Ag32SoftIpKind.Open, "ports", 0, "local")
+            {
+                Package = bridge, Settings = bridge.Layout!.Defaults() with
+                    { Sources = ["request.out", "MCU"], Targets = ["gpio", "local", "gpio"] }
+            },
+            new("received", Ag32SoftIpKind.Edge, "rx.pulse", 1, "status.0"),
+            new("regs", Ag32SoftIpKind.Registers, "AHB", 1, "local")
+                { Map = new() { Interrupt = 0, InterruptMask = 1 } }
+        ];
+    }
+
+    public static Ag32SoftIp[] SharedBankExample()
+    {
+        var meter = PeakExample()[0];
+        return ExampleWithWindows([
+            meter with { Name = "left", Settings = new([8, 8], ["regs.0.0", "regs.0.8", "regs.0.31"], ["status.0", "local"], [1, 2, 3]) },
+            meter with { Name = "right", Settings = new([8, 8], ["regs.4.0", "regs.4.8", "regs.4.31"], ["status.8", "local"], [5, 6, 7]) },
+            new("event1", Ag32SoftIpKind.Edge, "left.alarm", 1, "status.30"),
+            new("event2", Ag32SoftIpKind.Edge, "right.alarm", 1, "status.31"),
+            new("regs", Ag32SoftIpKind.Registers, "AHB", 8, "local")
+                { Map = new() { Interrupt = 2, InterruptMask = 0xc0000000u } }
+        ], 0x100, 0x200);
+    }
+
+    public static Ag32SoftIp[] PeakExample() => ExampleWithWindows([
+        new("meter", Ag32SoftIpKind.Open, "ports", 0, "local")
+        {
+            Package = Ag32BuiltInIp.Load("peak_monitor"),
+            Settings = new([12, 12], ["regs.0.0", "regs.0.16", "regs.0.31"], ["status.0", "local"], [1, 3, 2])
+        },
+        new("event1", Ag32SoftIpKind.Edge, "meter.alarm", 1, "status.31"),
+        new("regs", Ag32SoftIpKind.Registers, "AHB", 4, "local")
+            { Map = new() { Word0 = new(0x20), StatusOffset = 0x80, Interrupt = 2, InterruptMask = 0x80000000u } }
+    ], 0x100);
+
+    public static Ag32SoftIp[] CounterExample() => ExampleWithWindows([
+        new("count", Ag32SoftIpKind.Open, "ports", 0, "local")
+        {
+            Package = Ag32BuiltInIp.Load("pulse_counter"),
+            Settings = new([12], ["regs.1.0"], ["local"], [3])
+        },
+        new("hit", Ag32SoftIpKind.Edge, "count.dout", 1, "status.31"),
+        new("regs", Ag32SoftIpKind.Registers, "AHB", 4, "local")
+        {
+            Map = new()
+            {
+                Word0 = new(0x3c0), Word1 = new(0x44, Ag32AhbAccess.WO), Word2 = new(0xffc, Ag32AhbAccess.RO),
+                StatusOffset = 0x80, Interrupt = 2, InterruptMask = 0x80000000u
+            }
+        }
+    ], 0x2c);
+
+    public static Ag32SoftIpPreview PreviewSoftIp(Ag32PinPlanSnapshot snapshot, Ag32InterconnectLink[] links, Ag32SoftIp[] ips)
+    {
+        var connected = ConnectSoftIp(snapshot, links, ips);
+        var preview = Ag32InterconnectGenerator.Preview(snapshot, connected, ips);
+        var padPorts = Ag32SoftIpDesign.Pads(ips).ToArray();
+        var pads = padPorts.Select(p =>
+            (snapshot.Assignments.FirstOrDefault(a => a.Function == p.Name) is { } pin ? $"PIN_{pin.PinNumber}" : "未绑定") +
+            $" ↔ {p.Name} · {p.Direction}");
+        var bus = snapshot.Clocks.BusMhz is > 0 ? snapshot.Clocks.BusMhz : snapshot.Clocks.SysMhz;
+        var memory = Ag32RegisterBank.UsesStore(ips)
+            ? $"AHB · 1 块 M9K · BUSCLK {bus?.ToString("0.###") ?? "跟随 SYSCLK"}{(bus == null ? "" : " MHz")} · 通用字读写增加等待，外设时序不变。\n" +
+                (bus >= 200 ? "M9K 时钟余量很小，建议配置独立的较低 BUSCLK 或选用纯逻辑。\n" : "") : "";
+        return new(connected, preview.Declarations + Ag32SoftIpGenerator.Preview(ips), preview.Header,
+            memory + Ag32SoftIpGenerator.Manifest(ips) + string.Join("\n", pads.Concat(connected.Select(l => $"{l.Gpio} ↔ {l.Port.Name} · {l.Function}"))))
+        {
+            Pads = padPorts,
+            Registers = Ag32IpSummary.RegistersText(ips),
+            Estimate = Ag32IpSummary.Estimate(ips, out var parts),
+            InstanceEstimates = parts
+        };
+    }
+
+    public Task<Ag32PinPlanResult> ApplyInterconnectAsync(string directory, Ag32PinPlanSnapshot expected,
+        IReadOnlyList<Ag32InterconnectLink> links, CancellationToken token = default, Ag32SoftIp[]? ips = null,
+        Action<IReadOnlyList<ProjectFileDelta>>? onWritten = null)
+    {
+        var draft = links.ToArray();
+        var ipDraft = ips?.ToArray();
+        return Task.Run(() => ApplyCoreAsync(Path.GetFullPath(directory), expected.SourceSha256, expected,
+            expected.Assignments, expected.Clocks, null, null, token, requested: draft, ips: ipDraft, onWritten: onWritten), token);
+    }
+
     private async Task<Ag32PinPlanResult> ApplyCoreAsync(string root, string expectedHash, Ag32PinPlanSnapshot? expectedSnapshot,
-        IReadOnlyList<Ag32PinAssignment> assignments, Ag32PinClockSettings clocks, Ag32AnalogSettings? analog, Ag32UartSettings[]? uarts, CancellationToken token, Ag32BusSettings[]? buses = null, Ag32TimerSettings[]? timers = null, Ag32SystemPeripherals? peripherals = null)
+        IReadOnlyList<Ag32PinAssignment> assignments, Ag32PinClockSettings clocks, Ag32AnalogSettings? analog, Ag32UartSettings[]? uarts, CancellationToken token, Ag32BusSettings[]? buses = null, Ag32TimerSettings[]? timers = null, Ag32SystemPeripherals? peripherals = null, Ag32InterconnectLink[]? requested = null, Ag32SoftIp[]? ips = null,
+        Action<IReadOnlyList<ProjectFileDelta>>? onWritten = null)
     {
         if (expectedHash is null || !Regex.IsMatch(expectedHash, @"\A[0-9A-Fa-f]{64}\z", RegexOptions.CultureInvariant))
         {
@@ -83,21 +315,92 @@ public sealed class Ag32PinPlanService(ToolsetCatalog tools)
             {
                 throw new StudioXException("AG32_PIN_PLAN_READONLY", string.Join("\n", snapshot.Diagnostics));
             }
+            byte[] source;
+            (byte[] Before, byte[] After)? logicEdit = null;
+            var logic = context.Logic;
+            var before = snapshot.Interconnect?.Ips ?? [];
+            var declarations = "";
+            if (requested is not null)
+            {
+                if (logic is null || snapshot.Interconnect is null)
+
+                {
+                    throw new StudioXException("AG32_INTERCONNECT", "此工程没有可用的 Verilog 顶层。");
+                }
+                // 片内互联不重写外设、时钟及手工 VE 行。
+                assignments = snapshot.Assignments;
+                clocks = snapshot.Clocks;
+                if (ips != null)
+                {
+                    requested = ConnectSoftIp(snapshot, requested, ips);
+                }
+                ips ??= before;
+                var preview = Ag32InterconnectGenerator.Preview(snapshot, requested, ips);
+                var original = await ReadSourceAsync(PathBoundary.Resolve(root, snapshot.SourcePath), token);
+                RequireHash(Hash(original), expectedHash);
+                source = Ag32Interconnect.Replace(Ag32CustomPinPorts.Manage(original), requested);
+                source = Ag32SoftIpDesign.Replace(source, ips);
+                declarations = preview.Declarations;
+            }
+            else
+            {
+                source = Ag32PeripheralSupport.WithSettings(context.Document.Render(assignments, clocks), analog);
+                source = Ag32UartInitialization.Write(source, uarts);
+                source = Ag32BusInitialization.Write(source, buses);
+                source = Ag32TimerInitialization.Write(source, timers);
+                if (peripherals is not null)
+                {
+                    source = peripherals.Write(source);
+                }
+                // 拍数由 SYSCLK 决定，时钟和生成区必须在同一笔保存中更新。
+                if (before.Any(p => p.Kind == Ag32SoftIpKind.OneWire && p.Parameter != clocks.SysMhz))
+                {
+                    if (clocks.SysMhz is not decimal mhz || mhz is < 8 or > 255 || mhz != decimal.Truncate(mhz))
+
+                    {
+                        throw Ag32SoftIpDesign.Error("1-Wire 需要 8–255 MHz 范围内的整数 SYSCLK。");
+                    }
+                    ips = before.Select(p => p.Kind == Ag32SoftIpKind.OneWire ? p with { Parameter = (int)mhz } : p).ToArray();
+                    source = Ag32SoftIpDesign.Replace(source, ips);
+                }
+            }
+            if (logic != null && ips != null && (declarations.Length != 0 || !ips.SequenceEqual(before) ||
+                snapshot.Interconnect?.NeedsIpRefresh == true))
+            {
+                var bytes = await File.ReadAllBytesAsync(PathBoundary.Resolve(root, "logic/user_logic.v"), token);
+                logicEdit = (bytes, Ag32SoftIpGenerator.Update(bytes, declarations, before, ips));
+                logic = await Ag32CustomPinPorts.ReadAsync(tools, context.Tools, root,
+                    await new Ag32NativeBuildService(tools).ReadSettingsAsync(root, token), token, candidateLogic: logicEdit.Value.After);
+                var catalog = new Ag32PinPlanCatalog(snapshot.Pins, snapshot.Functions.Where(f => !f.IsVerilog).ToArray())
+                    .WithVerilog(logic.Ports);
+                snapshot = snapshot with
+                {
+                    Functions = catalog.Functions,
+                    VerilogPorts = logic.Ports,
+                    VerilogSignature = logic.Signature
+                };
+                catalog.Validate(assignments, clocks);
+            }
             context.Catalog.Validate(assignments, clocks);
             ValidateDeviceClock(Ag32DeviceCatalog.Require(snapshot.DeviceId), clocks);
-            var source = Ag32PeripheralSupport.WithSettings(context.Document.Render(assignments, clocks), analog);
-            source = Ag32UartInitialization.Write(source, uarts);
-            source = Ag32BusInitialization.Write(source, buses);
-            source = Ag32TimerInitialization.Write(source, timers);
-            if (peripherals is not null)
-            {
-                source = peripherals.Write(source);
-            }
             Ag32PeripheralSupport.Validate(snapshot.DeviceId, source, assignments);
-            if (context.Logic is not null)
+            Ag32InterconnectLink[] links = [];
+            if (logic is not null)
             {
                 RequireCompatibleLogic(source);
                 source = Ag32CustomPinPorts.Manage(source);
+                var plan = Ag32Interconnect.Inspect(source, snapshot.Functions, logic.SystemPorts, snapshot.Interconnect?.CanDeclare == true);
+                links = plan.Links;
+                Ag32Interconnect.Validate(plan, links, snapshot.Functions, assignments, logic.Ports);
+                snapshot = snapshot with
+                {
+                    Interconnect = plan
+                };
+            }
+            if (source.Length > 256 * 1024)
+
+            {
+                throw new StudioXException("AG32_PIN_PLAN_SOURCE", "生成后的 VE 超过 256 KiB 限制。");
             }
             var candidate = new Ag32PinPlanDocument(source);
             if (!candidate.CanEdit)
@@ -110,7 +413,7 @@ public sealed class Ag32PinPlanService(ToolsetCatalog tools)
             staging = PathBoundary.Resolve(root, relative);
             Directory.CreateDirectory(staging);
             // 转换器不接受 BOM；仅去掉验证副本的 BOM，保存源仍使用原始编码格式。
-            var aliases = context.Logic?.Aliases(assignments) ?? [];
+            var aliases = logic?.Aliases(assignments) ?? [];
             var converterSource = Ag32CustomPinPorts.ConverterSource(source, aliases);
             await File.WriteAllBytesAsync(PathBoundary.Resolve(staging, "pins.ve"), converterSource, token);
             var macroArguments = context.Logic is null ? await Ag32PeripheralSupport.PrepareLogicAsync(staging, source, token) : ["-s", "-m", "user_logic.v"];
@@ -118,7 +421,10 @@ public sealed class Ag32PinPlanService(ToolsetCatalog tools)
                 ["-I", "-B", "-X", "utf8", context.Tools.Tool("converter"), "-d", snapshot.TargetDevice,
                     .. macroArguments, "-c", "pins.hx", "pins.ve", "pins.vx", "-x", "pins.vex"], staging,
                 TimeSpan.FromMinutes(2), ToolsetEnvironment.Create(context.Tools),
-                RemoveEnvironment: ToolsetEnvironment.AmbientVariables.Append("ALTA_HOME").ToArray()), token);
+                RemoveEnvironment: ToolsetEnvironment.AmbientVariables.Append("ALTA_HOME").ToArray())
+            {
+                WriteDirectories = [staging]
+            }, token);
             var diagnostics = converter.StandardOutput + converter.StandardError;
             await File.WriteAllTextAsync(PathBoundary.Resolve(staging, "converter.log"), diagnostics, token);
             if (!converter.Success || converter.OutputTruncated || diagnostics.Contains("is ignored because no IP macro is specified", StringComparison.Ordinal))
@@ -126,10 +432,10 @@ public sealed class Ag32PinPlanService(ToolsetCatalog tools)
                 throw new StudioXException("AG32_PIN_PLAN_CONVERTER", "厂商转换未通过，VE 保持不变：\n" + diagnostics);
             }
             await Ag32LocalInterruptRouting.ApplyAsync(staging, source, token);
-            if (context.Logic is not null)
+            if (logic is not null)
             {
-                await context.Logic.ReconnectAsync(PathBoundary.Resolve(staging, "pins.vx"),
-                    PathBoundary.Resolve(staging, "user_logic.v"), aliases, token);
+                await logic.ReconnectAsync(PathBoundary.Resolve(staging, "pins.vx"),
+                    PathBoundary.Resolve(staging, "user_logic.v"), aliases, links, token);
                 // 预览 VE 与工程文件一致，VEX 和包裹模块保留真实转换结果。
                 await File.WriteAllBytesAsync(PathBoundary.Resolve(staging, "pins.ve"), source, token);
                 File.Delete(PathBoundary.Resolve(staging, "user_logic.v"));
@@ -168,7 +474,7 @@ public sealed class Ag32PinPlanService(ToolsetCatalog tools)
             var previousSource = await ReadSourceAsync(path, token);
             RequireHash(Hash(previousSource), expectedHash);
             var generated = Ag32SystemSupport.Render(source, await File.ReadAllTextAsync(PathBoundary.Resolve(staging, "pins.hx"), token), snapshot.Functions);
-            var (updatedFiles, movedFiles) = await Ag32SystemSupport.WriteAsync(root, generated, snapshot.SourcePath, previousSource, source, token);
+            var (updatedFiles, movedFiles) = await Ag32SystemSupport.WriteAsync(root, generated, snapshot.SourcePath, previousSource, source, token, logicEdit, onWritten);
             var resultSnapshot = snapshot with
             {
                 SourceSha256 = Hash(source),
@@ -231,12 +537,22 @@ public sealed class Ag32PinPlanService(ToolsetCatalog tools)
         var catalog = await Ag32PinPlanCatalog.ReadAsync(resolved, settings.TargetDevice, profile.PinCount, root, token);
         var document = new Ag32PinPlanDocument(bytes, project.Logic is not null);
         Ag32CustomPinPorts? logic = null;
+        Ag32InterconnectPlan? interconnect = null;
         if (project.Logic is not null)
         {
             try
             {
                 logic = await Ag32CustomPinPorts.ReadAsync(tools, resolved, root, await new Ag32NativeBuildService(tools).ReadSettingsAsync(root, token), token);
                 catalog = catalog.WithVerilog(logic.Ports);
+                var top = await File.ReadAllTextAsync(PathBoundary.Resolve(root, project.Logic.VerilogFile), token);
+                var plan = Ag32Interconnect.Inspect(bytes, catalog.Functions, logic.SystemPorts);
+                var cleaned = Ag32SoftIpGenerator.Strip(top, plan.Ips, out var refresh, out var unsafePwm);
+                interconnect = plan with
+                {
+                    CanDeclare = Ag32InterconnectGenerator.CanDeclare(cleaned),
+                    NeedsIpRefresh = refresh,
+                    UnsafePwm = unsafePwm
+                };
             }
             catch (Exception ex) when (ex is StudioXException or IOException or System.Text.Json.JsonException)
             {
@@ -307,7 +623,8 @@ public sealed class Ag32PinPlanService(ToolsetCatalog tools)
         {
             VerilogSourcePath = project.Logic?.VerilogFile,
             VerilogSignature = logic?.Signature,
-            VerilogPorts = logic?.Ports ?? []
+            VerilogPorts = logic?.Ports ?? [],
+            Interconnect = interconnect
         };
         return new(snapshot, document, catalog, resolved, settings, project.Logic, logic);
     }

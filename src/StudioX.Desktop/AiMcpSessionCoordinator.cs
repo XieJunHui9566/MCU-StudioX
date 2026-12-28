@@ -11,11 +11,17 @@ internal sealed class AiMcpSessionCoordinator(
     private StudioXMcpSession? session;
     private Task activeCall = Task.CompletedTask;
     private Task disposal = Task.CompletedTask;
+    private int revision;
 
     public async Task<StudioXMcpSession> GetAsync(string project, int generation, CancellationToken token)
     {
-        await disposal;
-        EnsureCurrentProject(project, generation, token);
+        var expectedRevision = revision;
+        await disposal.WaitAsync(token);
+        if (revision != expectedRevision || !isCurrentProject(project, generation))
+        {
+            throw new OperationCanceledException("AI 工程或会话已经切换。", token);
+        }
+        token.ThrowIfCancellationRequested();
         if (session is { } existing &&
             string.Equals(existing.Project, project, StringComparison.OrdinalIgnoreCase))
         {
@@ -23,10 +29,10 @@ internal sealed class AiMcpSessionCoordinator(
         }
 
         var created = await createSession(project, generation, token);
-        if (!isCurrentProject(project, generation))
+        if (token.IsCancellationRequested || revision != expectedRevision || !isCurrentProject(project, generation))
         {
             await created.DisposeAsync();
-            throw new OperationCanceledException("AI 工程已经切换。", token);
+            throw new OperationCanceledException("AI 会话已停止或工程已切换。", token);
         }
 
         session = created;
@@ -37,6 +43,8 @@ internal sealed class AiMcpSessionCoordinator(
 
     public void QueueDisposal()
     {
+        // 即使会话仍在异步初始化，也不能在清理请求之后重新挂回它。
+        revision++;
         var retired = session;
         session = null;
         if (retired is null)
@@ -52,15 +60,6 @@ internal sealed class AiMcpSessionCoordinator(
     {
         QueueDisposal();
         await disposal;
-    }
-
-    private void EnsureCurrentProject(string project, int generation, CancellationToken token)
-    {
-        token.ThrowIfCancellationRequested();
-        if (!isCurrentProject(project, generation))
-        {
-            throw new OperationCanceledException("AI 工程已经切换。", token);
-        }
     }
 
     private async Task DisposeAfterAsync(Task previous, Task call, StudioXMcpSession retired)

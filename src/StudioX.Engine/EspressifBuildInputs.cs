@@ -151,7 +151,10 @@ internal static class EspressifBuildInputs
                 }
                 var result = await new ProcessRunner().RunAsync(new(tools.Tool("ninja"), arguments,
                     EspressifNativePath.ForProject(root), TimeSpan.FromMinutes(2), environment, RemoveEnvironment: ToolsetEnvironment.AmbientVariables,
-                    Output: output, StreamCompleteOutput: true), token);
+                    Output: output, StreamCompleteOutput: true)
+                {
+                    WriteDirectories = []
+                }, token);
                 // 依赖树会超过日志缓存上限；流式观察器检查完整输出，inputs 另覆盖嵌入资源与预编库。
                 if (invalid is not null)
                 {

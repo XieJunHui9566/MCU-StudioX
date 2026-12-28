@@ -3,6 +3,7 @@ namespace StudioX.Desktop;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Threading;
+using StudioX.Application;
 using StudioX.Application.CodeIntelligence;
 
 public partial class MainWindow
@@ -14,6 +15,8 @@ public partial class MainWindow
     private Task analysisEnvironmentTask = Task.CompletedTask;
     private CancellationTokenSource? analysisEnvironmentCancellation;
     private EditorProblemRow[] problemRows = [];
+    private List<CodeDiagnosticBatch> visibleLiveBatches = [];
+    private List<(string Text, BuildDiagnostic[] Items, string Origin)> visibleBuildBatches = [];
     private bool diagnosticsPausedForDebug;
     private CodeDiagnosticBatch[] verilogBatches = [];
     private string verilogDiagnosticStatus = "";
@@ -164,6 +167,13 @@ public partial class MainWindow
     }
     private void QueueLiveDiagnostics()
     {
+        if (RestartDiagnosticDebounce())
+        {
+            RefreshDiagnosticMarkers();
+        }
+    }
+    private bool RestartDiagnosticDebounce()
+    {
         diagnosticDebounce.Stop();
         liveDiagnosticCancellation?.Cancel();
         if (!closing && !changingEditor && !services.Debugger.IsActive && !diagnosticsPausedForDebug)
@@ -172,15 +182,16 @@ public partial class MainWindow
             verilogBatches = [];
             verilogDiagnosticStatus = "";
             diagnosticDebounce.Start();
-            RefreshDiagnosticMarkers();
+            return true;
         }
+        return false;
     }
-    private EditorProblemRow[] CurrentProblems()
+    private EditorProblemRow[] CurrentProblems(IReadOnlyList<CodeDiagnosticBatch> batches)
     {
-        var rows = new List<EditorProblemRow>();
+        var live = new List<CodeDiagnosticBatch>();
         var liveFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         // 补全也会同步文档并提前收到 clangd 诊断，显示必须同样等待停笔。
-        foreach (var batch in services.Debugger.IsActive || diagnosticsPausedForDebug || diagnosticDebounce.IsEnabled ? [] : services.Intelligence.GetDiagnostics().Concat(verilogBatches))
+        foreach (var batch in services.Debugger.IsActive || diagnosticsPausedForDebug || diagnosticDebounce.IsEnabled ? [] : batches.Concat(verilogBatches))
         {
             var editor = FindEditor(batch.Path);
             if (batch.Project != projectDirectory ||
@@ -192,6 +203,25 @@ public partial class MainWindow
             {
                 liveFiles.Add(batch.Path);
             }
+            live.Add(batch);
+        }
+        var build = new List<(string Text, BuildDiagnostic[] Items, string Origin)>();
+        foreach (var (path, entry) in buildDiagnostics)
+        {
+            if (liveFiles.Contains(path) || FindEditor(path) is { } editor && editor.Buffer.Text != entry.Text)
+            {
+                continue;
+            }
+            build.Add(entry);
+        }
+        // 每轮仍校验工程、正文和分析状态。仅在可见批次未变时复用已换算位置并排序的行。
+        if (visibleLiveBatches.SequenceEqual(live) && visibleBuildBatches.SequenceEqual(build))
+        {
+            return problemRows;
+        }
+        var rows = new List<EditorProblemRow>();
+        foreach (var batch in live)
+        {
             foreach (var item in batch.Items.Where(d => d.Severity is 1 or 2))
             {
                 var start = CodePositions.ToOffset(batch.Text, item.Range.Start);
@@ -200,15 +230,14 @@ public partial class MainWindow
                     "实时 · " + item.Source, batch.Text, start, Math.Max(1, end - start)));
             }
         }
-        foreach (var (path, entry) in buildDiagnostics)
+        foreach (var entry in build)
         {
-            if (liveFiles.Contains(path) || FindEditor(path) is { } editor && editor.Buffer.Text != entry.Text)
-            {
-                continue;
-            }
             rows.AddRange(entry.Items.Select(d => new EditorProblemRow(d, entry.Origin, entry.Text)));
         }
-        return rows.OrderBy(r => r.Diagnostic.IsWarning).ThenBy(r => r.File, StringComparer.OrdinalIgnoreCase).ThenBy(r => r.Line).ThenBy(r => r.Column).Take(5000).ToArray();
+        var current = rows.OrderBy(r => r.Diagnostic.IsWarning).ThenBy(r => r.File, StringComparer.OrdinalIgnoreCase).ThenBy(r => r.Line).ThenBy(r => r.Column).Take(5000).ToArray();
+        visibleLiveBatches = live;
+        visibleBuildBatches = build;
+        return current;
     }
     private async void Problem_DoubleClick(object sender, MouseButtonEventArgs e)
     {

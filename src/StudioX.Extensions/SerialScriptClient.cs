@@ -4,11 +4,13 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using StudioX.Extensions.Abstractions;
+using StudioX.Foundation;
 
 /// <summary>一个解析会话一个持久宿主；调用由应用层单线程排队，绝不占用桌面线程。</summary>
 public sealed class SerialScriptClient : IAsyncDisposable
 {
-    private readonly Process process;
+    private readonly ToolProtocolProcess process;
+    private readonly PluginLineReader replies;
     private readonly CancellationTokenSource lifetime = new();
     private readonly StringBuilder errors = new();
     private readonly Task stderr, monitor;
@@ -20,22 +22,20 @@ public sealed class SerialScriptClient : IAsyncDisposable
         {
             throw new FileNotFoundException("未找到随 IDE 安装的脚本宿主。", executable);
         }
-        process = new Process
+        var start = new ProcessStartInfo(executable)
         {
-            StartInfo = new(executable)
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardInput = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                StandardInputEncoding = new UTF8Encoding(false),
-                StandardOutputEncoding = Encoding.UTF8,
-                StandardErrorEncoding = Encoding.UTF8
-            }
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardInputEncoding = new UTF8Encoding(false),
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8
         };
-        process.StartInfo.ArgumentList.Add("--serial-script");
-        process.Start();
+        start.ArgumentList.Add("--serial-script");
+        process = ToolProtocolProcess.Launch(start);
+        replies = PluginLineReader.ForScript(process.StandardOutput);
         stderr = DrainErrorsAsync();
         monitor = MonitorAsync();
     }
@@ -76,8 +76,8 @@ public sealed class SerialScriptClient : IAsyncDisposable
         {
             await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(request, SerialScriptContract.Json).AsMemory(), linked.Token);
             await process.StandardInput.FlushAsync(linked.Token);
-            var line = await SerialScriptContract.ReadLineAsync(process.StandardOutput, linked.Token) ?? throw new EndOfStreamException("脚本宿主已退出。");
-            var response = JsonSerializer.Deserialize<SerialScriptResponse>(line, SerialScriptContract.Json);
+            var line = await replies.ReadAsync(linked.Token).ConfigureAwait(false) ?? throw new EndOfStreamException("脚本宿主已退出。");
+            var response = JsonSerializer.Deserialize<SerialScriptResponse>(line.Span, SerialScriptContract.Json);
             if (response is null || response.ApiVersion != 1 || response.Id != request.Id)
             {
                 throw new InvalidDataException("脚本宿主响应版本或序号无效。");

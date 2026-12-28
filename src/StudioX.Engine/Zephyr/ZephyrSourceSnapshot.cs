@@ -1,20 +1,24 @@
 namespace StudioX.Engine.Zephyr;
 
-using System.Security.Cryptography;
-using System.Text;
 using StudioX.Foundation;
 
 /// <summary>对 Zephyr 的 DTS、Kconfig、源文件和资源统一取快照，避免只检查 C 文件漏掉板级变化。</summary>
 internal static class ZephyrSourceSnapshot
 {
-    internal static IEnumerable<string> Files(string root)
+    internal static IEnumerable<string> Files(string root, CancellationToken token = default)
+        => Enumerate(root, ordered: true, token);
+
+    private static IEnumerable<string> Enumerate(string root, bool ordered, CancellationToken token)
     {
         var pending = new Stack<string>();
         pending.Push(root);
         while (pending.TryPop(out var directory))
         {
-            foreach (var item in new DirectoryInfo(directory).EnumerateFileSystemInfos().OrderBy(i => i.Name, StringComparer.Ordinal))
+            token.ThrowIfCancellationRequested();
+            var entries = new DirectoryInfo(directory).EnumerateFileSystemInfos();
+            foreach (var item in ordered ? entries.OrderBy(i => i.Name, StringComparer.Ordinal) : entries)
             {
+                token.ThrowIfCancellationRequested();
                 if (directory == root && item.Name is ".build" or "build" or ".git" or ".studiox")
                 {
                     continue;
@@ -35,16 +39,11 @@ internal static class ZephyrSourceSnapshot
         }
     }
 
-    internal static async Task<string> HashAsync(string root, CancellationToken token)
-    {
-        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        foreach (var relative in Files(root).Order(StringComparer.Ordinal))
+    internal static Task<string> HashAsync(string root, CancellationToken token)
+        => Task.Run(() =>
         {
-            token.ThrowIfCancellationRequested();
-            hash.AppendData(Encoding.UTF8.GetBytes(relative + "\0"));
-            await using var stream = File.OpenRead(PathBoundary.Resolve(root, relative));
-            hash.AppendData(await SHA256.HashDataAsync(stream, token));
-        }
-        return Convert.ToHexString(hash.GetHashAndReset());
-    }
+            var files = Enumerate(root, ordered: false, token).Order(StringComparer.Ordinal)
+                .Select(relative => (relative, PathBoundary.Resolve(root, relative)));
+            return SourceFingerprint.Compute(files, token);
+        }, token);
 }

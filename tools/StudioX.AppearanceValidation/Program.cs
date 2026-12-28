@@ -84,7 +84,8 @@ RejectCatalog(data => data["themes"]![0]!["colors"]!["Extra"] = "#FFFFFF", "unkn
 RejectCatalog(data => data["themes"]![0]!["colors"]!.AsObject().Remove("Text"), "missing semantic colors rejected");
 RejectCatalog(data => data["themes"]![0]!["xaml"] = "<Window/>", "executable markup rejected");
 Reject(() => TypographyService.Validate(new(FontSize: double.NaN)), "nonfinite interface size rejected");
-Reject(() => TypographyService.Validate(new(FontSize: 30)), "oversize interface font rejected");
+Reject(() => TypographyService.Validate(new(FontSize: 25)), "oversize interface font rejected");
+Reject(() => TypographyService.Validate(new(FontSize: 10)), "undersize interface font rejected");
 Reject(() => EditorSettingsService.Validate(new(FontFamily: "https://host/font.ttf#Font")), "editor font URI rejected");
 Reject(() => TypographyService.Validate(new(FontFamily: "C:\\font.ttf#Font")), "interface font path rejected");
 Reject(() => TypographyService.Validate(new(FontFamily: "Segoe UI\n")), "font control characters rejected");
@@ -133,6 +134,60 @@ var background = new BackgroundSettings(1, BackgroundKind.Video, asset, .6, .2, 
 await appearance.SaveAsync(background);
 var originalMedia = await File.ReadAllBytesAsync(Path.Combine(dataDirectory, "appearance.json"));
 var originalAsset = await File.ReadAllBytesAsync(appearance.Resolve(background)!);
+{
+    var copies = Path.Combine(dataDirectory, "backgrounds");
+    var other = Path.Combine(output, "second.mp4");
+    await File.WriteAllBytesAsync(other, [2, 3, 5, 7, 11]);
+    var previous = background with
+    {
+        Asset = await appearance.ImportAsync(other, BackgroundKind.Video)
+    };
+    var orphan = appearance.Resolve(previous)!;
+    var manual = Path.Combine(copies, "manual.mp4");
+    await File.WriteAllBytesAsync(manual, [1]);
+    var nested = Path.Combine(copies, "other", previous.Asset!);
+    Directory.CreateDirectory(Path.GetDirectoryName(nested)!);
+    File.Copy(orphan, nested);
+    Check((await appearance.ReviewUnusedAsync(new(), previous)).Count == 0, "keep saved media, current draft, non-cache files and subfolders");
+    var reviewed = await appearance.ReviewUnusedAsync(new(), new());
+    Check(reviewed is [{ Bytes: 5 }] && reviewed[0].Name == previous.Asset, "review only unused cached copies");
+    await new AppearanceService(dataDirectory).SaveAsync(previous);
+    try
+    {
+        await appearance.RemoveUnusedAsync(reviewed, new(), new());
+        throw new InvalidOperationException("stale cleanup plan accepted");
+    }
+    catch (StudioXException error) when (error.Code == "BACKGROUND_CHANGED")
+    {
+        Check(File.Exists(orphan), "recheck preferences saved by another instance before deletion");
+    }
+    await appearance.SaveAsync(background);
+    await File.WriteAllBytesAsync(orphan, [3, 3, 5, 7, 11]);
+    File.SetLastWriteTimeUtc(orphan, reviewed[0].LastWriteUtc);
+    try
+    {
+        await appearance.RemoveUnusedAsync(reviewed, new(), new());
+        throw new InvalidOperationException("replacement with identical metadata was deleted");
+    }
+    catch (StudioXException error) when (error.Code == "BACKGROUND_CHANGED")
+    {
+        Check(File.Exists(orphan), "replaced cache copy with identical metadata retained");
+    }
+    File.Copy(other, orphan, true);
+    reviewed = await appearance.ReviewUnusedAsync(background, new());
+    try
+    {
+        await appearance.RemoveUnusedAsync(reviewed, background, new(), new CancellationToken(true));
+        throw new InvalidOperationException("canceled cleanup ran");
+    }
+    catch (OperationCanceledException)
+    {
+        Check(File.Exists(orphan), "cancel keeps original cache");
+    }
+    Check(await appearance.RemoveUnusedAsync(reviewed, background, new()) == 5 && !File.Exists(orphan)
+        && File.Exists(manual) && File.Exists(nested) && File.Exists(other) && File.Exists(appearance.Resolve(background)),
+        "cleanup removes exactly the reviewed copy without editing source files or preferences");
+}
 Check(await themes.LoadAsync() == ThemeService.Dark || (await themes.LoadAsync()).Id == "studiox.dark", "legacy users retain default dark theme");
 Check((await typography.LoadAsync()).FontSize == 13, "missing typography preferences keep legacy default");
 foreach (var preset in catalog.Themes)
@@ -151,6 +206,21 @@ var savedEditor = await new EditorSettingsService(dataDirectory).LoadAsync();
 Check(savedEditor.Bold && savedEditor.Italic && savedEditor.FontSize == 18 && !savedEditor.SoftGlow && savedEditor.GlowStrength == 42,
     "font style and unrelated editor settings survive reload");
 Check((await new TypographyService(dataDirectory).LoadAsync()).FontFamily == "Microsoft YaHei UI", "interface font persists independently");
+var savedTypography = await typography.LoadAsync();
+var editorBytes = await File.ReadAllBytesAsync(Path.Combine(dataDirectory, "editor.json"));
+foreach (var size in new[] { 11, 13, 18, 24 })
+{
+    var requested = savedTypography with
+    {
+        FontSize = size
+    };
+    await typography.SaveAsync(requested);
+    Check(await new TypographyService(dataDirectory).LoadAsync() == requested, $"restart restores {size}px and original interface family");
+}
+var editorAfterZoom = await File.ReadAllBytesAsync(Path.Combine(dataDirectory, "editor.json"));
+Check(editorBytes.SequenceEqual(editorAfterZoom),
+    "interface zoom preserves editor preferences byte-for-byte");
+await typography.SaveAsync(savedTypography);
 var savedMedia = await File.ReadAllBytesAsync(Path.Combine(dataDirectory, "appearance.json"));
 var savedAsset = await File.ReadAllBytesAsync(appearance.Resolve(background)!);
 Check(originalMedia.SequenceEqual(savedMedia) && originalAsset.SequenceEqual(savedAsset), "wallpaper settings and asset remain byte identical");

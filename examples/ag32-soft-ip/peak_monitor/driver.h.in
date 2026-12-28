@@ -1,0 +1,3 @@
+static inline int {{ip}}_SetLimit(uint32_t value) { return {{write:limit}}(value); }
+static inline int {{ip}}_SetMask(uint32_t value) { return {{write:mask}}(value); }
+static inline int {{ip}}_Count(uint32_t *value) { return {{read:hits}}(value); }

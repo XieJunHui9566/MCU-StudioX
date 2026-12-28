@@ -30,17 +30,8 @@ try
     {
         throw new StudioXException("PLUGIN_API", "解码入口需要明确的 API 1 清单。");
     }
-    var input = new StringBuilder();
-    var one = new char[1];
-    while (await Console.In.ReadAsync(one) > 0 && one[0] != '\n')
-    {
-        if (input.Length >= 100000)
-        {
-            throw new StudioXException("PLUGIN_INPUT_LIMIT", "协议输入过长。");
-        }
-        input.Append(one[0]);
-    }
-    request = JsonSerializer.Deserialize<DecoderRequest>(input.ToString(), JsonStore.Options);
+    var input = await PluginLineReader.ForDecoder(Console.In).ReadAsync();
+    request = JsonSerializer.Deserialize<DecoderRequest>(input.GetValueOrDefault().Span, JsonStore.Options);
     if (request is null || request.ProtocolVersion != 1 || string.IsNullOrEmpty(request.RequestId))
     {
         throw new StudioXException("PLUGIN_PROTOCOL", "协议请求无效。");

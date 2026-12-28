@@ -97,6 +97,29 @@ public sealed class HdlWaveformSurface : FrameworkElement
         get; private set;
     }
     internal IReadOnlyList<MeasurementCursor> MeasurementCursors => cursors;
+    internal HdlWaveValues.Radix Radix
+    {
+        get; private set;
+    }
+
+    internal void ChangeRadix(HdlWaveValues.Radix radix)
+    {
+        Radix = radix;
+        InvalidateVisual();
+        UpdateMeasurement();
+    }
+
+    internal void GoToTick(long tick, bool edge)
+    {
+        if (waveform is null || tick < 0 || tick > waveform.EndTick || ActiveCursor is not { } cursor)
+        {
+            return;
+        }
+        StopCursorDrag();
+        cursor.Position = new(tick, cursor.Position?.Row, edge);
+        UpdateMeasurement();
+    }
+
     internal bool SnapToEdges { get; set; } = true;
     internal bool HasCursors => cursors.Any(cursor => cursor.Position.HasValue);
     internal decimal CursorFraction => ActiveCursor?.Position is { Tick: var tick } && SpanTicks > 0 && IsInWindow(tick)
@@ -531,11 +554,16 @@ public sealed class HdlWaveformSurface : FrameworkElement
         DrawCursorLayer();
     }
 
-    private static string ValueAt(SignalRow row, long tick)
+    private string ValueAt(SignalRow row, long tick)
     {
         var trace = row.Trace;
         var index = trace.LastChangeAt(tick);
-        return index < 0 ? "x" : trace.ValueAt(index);
+        return index < 0 ? "x" : FormatValue(row, trace.ValueAt(index));
+    }
+
+    private string FormatValue(SignalRow row, string value)
+    {
+        return row.IsBus ? HdlWaveValues.Format(value, row.Signal.Width, Radix) : value;
     }
 
     internal static string FormatTime(decimal ns)
@@ -780,7 +808,7 @@ public sealed class HdlWaveformSurface : FrameworkElement
                 }
                 if (right - x > 22)
                 {
-                    DrawText(context, value, x + 5, y + 4, stroke.Pen.Brush, right - x - 7);
+                    DrawText(context, FormatValue(row, value), x + 5, y + 4, stroke.Pen.Brush, right - x - 7);
                 }
             }
             index++;

@@ -1,7 +1,9 @@
 namespace StudioX.Application.Editing;
 
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using StudioX.Foundation;
 
 /// <summary>保存和批量修改前记录文本；有限保留，恢复只生成编辑计划。</summary>
@@ -9,7 +11,38 @@ public sealed class LocalHistoryService(string dataDirectory)
 {
     private readonly string root = Path.Combine(dataDirectory, "local-history");
     private readonly SemaphoreSlim gate = new(1, 1);
-    private static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+    private const int MaximumHistoryBytes = 32 * 1024 * 1024;
+    private VerifiedEntry? lastVerified;
+
+    private sealed record VerifiedEntry(string File, string TextHash, byte[] FileHash);
+
+    private static string Hash(string text)
+    {
+        if (text.Length < 4096)
+        {
+            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+        }
+        // 按字符块编码，保证代理项跨块时的结果与整串 UTF-8 编码相同。
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer = ArrayPool<byte>.Shared.Rent(65536);
+        try
+        {
+            var encoder = Encoding.UTF8.GetEncoder();
+            var remaining = text.AsSpan();
+            while (!remaining.IsEmpty)
+            {
+                encoder.Convert(remaining, buffer, true, out var chars, out var bytes, out _);
+                hash.AppendData(buffer, 0, bytes);
+                remaining = remaining[chars..];
+            }
+            return Convert.ToHexString(hash.GetHashAndReset());
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+        }
+    }
+
     private string DirectoryFor(string project, string path)
     {
         _ = PathBoundary.Resolve(project, path);
@@ -25,10 +58,10 @@ public sealed class LocalHistoryService(string dataDirectory)
         await gate.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            Directory.CreateDirectory(directory);
-            var existing = Directory.EnumerateFiles(directory, "*.json").OrderDescending(StringComparer.Ordinal).ToArray();
+            var folder = Directory.CreateDirectory(directory);
+            var latest = folder.EnumerateFiles("*.json").MaxBy(file => file.Name, StringComparer.Ordinal);
             var hash = Hash(text);
-            if (existing.Length > 0 && (await JsonStore.ReadAsync<LocalHistoryEntry>(existing[0], token).ConfigureAwait(false)).Hash == hash)
+            if (latest is not null && await IsDuplicateAsync(latest.FullName, path, hash, text, token).ConfigureAwait(false))
             {
                 return;
             }
@@ -36,12 +69,12 @@ public sealed class LocalHistoryService(string dataDirectory)
             await JsonStore.WriteAsync(Path.Combine(directory, id + ".json"), new LocalHistoryEntry(id, path, DateTimeOffset.UtcNow, reason, hash, text), token).ConfigureAwait(false);
             long size = 0;
             var count = 0;
-            foreach (var item in Directory.EnumerateFiles(directory, "*.json").OrderDescending(StringComparer.Ordinal))
+            foreach (var item in folder.EnumerateFiles("*.json").OrderByDescending(file => file.Name, StringComparer.Ordinal))
             {
-                size += new FileInfo(item).Length;
-                if (++count > 50 || size > 32L * 1024 * 1024)
+                size += item.Length;
+                if (++count > 50 || size > MaximumHistoryBytes)
                 {
-                    File.Delete(item);
+                    item.Delete();
                 }
             }
         }
@@ -50,6 +83,36 @@ public sealed class LocalHistoryService(string dataDirectory)
             gate.Release();
         }
     }
+
+    private async Task<bool> IsDuplicateAsync(string file, string path, string hash, string text, CancellationToken token)
+    {
+        await using var input = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.Asynchronous);
+        if (input.Length > MaximumHistoryBytes)
+        {
+            throw new StudioXException("HISTORY_SIZE", "历史文件过大。");
+        }
+        // 只记录最近一次校验的指纹，不保留正文。即使长度与时间戳未变，也要重新核对磁盘内容。
+        if (lastVerified is { } previous && previous.File == file && previous.TextHash == hash)
+        {
+            var current = await SHA256.HashDataAsync(input, token).ConfigureAwait(false);
+            if (current.AsSpan().SequenceEqual(previous.FileHash))
+            {
+                return true;
+            }
+            input.Position = 0;
+        }
+        var entry = await JsonSerializer.DeserializeAsync<LocalHistoryEntry>(input, JsonStore.Options, token).ConfigureAwait(false)
+            ?? throw new StudioXException("JSON_EMPTY", $"文件没有有效内容：{file}");
+        // 最新记录的声明哈希与内容不一致时仍要保留本次快照。历史列表与恢复继续逐项报错。
+        if (entry.Hash != hash || !string.Equals(entry.Path, path, StringComparison.OrdinalIgnoreCase) || entry.Text != text)
+        {
+            return false;
+        }
+        input.Position = 0;
+        lastVerified = new(file, hash, await SHA256.HashDataAsync(input, token).ConfigureAwait(false));
+        return true;
+    }
+
     public async Task<IReadOnlyList<LocalHistoryEntry>> ListAsync(string project, string path, CancellationToken token = default)
     {
         var directory = DirectoryFor(project, path);
@@ -61,13 +124,13 @@ public sealed class LocalHistoryService(string dataDirectory)
             {
                 return result;
             }
-            foreach (var file in Directory.EnumerateFiles(directory, "*.json").OrderDescending(StringComparer.Ordinal).Take(50))
+            foreach (var file in new DirectoryInfo(directory).EnumerateFiles("*.json").OrderByDescending(item => item.Name, StringComparer.Ordinal).Take(50))
             {
-                if (new FileInfo(file).Length > 32L * 1024 * 1024)
+                if (file.Length > MaximumHistoryBytes)
                 {
                     throw new StudioXException("HISTORY_SIZE", "历史文件过大。");
                 }
-                var entry = await JsonStore.ReadAsync<LocalHistoryEntry>(file, token).ConfigureAwait(false);
+                var entry = await JsonStore.ReadAsync<LocalHistoryEntry>(file.FullName, token).ConfigureAwait(false);
                 if (!entry.Path.Equals(path, StringComparison.OrdinalIgnoreCase) || Hash(entry.Text) != entry.Hash)
                 {
                     throw new StudioXException("HISTORY_HASH", "本地历史内容校验失败，未应用。");

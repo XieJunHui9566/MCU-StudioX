@@ -1,0 +1,45 @@
+{
+  "formatVersion": 3,
+  "id": "pulse_counter",
+  "version": "2.0.0",
+  "title": "上升沿计数器",
+  "parameters": [
+    {
+      "name": "VALUE",
+      "label": "计数位宽",
+      "minimum": 1,
+      "maximum": 16,
+      "defaultValue": 8
+    }
+  ],
+  "inputs": [
+    {
+      "name": "din",
+      "width": 1
+    }
+  ],
+  "outputs": [
+    {
+      "name": "dout",
+      "width": 1
+    }
+  ],
+  "registers": [
+    {
+      "name": "counter",
+      "width": "VALUE",
+      "access": "RW",
+      "offset": 0,
+      "reset": 0,
+      "fields": []
+    }
+  ],
+  "resources": {
+    "lut": 10,
+    "m9k": 0,
+    "parameter": "VALUE",
+    "lutPerUnit": 3,
+    "m9kPerUnit": 0
+  },
+  "windowBytes": 4
+}

@@ -280,6 +280,19 @@ public sealed partial class ProjectService(Func<string, CancellationToken, Task>
     public static async Task<ProjectManifest> ReadAsync(string directory, CancellationToken cancellationToken = default)
     {
         var project = await JsonStore.ReadAsync<ProjectManifest>(Path.Combine(directory, ".studiox", "project.json"), cancellationToken);
+        return await ValidateProjectAsync(directory, project, cancellationToken);
+    }
+
+    /// <summary>健康检查只解析受限读取的同一份清单，避免检查后再次打开文件。</summary>
+    public static async Task<ProjectManifest> ReadForInspectionAsync(string directory, CancellationToken cancellationToken)
+    {
+        var path = PathBoundary.Resolve(directory, ".studiox/project.json");
+        var project = await JsonStore.ReadBoundedAsync<ProjectManifest>(path, 1024 * 1024, "HEALTH_FILE_SIZE", cancellationToken, "JSON_EMPTY");
+        return await ValidateProjectAsync(directory, project, cancellationToken);
+    }
+
+    private static async Task<ProjectManifest> ValidateProjectAsync(string directory, ProjectManifest project, CancellationToken cancellationToken)
+    {
         if (project.FormatVersion != 1)
         {
             throw new StudioXException("PROJECT_FORMAT", "不支持的工程格式。");

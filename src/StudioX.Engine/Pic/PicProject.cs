@@ -14,7 +14,14 @@ public static class PicProject
             throw new StudioXException("PROJECT_PIC", "PIC 工程身份或模式配置无效。");
         }
         ProjectName.Validate(project.Name);
-        var pack = await JsonStore.ReadAsync<PackManifest>(PathBoundary.Resolve(root, "device/manifest.json"), token);
+        // 工程检查先于组件解析，必须在首次解析器件包时执行相同的大小限制。
+        var pack = await JsonStore.ReadBoundedAsync<PackManifest>(PathBoundary.Resolve(root, "device/manifest.json"),
+            32 * 1024 * 1024, "PROJECT_PIC", token);
+        if (pack.Devices == null || pack.Devices.Any(item => item?.Templates == null || item.Templates.Any(template => template == null)))
+
+        {
+            throw new StudioXException("PROJECT_PIC", "PIC 器件或模板清单不完整。");
+        }
         var device = pack.Devices.SingleOrDefault(item => item.Id == project.DeviceId);
         if (pack.FormatVersion != 1 || pack.Id != project.PackId || pack.Version != project.PackVersion || device is null ||
             project.Pic != device.Pic || project.ToolsetId != device.ToolsetId || project.ToolsetVersion != device.ToolsetVersion ||

@@ -1,0 +1,182 @@
+{
+  "formatVersion": 3,
+  "id": "spi",
+  "version": "1.0.0",
+  "title": "自定义 SPI",
+  "binding": "Spi",
+  "parameters": [
+    {
+      "name": "BITS",
+      "label": "帧长",
+      "minimum": 1,
+      "maximum": 24,
+      "defaultValue": 9
+    },
+    {
+      "name": "MODE",
+      "label": "时钟模式",
+      "minimum": 0,
+      "maximum": 3,
+      "defaultValue": 0
+    },
+    {
+      "name": "LSB",
+      "label": "低位优先",
+      "minimum": 0,
+      "maximum": 1,
+      "defaultValue": 0
+    },
+    {
+      "name": "ACTIVE",
+      "label": "有效拍数",
+      "minimum": 4,
+      "maximum": 4095,
+      "defaultValue": 8
+    },
+    {
+      "name": "IDLE",
+      "label": "空闲拍数",
+      "minimum": 4,
+      "maximum": 4095,
+      "defaultValue": 12
+    },
+    {
+      "name": "LEAD",
+      "label": "前置拍数",
+      "minimum": 4,
+      "maximum": 4095,
+      "defaultValue": 16
+    },
+    {
+      "name": "TAIL",
+      "label": "保持拍数",
+      "minimum": 3,
+      "maximum": 4095,
+      "defaultValue": 10
+    },
+    {
+      "name": "INVERT",
+      "label": "反向片选",
+      "minimum": 0,
+      "maximum": 1,
+      "defaultValue": 0
+    }
+  ],
+  "inputs": [
+    {
+      "name": "miso",
+      "width": 1
+    }
+  ],
+  "outputs": [
+    {
+      "name": "mosi",
+      "width": 1
+    },
+    {
+      "name": "sck",
+      "width": 1
+    },
+    {
+      "name": "cs",
+      "width": 1
+    },
+    {
+      "name": "busy",
+      "width": 1
+    },
+    {
+      "name": "valid",
+      "width": 1
+    },
+    {
+      "name": "fault",
+      "width": 1
+    },
+    {
+      "name": "done",
+      "width": 1
+    }
+  ],
+  "windowBytes": 4,
+  "registers": [
+    {
+      "name": "data",
+      "width": 32,
+      "access": "RW",
+      "offset": 0,
+      "reset": 0,
+      "fields": [
+        {
+          "name": "data",
+          "lsb": 0,
+          "width": 24
+        },
+        {
+          "name": "selected",
+          "lsb": 24,
+          "width": 1
+        },
+        {
+          "name": "rejected",
+          "lsb": 25,
+          "width": 1
+        },
+        {
+          "name": "ready",
+          "lsb": 29,
+          "width": 1
+        },
+        {
+          "name": "valid",
+          "lsb": 30,
+          "width": 1
+        },
+        {
+          "name": "busy",
+          "lsb": 31,
+          "width": 1
+        }
+      ],
+      "writeFields": [
+        {
+          "name": "data",
+          "lsb": 0,
+          "width": 24
+        },
+        {
+          "name": "release",
+          "lsb": 27,
+          "width": 1
+        },
+        {
+          "name": "keep",
+          "lsb": 28,
+          "width": 1
+        },
+        {
+          "name": "clear",
+          "lsb": 29,
+          "width": 1
+        },
+        {
+          "name": "ack",
+          "lsb": 30,
+          "width": 1
+        },
+        {
+          "name": "start",
+          "lsb": 31,
+          "width": 1
+        }
+      ]
+    }
+  ],
+  "resources": {
+    "lut": 48,
+    "m9k": 0,
+    "parameter": "BITS",
+    "lutPerUnit": 3,
+    "m9kPerUnit": 0
+  }
+}

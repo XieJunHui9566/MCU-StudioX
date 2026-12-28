@@ -36,7 +36,8 @@ public sealed partial class FirmwareFaultService
                 resolved = (await tools.ResolveAsync(manifest.ToolsetId, manifest.ToolsetVersion, manifest.CompilerId, token)).ForEspressifTarget(sdk.Target);
             }
             await EspressifSdkIdentity.ValidateAsync(resolved, sdk, token);
-            var root = Path.Combine(Path.GetTempPath(), "MCU-StudioX", "faults", Guid.NewGuid().ToString("N"));
+            using var workspace = new ToolWorkspace();
+            var root = Path.Combine(workspace.DirectoryPath, "faults");
             Directory.CreateDirectory(root);
             Exception? decodingError = null;
             var diagnostic = "";
@@ -58,12 +59,12 @@ public sealed partial class FirmwareFaultService
                 environment["IDF_PATH"] = resolved.ResourceDirectory("idf");
                 environment["PYTHONHOME"] = resolved.ResourceDirectory("python-env");
                 environment["PYTHONUTF8"] = "1";
-                environment["TEMP"] = root;
-                environment["TMP"] = root;
-                environment["PYTHONPYCACHEPREFIX"] = Path.Combine(root, "python-cache");
                 var metadata = Path.Combine(root, "evidence.json");
                 var result = await runner.RunAsync(new(resolved.Tool("python"), ["-I", "-B", bridge, sdk.Target, type, dumpCopy, elfCopy, resolved.Tool("gdb"), metadata], root,
-                    TimeSpan.FromMinutes(2), environment, RemoveEnvironment: ToolsetEnvironment.AmbientVariables), token);
+                    TimeSpan.FromMinutes(2), environment, RemoveEnvironment: ToolsetEnvironment.AmbientVariables)
+                {
+                    WriteDirectories = [root]
+                }, token);
                 var output = result.StandardOutput + "\n" + result.StandardError;
                 diagnostic = output;
                 if (result.ExitCode != 0 || result.TimedOut || result.OutputTruncated || !File.Exists(metadata))

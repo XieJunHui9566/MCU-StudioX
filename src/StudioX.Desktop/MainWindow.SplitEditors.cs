@@ -9,10 +9,21 @@ using StudioX.Application.Editing;
 
 public partial class MainWindow
 {
+    private const double EditorGroupMinimumWidth = 360;
+    private const double EditorDividerSize = 5;
+    private const double SideBySideWidth = EditorGroupMinimumWidth * 2 + EditorDividerSize;
     private TabControl? secondaryTabs;
     private Grid? editorGroups;
+    private readonly GridSplitter editorDivider = new()
+    {
+        HorizontalAlignment = HorizontalAlignment.Stretch,
+        VerticalAlignment = VerticalAlignment.Stretch,
+        ResizeBehavior = GridResizeBehavior.PreviousAndNext
+    };
+    private bool stackedEditors;
     private readonly SafeTextEditor mirrorEditor = new() { ShowLineNumbers = true, IsReadOnly = true, Padding = new(12), HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     private EditorDocumentSession? mirroredSession;
+    private DispatcherOperation? restoreMirrorScroll;
     private double splitRatio = .5;
     private bool movingEditor;
     private EditorDocumentSession? dragCandidate;
@@ -38,17 +49,29 @@ public partial class MainWindow
         {
             Width = new(0)
         });
+        editorGroups.RowDefinitions.Add(new());
+        editorGroups.RowDefinitions.Add(new()
+        {
+            Height = new(0)
+        });
+        editorGroups.RowDefinitions.Add(new()
+        {
+            Height = new(0)
+        });
         editorGroups.Children.Add(WorkspaceTabs);
-        var splitter = new GridSplitter { HorizontalAlignment = HorizontalAlignment.Stretch, ResizeDirection = GridResizeDirection.Columns, ResizeBehavior = GridResizeBehavior.PreviousAndNext };
-        splitter.SetResourceReference(BackgroundProperty, "Border");
-        Grid.SetColumn(splitter, 1);
-        editorGroups.Children.Add(splitter);
+        editorDivider.SetResourceReference(BackgroundProperty, "Border");
+        editorDivider.Visibility = Visibility.Collapsed;
+        editorDivider.DragCompleted += (_, _) => SaveEditorRatio();
+        editorDivider.KeyUp += (_, _) => SaveEditorRatio();
+        editorGroups.Children.Add(editorDivider);
         secondaryTabs = new TabControl { Visibility = Visibility.Collapsed, AllowDrop = true };
         secondaryTabs.SetResourceReference(StyleProperty, "WorkspaceTabControl");
         Grid.SetColumn(secondaryTabs, 2);
         editorGroups.Children.Add(secondaryTabs);
         parent.Children.Add(editorGroups);
         InitializeBuildAssemblyPane(editorGroups);
+        buildAssemblyLayout!.SizeChanged += (_, _) => FitEditorGroups();
+        buildAssembly.SizeChanged += (_, _) => FitEditorGroups();
         secondaryTabs.SelectionChanged += WorkspaceTabs_SelectionChanged;
         mirrorEditor.SetResourceReference(BackgroundProperty, "EditorSurface");
         mirrorEditor.SetResourceReference(ForegroundProperty, "Text");
@@ -169,7 +192,6 @@ public partial class MainWindow
             movingEditor = false;
         }
         ShowDocument(session.Tab);
-        RefreshSplitMirror();
         QueueEditorCheckpoint();
     }
     private void MergeEditorGroups()
@@ -187,56 +209,161 @@ public partial class MainWindow
             return;
         }
         var show = secondaryTabs.Items.Count > 0;
+        if (show == (secondaryTabs.Visibility == Visibility.Visible))
+        {
+            return;
+        }
         secondaryTabs.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        editorGroups.ColumnDefinitions[0].Width = new(show ? splitRatio : 1, GridUnitType.Star);
-        editorGroups.ColumnDefinitions[1].Width = new(show ? 5 : 0);
-        editorGroups.ColumnDefinitions[2].Width = show ? new(1 - splitRatio, GridUnitType.Star) : new(0);
+        editorDivider.Visibility = secondaryTabs.Visibility;
+        FitEditorGroups(reset: true);
     }
+
+    // 两侧面板和汇编视图都会挤占文档区。按文档实际空间换向，不移动标签或重建编辑器。
+    private void FitEditorGroups(bool reset = false)
+    {
+        if (editorGroups is null || secondaryTabs is null || buildAssemblyLayout is null)
+        {
+            return;
+        }
+        var split = secondaryTabs.Visibility == Visibility.Visible;
+        // 必须看父级分给编辑器的宽度。子网格受两栏 MinWidth 影响，缩窗后可能已经被裁剪。
+        var stacked = split && buildAssemblyLayout.ColumnDefinitions[0].ActualWidth < SideBySideWidth;
+        var rows = editorGroups.RowDefinitions;
+        var cols = editorGroups.ColumnDefinitions;
+        if (reset || stacked != stackedEditors)
+        {
+            stackedEditors = stacked;
+            var sideBySide = split && !stacked;
+            Grid.SetColumn(editorDivider, stacked ? 0 : 1);
+            Grid.SetRow(editorDivider, stacked ? 1 : 0);
+            Grid.SetColumn(secondaryTabs, stacked ? 0 : 2);
+            Grid.SetRow(secondaryTabs, stacked ? 2 : 0);
+            editorDivider.ResizeDirection = stacked ? GridResizeDirection.Rows : GridResizeDirection.Columns;
+            cols[0].MinWidth = cols[2].MinWidth = sideBySide ? EditorGroupMinimumWidth : 0;
+            cols[0].Width = new(sideBySide ? splitRatio : 1, GridUnitType.Star);
+            cols[1].Width = new(sideBySide ? EditorDividerSize : 0);
+            cols[2].Width = sideBySide ? new(1 - splitRatio, GridUnitType.Star) : new(0);
+            rows[0].Height = new(1, GridUnitType.Star);
+            rows[1].Height = new(stacked ? EditorDividerSize : 0);
+            rows[2].Height = stacked ? new(1, GridUnitType.Star) : new(0);
+            FitWorkbenchPanes();
+        }
+        if (!stacked)
+        {
+            rows[0].MinHeight = rows[2].MinHeight = 0;
+            return;
+        }
+        // 活动组有命令栏和状态栏，极矮窗口中先为两组各留出可阅读的正文。
+        var available = Math.Max(0, buildAssemblyLayout.ActualHeight - EditorDividerSize);
+        var activeMin = Math.Min(190, Math.Floor(available * .62));
+        var otherMin = Math.Min(130, available - activeMin);
+        rows[0].MinHeight = activeEditor?.Group == 1 ? otherMin : activeMin;
+        rows[2].MinHeight = activeEditor?.Group == 1 ? activeMin : otherMin;
+    }
+
+    private void SaveEditorRatio()
+    {
+        if (stackedEditors || secondaryTabs?.Visibility != Visibility.Visible || editorGroups is null)
+        {
+            return;
+        }
+        var columns = editorGroups.ColumnDefinitions;
+        var total = columns[0].ActualWidth + columns[2].ActualWidth;
+        if (total > 0)
+        {
+            splitRatio = Math.Clamp(columns[0].ActualWidth / total, .2, .8);
+        }
+    }
+    private void DetachSplitMirror()
+    {
+        if (mirroredSession is not { } previous)
+        {
+            return;
+        }
+        // 在另一组的视图被卸下之前保存实际阅读位置。未完成首次布局时仍以会话记录为准。
+        if (restoreMirrorScroll is { Status: DispatcherOperationStatus.Pending })
+        {
+            restoreMirrorScroll.Abort();
+        }
+        else if (mirrorEditor.Document == previous.Buffer)
+        {
+            previous.VerticalOffset = mirrorEditor.VerticalOffset;
+            previous.HorizontalOffset = mirrorEditor.HorizontalOffset;
+        }
+        restoreMirrorScroll = null;
+        mirroredSession = null;
+        if (ReferenceEquals(previous.Tab.Content, mirrorEditor))
+        {
+            previous.Tab.Content = null;
+        }
+        mirrorFolding!.SetDocument(null);
+    }
+
     private void RefreshSplitMirror()
     {
         if (secondaryTabs is null || movingEditor)
         {
             return;
         }
-        foreach (var session in editorDocuments.Where(s => ReferenceEquals(s.Tab.Content, mirrorEditor)))
-        {
-            session.Tab.Content = null;
-        }
-        mirroredSession = null;
-        RefreshInactiveCode();
         var other = activeEditor?.Group == 1 ? WorkspaceTabs : secondaryTabs;
-        if (other.SelectedItem is not TabItem { Tag: EditorDocumentSession candidate } || candidate == activeEditor)
+        var candidate = (other.SelectedItem as TabItem)?.Tag as EditorDocumentSession;
+        if (candidate == activeEditor)
         {
+            candidate = null;
+        }
+        if (candidate == mirroredSession)
+        {
+            return;
+        }
+        DetachSplitMirror();
+        if (candidate is null)
+        {
+            RefreshInactiveCode();
             return;
         }
         mirroredSession = candidate;
         mirrorFolding!.SetDocument(candidate);
-        mirrorEditor.FontFamily = SourceEditor.FontFamily;
-        mirrorEditor.FontSize = SourceEditor.FontSize;
-        var color = (Color)ColorConverter.ConvertFromString(currentTheme.Colors["Background"]);
-        var language = CodeLanguage.ForFile(candidate.Source.RelativePath);
-        EditorLigatures.Apply(mirrorEditor, language);
-        mirrorEditor.SyntaxHighlighting = CodeLanguage.Get(language, color.R + color.G + color.B < 420);
+        ApplyMirrorAppearance();
         RefreshInactiveCode();
         candidate.Tab.Content = mirrorEditor;
         mirrorEditor.CaretOffset = Math.Clamp(candidate.CaretOffset, 0, candidate.Buffer.TextLength);
-        _ = Dispatcher.BeginInvoke(() =>
+        restoreMirrorScroll = Dispatcher.BeginInvoke(() =>
         {
             if (mirroredSession == candidate)
             {
                 mirrorEditor.ScrollToVerticalOffset(candidate.VerticalOffset);
+                mirrorEditor.ScrollToHorizontalOffset(candidate.HorizontalOffset);
             }
         }, DispatcherPriority.Loaded);
     }
+
+    private void ApplyMirrorAppearance()
+    {
+        if (mirroredSession is not { } candidate)
+        {
+            return;
+        }
+        mirrorEditor.FontFamily = SourceEditor.FontFamily;
+        mirrorEditor.FontSize = SourceEditor.FontSize;
+        mirrorEditor.FontWeight = SourceEditor.FontWeight;
+        mirrorEditor.FontStyle = SourceEditor.FontStyle;
+        var language = CodeLanguage.ForFile(candidate.Source.RelativePath);
+        EditorLigatures.Apply(mirrorEditor, language);
+        try
+        {
+            mirrorEditor.SyntaxHighlighting = CodeLanguage.Get(language, darkEditor);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            mirrorEditor.SyntaxHighlighting = null;
+            ReportHighlightingFailure(language, ex);
+        }
+    }
     private WorkbenchLayout CaptureWorkbenchLayout()
     {
-        if (secondaryTabs?.Items.Count > 0 && editorGroups is not null)
-        {
-            splitRatio = editorGroups.ColumnDefinitions[0].ActualWidth / Math.Max(1, editorGroups.ColumnDefinitions[0].ActualWidth + editorGroups.ColumnDefinitions[2].ActualWidth);
-        }
         return new(WindowState == WindowState.Normal ? ActualWidth : RestoreBounds.Width, WindowState == WindowState.Normal ? ActualHeight : RestoreBounds.Height,
-            WindowState == WindowState.Maximized, ProjectPanel.Visibility == Visibility.Visible ? ProjectColumn.ActualWidth : savedProjectWidth,
-            BottomPanel.Visibility == Visibility.Visible ? BottomRow.ActualHeight : savedBottomHeight, splitRatio,
+            WindowState == WindowState.Maximized, ProjectPanel.Visibility == Visibility.Visible ? ProjectColumn.Width.Value : savedProjectWidth,
+            BottomPanel.Visibility == Visibility.Visible ? BottomRow.Height.Value : savedBottomHeight, splitRatio,
             ProjectPanel.Visibility == Visibility.Visible, BottomPanel.Visibility == Visibility.Visible, outlinePreferred);
     }
     private async Task LoadWorkbenchLayoutAsync()
@@ -258,5 +385,6 @@ public partial class MainWindow
         ProjectSplitterColumn.Width = new(layout.ProjectVisible ? 4 : 0);
         BottomPanel.Visibility = layout.BottomVisible ? Visibility.Visible : Visibility.Collapsed;
         BottomRow.Height = new(layout.BottomVisible ? layout.BottomHeight : 0);
+        FitWorkbenchPanes();
     }
 }

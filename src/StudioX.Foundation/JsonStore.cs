@@ -21,7 +21,18 @@ public static class JsonStore
             ?? throw new StudioXException("JSON_EMPTY", $"文件没有有效内容：{path}");
     }
 
-    public static async Task WriteAsync<T>(string path, T value, CancellationToken cancellationToken = default)
+    public static async Task<T> ReadBoundedAsync<T>(string path, long limit, string errorCode, CancellationToken token, string? emptyCode = null)
+    {
+        var bytes = await BoundedFile.ReadAllBytesAsync(path, limit, errorCode, token).ConfigureAwait(false);
+        var offset = bytes is [0xef, 0xbb, 0xbf, ..] ? 3 : 0;
+        return JsonSerializer.Deserialize<T>(bytes.AsSpan(offset), Options)
+            ?? throw new StudioXException(emptyCode ?? errorCode, $"文件没有有效内容：{path}");
+    }
+
+    public static Task WriteAsync<T>(string path, T value, CancellationToken cancellationToken = default)
+        => WriteAsync(path, value, cancellationToken, Options);
+
+    public static async Task WriteAsync<T>(string path, T value, CancellationToken cancellationToken, JsonSerializerOptions options)
     {
         var fullPath = Path.GetFullPath(path);
         Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
@@ -30,7 +41,7 @@ public static class JsonStore
         {
             await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                await JsonSerializer.SerializeAsync(stream, value, Options, cancellationToken);
+                await JsonSerializer.SerializeAsync(stream, value, options, cancellationToken);
             }
             File.Move(temporary, fullPath, overwrite: true);
         }

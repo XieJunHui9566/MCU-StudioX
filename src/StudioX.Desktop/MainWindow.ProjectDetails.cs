@@ -34,6 +34,11 @@ public partial class MainWindow
     private void SetProjectDetailsMode(ProjectManifest? project)
     {
         currentProjectManifest = project;
+        OpenCubeMxButton.Visibility = project?.Kind == ProjectKind.CubeMx ? Visibility.Visible : Visibility.Collapsed;
+        OpenCubeMxButton.ToolTip = project?.CubeMx is { } cube
+            ? $"用 STM32CubeMX 打开 {cube.IocFile}。如需重新生成，请先备份并启用 Keep User Code。"
+            : null;
+        FitToolbar();
         BuildAssemblyMenu.IsEnabled = BuildAssemblyButton.IsEnabled = BuildAssemblyService.Supports(project);
         InvalidateBuildAssembly("成功编译后显示当前固件对应的汇编。");
         ShowBuildAssembly(false);

@@ -1,5 +1,6 @@
 namespace StudioX.Desktop;
 
+using StudioX.Application;
 using StudioX.Application.CodeIntelligence;
 using StudioX.Engine;
 using StudioX.Foundation;
@@ -11,6 +12,7 @@ public partial class MainWindow
     private void InitializeAg32PinPlanning()
     {
         var bottomButton = Ag32PinMapping.Planner.BottomPaneButton;
+        Ag32PinMapping.InterconnectButton.Click += OpenAg32Interconnect_Click;
         Ag32PinMapping.Planner.CallbackRequested += OpenAg32Callback_Click;
         bottomButton.Click += ToggleBottom_Click;
         void UpdateBottomButton() => bottomButton.Content = BottomPanel.Visibility == System.Windows.Visibility.Visible ? "收起底栏" : "展开底栏";
@@ -24,6 +26,101 @@ public partial class MainWindow
         Ag32PinMapping.ExportConfigurationRequested += ExportAg32Configuration_Click;
         Ag32PinMapping.ImportConfigurationFileRequested += ImportAg32ConfigurationFile_Click;
         Ag32PinMapping.ImportConfigurationProjectRequested += ImportAg32ConfigurationProject_Click;
+    }
+
+    private async void OpenAg32Interconnect_Click(object sender, System.Windows.RoutedEventArgs e) => await ShowAg32InterconnectAsync();
+
+    internal Task ShowAg32InterconnectAsync() => RunAsync(async token =>
+    {
+        var root = RequireProject();
+        if (currentProjectManifest is not { Logic: not null } project || projectDirectory != ag32PinPlanProject)
+        {
+            return;
+        }
+        if (InterconnectDocument != null)
+        {
+            ShowDocument(Ag32InterconnectTab);
+            return;
+        }
+        var main = Ag32SystemSupport.FindMain(root, project);
+        if (Ag32PinMapping.Planner.HasChanges || editorDocuments.Any(d => d.IsDirty &&
+            (d.Source.RelativePath.Equals(main, StringComparison.OrdinalIgnoreCase) ||
+             d.Source.RelativePath.Equals("logic/pins.ve", StringComparison.OrdinalIgnoreCase) ||
+             VerilogAssistanceService.Supports(d.Source.RelativePath))))
+
+        {
+            throw new StudioXException("AG32_INTERCONNECT", "请先保存引脚分配、入口程序、VE 与 Verilog 草稿，再打开片内互联。");
+        }
+        await LoadInterconnectDocumentAsync(root, project, token);
+    });
+
+    private async Task LoadInterconnectDocumentAsync(string root, ProjectManifest project, CancellationToken token,
+        Ag32InterconnectView? replacing = null)
+    {
+        var snapshot = await services.Ag32PinPlanning.ReadAsync(root, token);
+        var locations = await Ag32InterconnectSources.ReadAsync(root, project, services.Files, token);
+        token.ThrowIfCancellationRequested();
+        if (projectDirectory != root || closing || InterconnectDocument != replacing)
+        {
+            return;
+        }
+        // 打开文档的操作到此结束。稍后的写入重新取得工程操作令牌，不能复用已经释放的令牌。
+        Ag32InterconnectView? editor = null;
+        editor = new Ag32InterconnectView(snapshot, ApplyAsync, locations)
+        {
+            IpLibrary = services.Ag32PinPlanning.IpLibrary,
+            SelfTest = (ip, design) => services.Ag32PinPlanning.SelfTestAsync(root, ip, design, CancellationToken.None),
+            CheckPackage = (package, design, progress, cancel) =>
+                services.Ag32PinPlanning.CheckPackageAsync(root, package, progress, cancel, design)
+        };
+        editor.SourceRequested += async target => await RunAsync(ct => OpenInterconnectSourceAsync(root, target, ct));
+        if (replacing?.IpTab.IsSelected == true && editor.IpTab.IsEnabled)
+        {
+            editor.IpTab.IsSelected = true;
+        }
+        ShowInterconnectDocument(editor, activate: replacing == null);
+
+        Task ApplyAsync(Ag32InterconnectLink[] links, Ag32SoftIp[]? ips) => RunAsync(async ct =>
+        {
+            if (editor == null || projectDirectory != root || InterconnectDocument != editor)
+            {
+                return;
+            }
+            try
+            {
+                EnsureNoActiveDebug();
+                await SaveAg32PinPlanAsync(root, ct, previewSnapshot: snapshot, links: links, ips: ips);
+                await LoadInterconnectDocumentAsync(root, project, ct, editor);
+            }
+            catch (Exception error)
+            {
+                editor.ShowApplyError(error.Message);
+                throw;
+            }
+        });
+    }
+
+    private async Task OpenInterconnectSourceAsync(string root, Ag32SignalLocation target, CancellationToken token)
+    {
+        if (projectDirectory != root)
+        {
+            return;
+        }
+        await OpenSourceAsync(target.Path, token);
+        if (activeEditor?.Source.RelativePath != target.Path || target.Line > SourceEditor.Document.LineCount)
+        {
+            return;
+        }
+        var line = SourceEditor.Document.GetLineByNumber(target.Line);
+        if (SourceEditor.Document.GetText(line) != target.Code)
+
+        {
+            throw new StudioXException("AG32_INTERCONNECT", "源码已变化，请重新读取信号路径。");
+        }
+        SourceEditor.CaretOffset = line.Offset;
+        SourceEditor.ScrollToLine(target.Line);
+        SourceEditor.Select(line.Offset, line.Length);
+        SourceEditor.Focus();
     }
 
     private async void OpenAg32PlannerVerilog_Click(object? sender, EventArgs e) => await RunAsync(async token =>
@@ -149,7 +246,8 @@ public partial class MainWindow
     }
 
     private async Task SaveAg32PinPlanAsync(string root, CancellationToken token, Ag32PinPlanValues? imported = null,
-        Ag32PinPlanSnapshot? previewSnapshot = null)
+        Ag32PinPlanSnapshot? previewSnapshot = null, Ag32InterconnectLink[]? links = null, Ag32SoftIp[]? ips = null,
+        bool leavingProject = false)
     {
         var view = Ag32PinMapping.Planner;
         var snapshot = previewSnapshot ?? view.Snapshot;
@@ -159,6 +257,16 @@ public partial class MainWindow
         }
         try
         {
+            if (previewSnapshot != null && view.HasChanges)
+
+            {
+                throw new StudioXException("AG32_PIN_PLAN_DIRTY", "引脚映射有未保存的修改，请先处理引脚草稿，再应用当前配置。");
+            }
+            if (!leavingProject && links == null && InterconnectDocument is { HasDraft: true } or { Busy: true })
+
+            {
+                throw new StudioXException("AG32_INTERCONNECT", "片内互联有未完成的操作或草稿，请先处理后再修改引脚配置。");
+            }
             if (FindEditor(snapshot.SourcePath)?.IsDirty == true)
             {
                 throw new StudioXException("AG32_PIN_PLAN_DIRTY", "VE 编辑器有未保存内容；请先保存编辑器，并重新读取图形配置，避免覆盖文本修改。");
@@ -169,18 +277,29 @@ public partial class MainWindow
             {
                 throw new StudioXException("AG32_VERILOG_DRAFT", "Verilog 有未保存修改。请先保存源码并重新读取顶层端口。");
             }
-            var values = imported ?? ReadAg32PinPlanValues();
+            var values = links is null ? imported ?? ReadAg32PinPlanValues() : Ag32PinPlanValues.FromSnapshot(snapshot);
             if (currentProjectManifest is { } manifest && Ag32SystemSupport.FindMain(root, manifest) is { } entryPath
                 && FindEditor(entryPath) is { IsDirty: true } entry)
 
             {
                 await SaveEditorAsync(root, entry, token);
             }
-            var result = await services.Ag32PinPlanning.ApplyAsync(root, snapshot,
-                values.Pins, values.Clocks, values.Analog, values.Uarts, values.Buses, values.Timers, values.System, token);
+            var result = links is not null
+                ? await services.Ag32PinPlanning.ApplyInterconnectAsync(root, snapshot, links, token, ips)
+                : await services.Ag32PinPlanning.ApplyAsync(root, snapshot,
+                    values.Pins, values.Clocks, values.Analog, values.Uarts, values.Buses, values.Timers, values.System, token);
             if (projectDirectory != root)
             {
                 return;
+            }
+            // 引脚、端口或时钟变化后，旧预览不能再作为新修改的起点。
+            if (!leavingProject && links == null)
+            {
+                CloseAg32Tab(Ag32InterconnectTab);
+            }
+            if (imported == null)
+            {
+                CloseAg32Tab(Ag32ImportTab);
             }
             foreach (var (from, to) in result.MovedFiles)
 

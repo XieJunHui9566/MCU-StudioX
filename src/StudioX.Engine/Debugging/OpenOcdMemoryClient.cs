@@ -11,6 +11,7 @@ public sealed class OpenOcdMemoryClient : IAsyncDisposable
 {
     private readonly TcpClient client = new();
     private readonly SemaphoreSlim gate = new(1, 1);
+    private readonly byte[] response = new byte[8192 + 1];
     private bool broken;
 
     public async Task ConnectAsync(int port, CancellationToken token) =>
@@ -36,25 +37,27 @@ public sealed class OpenOcdMemoryClient : IAsyncDisposable
             var command = FormattableString.Invariant($"if {{[catch {{unset -nocomplain studiox_plot_bytes; $studiox_plot_target mem2array studiox_plot_bytes 8 0x{address:x8} {count}; set studiox_plot_result {{}}; for {{set i 0}} {{$i < {count}}} {{incr i}} {{lappend studiox_plot_result $studiox_plot_bytes($i)}}; set studiox_plot_result}} studiox_plot_reply]}} {{format {{ERR %s}} $studiox_plot_reply}} else {{format {{OK %s}} $studiox_plot_reply}}\x1a");
             var stream = client.GetStream();
             await stream.WriteAsync(Encoding.UTF8.GetBytes(command), timeout.Token);
-            var response = new List<byte>();
-            var one = new byte[1];
-            while (true)
+            // 单通道只允许一个未完成请求，额外留出一个字节接收最大长度响应的结束符。
+            var offset = 0;
+            while (offset < response.Length)
             {
-                if (await stream.ReadAsync(one, timeout.Token) == 0)
+                var read = await stream.ReadAsync(response.AsMemory(offset), timeout.Token).ConfigureAwait(false);
+                if (read == 0)
                 {
                     throw new IOException("OpenOCD Tcl 连接中断。");
                 }
-                if (one[0] == 0x1a)
+                var end = response.AsSpan(offset, read).IndexOf((byte)0x1a);
+                if (end >= 0)
                 {
-                    break;
+                    if (end != read - 1)
+                    {
+                        throw new IOException("OpenOCD Tcl 响应后存在未请求的数据，采样通道已关闭。");
+                    }
+                    return ParseResponse(Encoding.UTF8.GetString(response, 0, offset + end), count);
                 }
-                if (response.Count >= 8192)
-                {
-                    throw new IOException("OpenOCD Tcl 响应超过限制。");
-                }
-                response.Add(one[0]);
+                offset += read;
             }
-            return ParseResponse(Encoding.UTF8.GetString(response.ToArray()), count);
+            throw new IOException("OpenOCD Tcl 响应超过限制。");
         }
         catch (Exception ex) when (ex is IOException or OperationCanceledException or SocketException)
         {
@@ -75,17 +78,39 @@ public sealed class OpenOcdMemoryClient : IAsyncDisposable
         {
             throw new StudioXException("OPENOCD_PLOT_READ", "OpenOCD 内存读取失败；当前目标可能不支持运行中读取。\n" + response);
         }
-        var parts = response[3..].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length != count)
+        var text = response.AsSpan(3);
+        if ((uint)count > (uint)text.Length)
         {
             throw new IOException("OpenOCD 返回字节数不匹配：" + response);
         }
-        return parts.Select(part =>
+        var bytes = new byte[count];
+        var index = 0;
+        var cursor = 0;
+        while (cursor < text.Length)
         {
-            var hex = part.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
-            return byte.TryParse(hex ? part[2..] : part, hex ? NumberStyles.AllowHexSpecifier : NumberStyles.None,
-                CultureInfo.InvariantCulture, out var value) ? value : throw new IOException("OpenOCD 返回非法字节：" + response);
-        }).ToArray();
+            if (char.IsWhiteSpace(text[cursor]))
+            {
+                cursor++;
+                continue;
+            }
+            if (index == count)
+            {
+                throw new IOException("OpenOCD 返回字节数不匹配：" + response);
+            }
+            var start = cursor++;
+            while (cursor < text.Length && !char.IsWhiteSpace(text[cursor]))
+            {
+                cursor++;
+            }
+            var part = text[start..cursor];
+            var hex = part.Length >= 2 && part[0] == '0' && part[1] is 'x' or 'X';
+            if (!byte.TryParse(hex ? part[2..] : part, hex ? NumberStyles.AllowHexSpecifier : NumberStyles.None,
+                CultureInfo.InvariantCulture, out bytes[index++]))
+            {
+                throw new IOException("OpenOCD 返回非法字节：" + response);
+            }
+        }
+        return index == count ? bytes : throw new IOException("OpenOCD 返回字节数不匹配：" + response);
     }
 
     public ValueTask DisposeAsync()

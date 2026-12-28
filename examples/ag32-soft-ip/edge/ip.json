@@ -1,0 +1,45 @@
+{
+  "formatVersion": 3,
+  "id": "edge",
+  "version": "1.0.0",
+  "title": "边沿捕获",
+  "binding": "Edge",
+  "parameters": [
+    {
+      "name": "MODE",
+      "label": "触发模式",
+      "minimum": 1,
+      "maximum": 3,
+      "defaultValue": 1
+    }
+  ],
+  "inputs": [
+    {
+      "name": "din",
+      "width": 1
+    },
+    {
+      "name": "clear",
+      "width": 1
+    }
+  ],
+  "outputs": [
+    {
+      "name": "pulse",
+      "width": 1
+    },
+    {
+      "name": "pending",
+      "width": 1
+    }
+  ],
+  "windowBytes": 0,
+  "registers": [],
+  "resources": {
+    "lut": 6,
+    "m9k": 0,
+    "parameter": null,
+    "lutPerUnit": 0,
+    "m9kPerUnit": 0
+  }
+}

@@ -1,6 +1,7 @@
 namespace StudioX.Engine.Debugging;
 
 using System.Text;
+using System.Text.Unicode;
 
 public sealed record MiRecord(int? Token, char Kind, string Class, MiValue Data)
 {
@@ -24,15 +25,27 @@ public sealed record MiRecord(int? Token, char Kind, string Class, MiValue Data)
     }
     public static string DecodeWindowsFilePath(string path, string workingDirectory)
     {
-        if (!OperatingSystem.IsWindows() || !path.Any(c => c >= 128) || path.Any(c => c > 255) || Exists(path))
+        if (!OperatingSystem.IsWindows() || Ascii.IsValid(path) || Exists(path))
         {
             return path;
         }
         // 旧版 GDB 把 Windows 源码路径的原始字节写成 MI 八进制转义。
-        // MI 读取器保留字节值，只在解码后确实找到源码时替换路径。
+        // 本地代码页字节偶尔也是合法 UTF-8，两种还原方式都只在确实找到文件时生效。
         var encoding = CodePagesEncodingProvider.Instance.GetEncoding(0);
-        var decoded = encoding?.GetString(Encoding.Latin1.GetBytes(path));
-        return decoded is not null && Exists(decoded) ? decoded : path;
+        if (encoding is null)
+        {
+            return path;
+        }
+        if (path.All(c => c <= byte.MaxValue))
+        {
+            var raw = encoding.GetString(Encoding.Latin1.GetBytes(path));
+            if (Exists(raw))
+            {
+                return raw;
+            }
+        }
+        var decoded = encoding.GetString(Encoding.UTF8.GetBytes(path));
+        return Exists(decoded) ? decoded : path;
 
         bool Exists(string file) => File.Exists(Path.Combine(workingDirectory, file));
     }
@@ -98,7 +111,20 @@ public sealed record MiRecord(int? Token, char Kind, string Class, MiValue Data)
             {
                 throw new FormatException("Missing GDB/MI assignment.");
             }
-            return new(key, Value(depth));
+            var start = index;
+            var value = Value(depth);
+            // ARM GCC 把源码路径按 UTF-8 写入 DWARF，GDB/MI 逐字节转义为八进制。
+            // 仅还原由转义产生的非 ASCII 路径，保留原生 Unicode 和旧 GDB 的本地代码页字节。
+            if (key is "file" or "fullname" && value.Text is { } path && !Ascii.IsValid(path) &&
+                Ascii.IsValid(source.AsSpan(start, index - start)) && path.All(c => c <= byte.MaxValue))
+            {
+                var bytes = Encoding.Latin1.GetBytes(path);
+                if (Utf8.IsValid(bytes))
+                {
+                    value = MiValue.Scalar(Encoding.UTF8.GetString(bytes));
+                }
+            }
+            return new(key, value);
         }
         private MiValue Value(int depth)
         {

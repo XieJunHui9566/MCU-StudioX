@@ -99,12 +99,19 @@ public partial class MainWindow
         {
             throw new StudioXException("AG32_CONFIG_DIRTY", "当前引脚分配有未保存的图形草稿。请先保存并生成，或重新读取以放弃草稿，再导入配置。");
         }
-        var dialog = new Ag32ConfigurationPreviewWindow(currentProjectManifest!.Name, snapshot, configuration) { Owner = this };
-        if (dialog.ShowDialog() == true && dialog.Plan is { } plan)
+        var preview = new Ag32ConfigurationPreviewView(currentProjectManifest!.Name, snapshot, configuration);
+        preview.ApplyRequested += async plan => await RunAsync(async applyToken =>
         {
-            await SaveAg32PinPlanAsync(root, token, plan, snapshot);
+            EnsureNoActiveDebug();
+            if (Ag32ImportTab.Content != preview || projectDirectory != root)
+            {
+                return;
+            }
+            await SaveAg32PinPlanAsync(root, applyToken, plan, snapshot);
+            CloseAg32Tab(Ag32ImportTab);
             Status.Text = "已导入 " + configuration.ProjectName + " 的 AG32 外设配置并生成初始化代码。";
-        }
+        });
+        ShowAg32Import(preview);
     }
 
     private Ag32PinPlanSnapshot RequireAg32ConfigurationSnapshot(string root)

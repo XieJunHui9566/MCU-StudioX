@@ -83,13 +83,7 @@ public partial class MainWindow
         {
         }, DispatcherPriority.Render);
         Render(this, Path.Combine(directory, "user-cmake.png"));
-        var settings = new AppearanceWindow(services, currentTheme, backgroundSettings, editorSettings,
-            (theme, background, editor) =>
-            {
-                ApplyTheme(theme);
-                ApplyBackground(background);
-                ApplyEditorSettings(editor);
-            })
+        var settings = new AppearanceWindow(services, CurrentStyle, backgroundSettings, PreviewAppearance)
         {
             Owner = this,
             ShowActivated = false,
@@ -122,12 +116,7 @@ public partial class MainWindow
             Render(this, Path.Combine(directory, theme.Id + ".png"));
         }
         ApplyTheme(ThemeService.Dark);
-        var settings = new AppearanceWindow(services, currentTheme, backgroundSettings, editorSettings, (theme, background, editor) =>
-        {
-            ApplyTheme(theme);
-            ApplyBackground(background);
-            ApplyEditorSettings(editor);
-        })
+        var settings = new AppearanceWindow(services, CurrentStyle, backgroundSettings, PreviewAppearance)
         {
             Owner = this,
             ShowActivated = false,

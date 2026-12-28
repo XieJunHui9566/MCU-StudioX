@@ -1,6 +1,5 @@
 namespace StudioX.Application.CodeIntelligence;
 
-using System.Text.Json;
 using StudioX.Foundation;
 
 public sealed partial class CodeIntelligenceService
@@ -76,68 +75,54 @@ public sealed partial class CodeIntelligenceService
         return length;
     }
 
-    private async Task<Dictionary<string, object>> CreateImportedDatabaseAsync(string cache, CancellationToken token)
+    private void AddImportedCommand(string directory, string path, string[] original, EspressifAnalysisProfile? profile)
     {
-        var database = Path.Combine(projectRoot, ".build", "compile_commands.json");
-        if (!File.Exists(database))
+        if (profile != null)
         {
-            throw new StudioXException("LANGUAGE_DATABASE_MISSING", "请先配置或编译 CMake 工程，以生成准确的代码提示参数。");
+            var arguments = profile.Translate(original, directory, path, Path.Combine(runtimeDirectory, "languages", "clangd", "bin", "clang.exe"));
+            importedCommands.TryAdd(path, new(directory, path, arguments));
+            return;
         }
-        var responses = new CompilationResponseFiles();
-        await using var stream = File.OpenRead(database);
-        using var json = await JsonDocument.ParseAsync(stream, cancellationToken: token).ConfigureAwait(false);
-        foreach (var entry in json.RootElement.EnumerateArray())
+        var args = new List<string> { Path.Combine(runtimeDirectory, "languages/clangd/bin/clang.exe") };
+        for (var i = 1; i < original.Length; i++)
         {
-            token.ThrowIfCancellationRequested();
-            var directory = Path.GetFullPath(entry.GetProperty("directory").GetString()!, projectRoot);
-            var path = Path.GetFullPath(entry.GetProperty("file").GetString()!, directory);
-            if (Path.GetExtension(path).ToLowerInvariant() is not (".c" or ".cpp" or ".cc" or ".cxx"))
+            var argument = original[i];
+            if (argument is "-o" or "-MF" or "-MT" or "-MQ")
+            {
+                i++;
+                continue;
+            }
+            if (argument is "-c" or "-MD" or "-MMD" or "-MP" or "-fstack-usage" or "-fcyclomatic-complexity" or "-fno-tree-loop-distribute-patterns" ||
+                argument.StartsWith("--specs=", StringComparison.Ordinal))
             {
                 continue;
             }
-            var original = entry.TryGetProperty("arguments", out var values) ? values.EnumerateArray().Select(value => value.GetString()!).ToArray()
-                : SplitCMakeCommand(entry.GetProperty("command").GetString()!);
-            original = responses.Expand(original, directory);
-            var args = new List<string> { Path.Combine(runtimeDirectory, "languages/clangd/bin/clang.exe") };
-            for (var i = 1; i < original.Length; i++)
+            if (zephyrAnalysis && (argument is "-fno-printf-return-value" or "-fno-reorder-functions" or "-fno-defer-pop" or "-mfp16-format=ieee" ||
+                argument.StartsWith("--param=", StringComparison.Ordinal) || argument.StartsWith("-specs=", StringComparison.Ordinal)))
             {
-                var argument = original[i];
-                if (argument is "-o" or "-MF" or "-MT" or "-MQ")
-                {
-                    i++;
-                    continue;
-                }
-                if (argument is "-c" or "-MD" or "-MMD" or "-MP" or "-fstack-usage" or "-fcyclomatic-complexity" or "-fno-tree-loop-distribute-patterns" ||
-                    argument.StartsWith("--specs=", StringComparison.Ordinal))
-                {
-                    continue;
-                }
-                if (zephyrAnalysis && (argument is "-fno-printf-return-value" or "-fno-reorder-functions" or "-fno-defer-pop" or "-mfp16-format=ieee" ||
-                    argument.StartsWith("--param=", StringComparison.Ordinal) || argument.StartsWith("-specs=", StringComparison.Ordinal)))
-                {
-                    // GCC 的优化开关和 specs 不属于语言语义；Zephyr 宏、ABI 与实际包含目录继续保留。
-                    continue;
-                }
-                if (!argument.StartsWith('-') && Path.GetFullPath(argument, directory).Equals(path, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-                // 与器件模板的语言兼容规则一致；厂商 XW 扩展仅在实际 GCC 构建中保留。
-                args.Add(argument == "-march=rv32imac_xw" ? "-march=rv32imac_zicsr" : argument);
+                // GCC 的优化开关和 specs 不属于语言语义；Zephyr 宏、ABI 与实际包含目录继续保留。
+                continue;
             }
-            args.AddRange(flags);
-            args.Add(path);
-            importedCommands.TryAdd(path, new(directory, path, args.ToArray()));
+            if (!argument.StartsWith('-') && Path.GetFullPath(argument, directory).Equals(path, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            // 与器件模板的语言兼容规则一致；厂商 XW 扩展仅在实际 GCC 构建中保留。
+            args.Add(argument == "-march=rv32imac_xw" ? "-march=rv32imac_zicsr" : argument);
         }
+        args.AddRange(flags);
+        args.Add(path);
+        importedCommands.TryAdd(path, new(directory, path, args.ToArray()));
+    }
+
+    private async Task<Dictionary<string, object>> CreateImportedDatabaseAsync(string cache, CancellationToken token)
+    {
         if (importedCommands.Count == 0)
+
         {
             throw new StudioXException("LANGUAGE_DATABASE_EMPTY", "编译数据库没有 C/C++ 源文件。");
         }
-        if (!responses.Unchanged)
-        {
-            throw new StudioXException("LANGUAGE_INPUTS_CHANGED", "CMake 响应文件在加载期间变化，请稍后重试；未发布旧配置的诊断。");
-        }
-        await JsonStore.WriteAsync(Path.Combine(cache, "compile_commands.json"), importedCommands.Values.Select(item => new
+        await PublishAnalysisDatabaseAsync(cache, importedCommands.Values.Select(item => new
         {
             directory = item.Directory,
             file = item.File,

@@ -1,0 +1,21 @@
+{
+  "formatVersion": 3,
+  "id": "event_bridge",
+  "version": "1.0.0",
+  "title": "同步后事件握手",
+  "parameters": [],
+  "inputs": [
+    { "name": "request", "width": 1 },
+    { "name": "ready", "width": 1 }
+  ],
+  "outputs": [
+    { "name": "ack", "width": 1 },
+    { "name": "pulse", "width": 1 },
+    { "name": "armed", "width": 1 }
+  ],
+  "registers": [],
+  "windowBytes": 0,
+  "resources": {
+    "lut": 12, "m9k": 0, "parameter": null, "lutPerUnit": 0, "m9kPerUnit": 0
+  }
+}

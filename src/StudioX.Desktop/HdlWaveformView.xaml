@@ -127,6 +127,91 @@
           IsEnabled="False"
           ToolTip="清除所有测量光标和读数" />
       </StackPanel>
+      <StackPanel
+        Orientation="Horizontal"
+        Margin="0,0,10,6">
+        <Label
+          Content="进制"
+          Foreground="{DynamicResource Text}"
+          Target="{Binding ElementName=Radix}"
+          VerticalAlignment="Center" />
+        <ComboBox
+          x:Name="Radix"
+          MinWidth="106"
+          SelectedIndex="0"
+          SelectionChanged="RadixChanged"
+          ToolTip="切换总线波形和光标值的进制。混合未知态保留二进制">
+          <ComboBoxItem
+            Content="二进制" />
+          <ComboBoxItem
+            Content="十六进制" />
+          <ComboBoxItem
+            Content="无符号十进制" />
+          <ComboBoxItem
+            Content="有符号十进制" />
+        </ComboBox>
+      </StackPanel>
+      <StackPanel
+        Orientation="Horizontal"
+        Margin="0,0,10,6"
+        ToolTip="先点击波形中的信号行。上升沿、下降沿适用于单个位">
+        <Label
+          Content="边沿"
+          Foreground="{DynamicResource Text}"
+          Target="{Binding ElementName=EdgeKind}"
+          VerticalAlignment="Center" />
+        <ComboBox
+          x:Name="EdgeKind"
+          MinWidth="82"
+          SelectedIndex="0"
+          SelectionChanged="EdgeKindChanged">
+          <ComboBoxItem
+            Content="任意跳变" />
+          <ComboBoxItem
+            Content="上升沿" />
+          <ComboBoxItem
+            Content="下降沿" />
+        </ComboBox>
+        <Button
+          x:Name="PreviousEdge"
+          Content="上一个"
+          Click="Edge_Click"
+          Margin="4,0"
+          IsEnabled="False" />
+        <Button
+          x:Name="NextEdge"
+          Content="下一个"
+          Click="Edge_Click"
+          IsEnabled="False" />
+      </StackPanel>
+      <StackPanel
+        x:Name="TimeTools"
+        Orientation="Horizontal"
+        Margin="0,0,8,6"
+        IsEnabled="False">
+        <Label
+          Content="时间"
+          Foreground="{DynamicResource Text}"
+          Target="{Binding ElementName=TargetTime}"
+          VerticalAlignment="Center" />
+        <TextBox
+          x:Name="TargetTime"
+          Width="110"
+          KeyDown="TargetTime_KeyDown"
+          ToolTip="默认 ns，可输入 1.25 us、300 ps 或 2 ms，按 Enter 定位" />
+        <Button
+          Content="定位"
+          x:Name="GoToTime"
+          Margin="4,0,0,0"
+          Click="GoToTime_Click" />
+      </StackPanel>
+      <Button
+        x:Name="ZoomInterval"
+        Content="放大光标区间"
+        Margin="0,0,0,6"
+        IsEnabled="False"
+        ToolTip="将当前光标与参考光标之间的区间显示在整个窗口"
+        Click="ZoomInterval_Click" />
     </WrapPanel>
     <ScrollViewer
       x:Name="SignalScroll"
@@ -292,6 +377,11 @@
           MaxWidth="320"
           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
       </WrapPanel>
+      <TextBlock
+        x:Name="NavigationHint"
+        TextWrapping="Wrap"
+        Foreground="{DynamicResource DiagnosticWarning}"
+        Visibility="Collapsed" />
       <TextBlock
         x:Name="StaleText"
         Foreground="{DynamicResource DiagnosticWarning}"

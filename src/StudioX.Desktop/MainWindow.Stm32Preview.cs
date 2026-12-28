@@ -69,11 +69,25 @@ public partial class MainWindow
             throw new InvalidOperationException("型号搜索没有匹配基础料号。");
         }
         DevicePicker.SelectedItem = DevicePicker.Items.Cast<StudioX.Packages.DeviceDefinition>().Single(d => d.Id == selectedDevice.Id);
-        if (TemplatePicker.Items.Count != 4)
+        var displayed = TemplatePicker.Items.Cast<StudioX.Packages.ProjectTemplate>().ToArray();
+        if (!displayed.Select(t => t.Id).SequenceEqual(ZephyrTemplateCatalog.Templates(selectedDevice).Select(t => t.Id)) ||
+            !new[] { "hal", "hal-freertos", "spl", "spl-freertos" }.All(id => displayed.Any(t => t.Id == id)))
         {
-            throw new InvalidOperationException("没有显示四种模板。");
+            throw new InvalidOperationException("模板列表与器件包及框架配置不一致。");
         }
-        TemplatePicker.SelectedIndex = 1;
+        if (displayed.FirstOrDefault(ZephyrTemplateCatalog.IsZephyr) is { } zephyr)
+        {
+            TemplatePicker.SelectedItem = zephyr;
+            if (!SelectedDeviceCapability.Text.Contains("Zephyr", StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException("Zephyr 模板沿用了裸机下载提示。");
+            }
+        }
+        TemplatePicker.SelectedItem = displayed.Single(t => t.Id == "hal-freertos");
+        if (!SelectedDeviceCapability.Text.Contains("CMSIS-DAP", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("STM32 模板缺少 DAP 下载提示。");
+        }
         await Layout();
         Render(this, Path.Combine(directory, "stm32-templates.png"));
         var project = Path.Combine(directory, "stm32_hal_freertos");
@@ -129,7 +143,7 @@ public partial class MainWindow
             Render(dialog, Path.Combine(directory, "download-" + theme.Id + ".png"));
             dialog.Close();
         }
-        await File.WriteAllTextAsync(Path.Combine(directory, "result.txt"), "PASS: package import, four templates, HAL+FreeRTOS project, library-aware language service, enabled download entries, ST-Link/DAP/J-Link selection and dark/light dialogs. Editor zoom bounds, persistence and unchanged document checked. No hardware commands executed.\n");
+        await File.WriteAllTextAsync(Path.Combine(directory, "result.txt"), "PASS: package import, native and framework template list, HAL+FreeRTOS project, library-aware language service, enabled download entries, ST-Link/DAP/J-Link selection and dark/light dialogs. Editor zoom bounds, persistence and unchanged document checked. No hardware commands executed.\n");
         if (otherVendorArchive is not null)
         {
             await File.AppendAllTextAsync(Path.Combine(directory, "result.txt"), "PASS: manufacturer filtering, import selection, downstream selection/search reset, create-button availability and no packages before manufacturer selection.\n");

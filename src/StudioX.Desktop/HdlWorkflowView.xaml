@@ -171,6 +171,7 @@
                     Margin="0,0,14,4">
                     <Label
                       Content="仿真时长上限"
+                      Foreground="{DynamicResource Text}"
                       Target="{Binding ElementName=Duration}"
                       VerticalAlignment="Center" />
                     <TextBox
@@ -188,7 +189,22 @@
                     Orientation="Horizontal"
                     Margin="0,0,0,4">
                     <Label
+                      Content="开始记录"
+                      Foreground="{DynamicResource Text}"
+                      Target="{Binding ElementName=CaptureStart}"
+                      VerticalAlignment="Center" />
+                    <TextBox
+                      x:Name="CaptureStart"
+                      MinWidth="88"
+                      Margin="4,0,14,0"
+                      ToolTip="从该时间开始记录波形，默认 0 ns。可填 10 ms，仿真仍从零运行" />
+                  </StackPanel>
+                  <StackPanel
+                    Orientation="Horizontal"
+                    Margin="0,0,0,4">
+                    <Label
                       Content="运行超时（秒）"
+                      Foreground="{DynamicResource Text}"
                       Target="{Binding ElementName=Timeout}"
                       VerticalAlignment="Center" />
                     <TextBox

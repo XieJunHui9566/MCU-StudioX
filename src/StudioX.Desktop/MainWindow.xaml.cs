@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using StudioX.Application;
 using StudioX.Engine;
@@ -28,6 +29,7 @@ public partial class MainWindow : Window
     {
         this.services = services;
         InitializeComponent();
+        ToolInventory.IsVisibleChanged += ToolInventory_VisibilityChanged;
         InitializeBuildOutput();
         projectTransitions = CreateProjectTransitionCoordinator();
         InitializeSimulation();
@@ -61,7 +63,9 @@ public partial class MainWindow : Window
         InitializeEditor();
         InitializePlugins();
         InitializeSplitEditors();
+        InitializeWorkbenchSizing();
         InitializeProductivity();
+        InitializeAiScenarios();
         Activated += (_, _) => QueueRecentPrune();
     }
 
@@ -79,7 +83,7 @@ public partial class MainWindow : Window
                 Log("布局恢复失败：" + ex);
             }
         }
-        await RunAsync(async token =>
+        async Task RestoreWorkspaceAsync(CancellationToken token)
         {
             // 首页记录与器件仓库无关，优先显示；不扫描工程目录或校验所有 SDK。
             try
@@ -92,7 +96,24 @@ public partial class MainWindow : Window
             }
             try
             {
-                ApplyTheme(await services.Themes.LoadAsync(token));
+                var theme = await services.Themes.LoadAsync(token);
+                BitmapImage? prepared = null;
+                if (theme.Artwork is { } artwork)
+                {
+                    try
+                    {
+                        prepared = await Task.Run(() => DecodeThemeArtwork(services.Themes.Artwork.Read(artwork)), token);
+                    }
+                    catch (Exception error) when (IsArtworkError(error))
+                    {
+                        Log("氛围背景加载失败，保留配色：" + error);
+                        theme = theme with
+                        {
+                            Artwork = null
+                        };
+                    }
+                }
+                ApplyTheme(theme, prepared);
             }
             catch (Exception ex)
             {
@@ -125,26 +146,30 @@ public partial class MainWindow : Window
                     await services.Typography.SaveAsync(readable, token);
                     Log($"界面字体 {saved.FontFamily} 无法正常显示文本，已恢复为 {readable.FontFamily}。");
                 }
-                foreach (var diagnostic in TextFontCatalog.Diagnostics)
-                {
-                    Log(diagnostic);
-                }
             }
             catch (Exception ex)
             {
                 Log("界面字体恢复失败：" + ex);
                 ApplyTypography(new());
             }
+            LogFontDiagnostics();
             try
             {
-                ApplyBackground(await services.Appearance.LoadAsync(token));
+                var background = await services.Appearance.LoadAsync(token);
+                var image = background.Kind == BackgroundKind.Image
+                    ? await LoadWallpaperAsync(services.Appearance, background, token) : null;
+                token.ThrowIfCancellationRequested();
+                ApplyBackground(background, image);
             }
             catch (Exception ex)
             {
                 Log("背景恢复失败：" + ex.Message);
                 Status.Text = "背景不可用，可在外观设置中重新选择。";
             }
-            ToolInventory.Text = await services.ToolInventory.DescribeAsync(token);
+        }
+        await RunAsync(async token =>
+        {
+            await RestoreWorkspaceAsync(token);
             PluginPicker.ItemsSource = services.PluginManifests.ToArray();
             await PluginManager.RefreshAsync(token);
             await ReloadPluginWorkspaceAsync(token);
@@ -168,7 +193,9 @@ public partial class MainWindow : Window
         QueueRecentPrune();
     }
 
-    public void ApplyTheme(ThemeDefinition theme)
+    public void ApplyTheme(ThemeDefinition theme) => ApplyTheme(theme, null);
+
+    private void ApplyTheme(ThemeDefinition theme, BitmapImage? prepared)
     {
         ThemeService.Validate(theme);
         foreach (var (key, value) in theme.Colors)
@@ -177,13 +204,14 @@ public partial class MainWindow : Window
         }
         System.Windows.Application.Current.Resources[SystemColors.ControlBrushKey] = System.Windows.Application.Current.Resources["Surface"];
         currentTheme = theme;
-        ApplyThemeArtwork(theme);
+        ApplyThemeArtwork(theme, prepared);
         DiagnosticPalette.Apply(theme);
         agentChangesView?.RefreshTheme();
         BuildLog.RefreshTheme();
         DeviceLog.RefreshTheme();
         RefreshSurfaceBrushes();
         ApplyEditorTheme();
+        RefreshFileIconTheme();
         var assemblyBackground = (Color)ColorConverter.ConvertFromString(theme.Colors["Background"]);
         buildAssembly.RefreshTheme(assemblyBackground.R + assemblyBackground.G + assemblyBackground.B < 420);
         Plot.InvalidateVisual();
@@ -425,22 +453,40 @@ public partial class MainWindow : Window
         TemplatePicker.IsEnabled = TemplatePicker.Items.Count > 0;
         CreateProjectButton.IsEnabled = false;
         RefreshArduinoTemplateSelection();
-        if (SelectedDeviceCapability is not null)
-        {
-            var pack = PackPicker.SelectedItem as InstalledPack;
-            var vendor = pack is null ? null : PackManufacturer(pack);
-            var isStc = string.Equals(vendor, "STC", StringComparison.OrdinalIgnoreCase);
-            SelectedDeviceCapability.Visibility = device is { OpenOcd: null } &&
-                (string.Equals(vendor, "Puya", StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(vendor, "GigaDevice", StringComparison.OrdinalIgnoreCase) || isStc)
-                ? Visibility.Visible : Visibility.Collapsed;
-            SelectedDeviceCapability.Text = isStc
-                ? $"{device?.Id ?? "STC 8 位器件"} · SDCC + CMake + Ninja；可创建和编译工程，下载与调试暂未接入。"
-                : "可创建和编译工程；下载与调试待实板验证，暂未启用。";
-        }
+        RefreshDeviceDownloadHint();
         UpdateAg32LogicModeOption();
         ClearIdfVersionSelection();
         RefreshNewProjectAg32Configuration();
+    }
+    private void RefreshDeviceDownloadHint() => ShowDeviceDownloadHint((PackPicker?.SelectedItem as InstalledPack)?.Manifest.Id,
+        DevicePicker?.SelectedItem as DeviceDefinition, TemplatePicker?.SelectedItem as ProjectTemplate);
+
+    private void ShowDeviceDownloadHint(string? packId, DeviceDefinition? device, ProjectTemplate? template)
+    {
+        if (SelectedDeviceCapability is not null)
+        {
+            var text = "";
+            if (packId is not null && device is { Architecture: "arm" or "riscv", Espressif: null } &&
+                !StudioX.Application.Arduino.ArduinoTemplateCatalog.IsArduino(template))
+            {
+                try
+                {
+                    var config = OpenOcdService.ResolvePackConfiguration(packId, device);
+                    text = StudioX.Application.ZephyrTemplateCatalog.IsZephyr(template)
+                        ? "Zephyr 工程暂未接入板级下载与调试。"
+                        : config is null
+                        ? $"{device.Id} · 可编译，IDE 暂无下载配置。请使用厂商工具烧录。"
+                        : "下载 · " + string.Join("、", config.OpenOcd.Probes.Select(p => p.DisplayName)) +
+                            (StudioX.Engine.Debugging.DebugTargetProfile.Find(device) is null ? " · 暂无在线调试" : "");
+                }
+                catch (StudioXException error)
+                {
+                    text = $"{device.Id} · 下载配置不可用。{error.Message}";
+                }
+            }
+            SelectedDeviceCapability.Text = text;
+            SelectedDeviceCapability.Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        }
     }
     private void UpdateAg32LogicModeOption()
     {
@@ -470,6 +516,7 @@ public partial class MainWindow : Window
             CreateProjectButton.IsEnabled = TemplatePicker.SelectedItem is ProjectTemplate;
         }
         RefreshArduinoTemplateSelection();
+        RefreshDeviceDownloadHint();
         UpdateSelectedComponents();
         RefreshNewProjectAg32Configuration();
         await RefreshIdfVersionsAsync();
@@ -597,7 +644,22 @@ public partial class MainWindow : Window
             ? OpenProjectAsync(dialog.FolderName, token) : ImportCubeMxAsync(dialog.FolderName, token));
         }
     }
-    private async void Save_Click(object sender, RoutedEventArgs e) => await RunAsync(async token =>
+    private async void Save_Click(object sender, RoutedEventArgs e)
+    {
+        if (!SourceEditor.IsKeyboardFocusWithin && Ag32InterconnectTab.IsSelected && InterconnectDocument is { } editor)
+        {
+            await editor.ApplyDraftAsync();
+            return;
+        }
+        if (!SourceEditor.IsKeyboardFocusWithin && Ag32ImportTab.IsSelected)
+        {
+            Status.Text = "请确认导入预览后选择“应用并生成”。";
+            return;
+        }
+        await RunAsync(SaveCurrentSourceAsync);
+    }
+
+    private async Task SaveCurrentSourceAsync(CancellationToken token)
     {
         if (activeEditor is not { } session)
         {
@@ -609,15 +671,35 @@ public partial class MainWindow : Window
         guideSaved = !session.IsDirty;
         RefreshFirstProjectGuide();
         Status.Text = "已保存 " + session.Source.RelativePath;
-    });
+    }
     private async void VerifyTools_Click(object sender, RoutedEventArgs e) => await VerifyProjectComponentsAsync();
     private Task VerifyProjectComponentsAsync() => RunAsync(async token =>
     {
         var directory = RequireProject();
-        ShowDocument(ExtensionsTab);
-        ToolInventory.Text = "正在校验当前工程需要的开发环境组件…";
-        ToolInventory.Text = await services.ToolInventory.VerifyProjectAsync(directory, new Progress<string>(message => Status.Text = message), token);
-        Status.Text = "当前工程的开发环境组件校验完成。";
+        // 显式校验优先于自动摘要，切页产生的迟到摘要不能覆盖校验结果。
+        checkingProjectTools = true;
+        inventoryRead?.Cancel();
+        try
+        {
+            ShowDocument(ExtensionsTab);
+            ToolInventory.Text = "正在校验当前工程需要的开发环境组件…";
+            ToolInventory.Text = await services.ToolInventory.VerifyProjectAsync(directory, new Progress<string>(message => Status.Text = message), token);
+            Status.Text = "当前工程的开发环境组件校验完成。";
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            ToolInventory.Text = "已取消开发环境组件校验。";
+            throw;
+        }
+        catch (Exception error)
+        {
+            ToolInventory.Text = "开发环境组件校验失败：" + error.Message;
+            throw;
+        }
+        finally
+        {
+            checkingProjectTools = false;
+        }
     });
     private string RequireProject() => projectDirectory ?? throw new StudioXException("PROJECT_REQUIRED", "请先创建或打开工程。");
     private async void Build_Click(object sender, RoutedEventArgs e) => await RunAsync(async token =>
@@ -719,12 +801,16 @@ public partial class MainWindow : Window
     }
     private void Log(string text)
     {
+        var follow = BuildLog.FollowingTail;
         BuildLog.AppendLogLine($"[{DateTime.Now:HH:mm:ss}] {text}");
         if (BuildLog.Document.TextLength > 500000)
         {
             BuildLog.Document.Replace(0, BuildLog.Document.TextLength - 400000, "[较早日志已截断；完整日志保存在构建日志文件中]\n");
         }
-        BuildLog.ScrollToEnd();
+        if (follow)
+        {
+            BuildLog.ScrollToEnd();
+        }
     }
     protected override async void OnClosing(CancelEventArgs e)
     {
@@ -740,7 +826,7 @@ public partial class MainWindow : Window
         }
         closing = true;
         // 图形配置草稿属于插件会话；用户取消关闭前不能先取消其宿主。
-        if (!await ConfirmPluginConfigurationDraftsAsync(null))
+        if (!await ConfirmAg32DraftAsync("退出 IDE") || !await ConfirmPluginConfigurationDraftsAsync(null))
         {
             closing = false;
             return;
@@ -811,6 +897,8 @@ public partial class MainWindow : Window
             diagnosticPoll.Stop();
             CancelFind();
             documentAccepted = true;
+            inventoryRead?.Cancel();
+            ClearAg32Documents();
             pluginUiTimer.Stop();
             services.PluginManager.Changed -= PluginCatalog_Changed;
             await StopPluginWorkspaceAsync();

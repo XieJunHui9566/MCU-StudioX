@@ -279,8 +279,17 @@ public partial class MainWindow
         }
         EditorBreadcrumb.Text = document.RelativePath.Replace("/", "  ›  ");
         EditorBreadcrumb.ToolTip = document.RelativePath;
-        EditorLanguage.Text = $"{CodeLanguage.ForFile(document.RelativePath)}    ·    {document.Encoding.WebName.ToUpperInvariant()}    ·    {(SourceEditor.Text.Contains("\r\n") ? "CRLF" : "LF")}" + (document.IsReadOnly ? "    ·    " + (document.ReadOnlyReason ?? "只读") : "");
-        ApplyEditorTheme();
+        var language = CodeLanguage.ForFile(document.RelativePath);
+        var encoding = document.Encoding.WebName.ToUpperInvariant();
+        // 取第一个实际换行，避免每次切换或重命名文件时为状态栏复制整个缓冲区。
+        var first = SourceEditor.Document.GetLineByNumber(1);
+        var ending = first.DelimiterLength == 2 ? "CRLF" :
+            first.DelimiterLength == 1 && SourceEditor.Document.GetCharAt(first.EndOffset) == '\r' ? "CR" : "LF";
+        EditorLanguage.Text = $"{language}    ·    {encoding}    ·    {ending}" +
+            (document.IsReadOnly ? "    ·    " + (document.ReadOnlyReason ?? "只读") : "");
+        StatusLanguage.Text = IsMicroPythonProject && language == "Python" ? "MicroPython" : language;
+        StatusEncoding.Text = encoding;
+        ApplyDocumentLanguage();
     }
     private async Task RefreshExplorerLanguageAsync(CancellationToken token)
     {
@@ -344,10 +353,32 @@ public partial class MainWindow
                     expanded.Add(entry.RelativePath);
                     Capture(child);
                 }
+                else if (child.IsExpanded)
+                {
+                    // 原地复用叶节点时也要清掉双击留下的展开标记。
+                    child.IsExpanded = false;
+                }
             }
         }
         Capture(ProjectTree);
-        await PopulateProjectTreeAsync(WindowProjectTitle.Text, expandSource: false, token: token);
+        // 逻辑生成、模块导入等操作通常只改几个文件。复用外部同步的目录核对，保留未变化的节点。
+        if (projectTreeCancellation is { IsCancellationRequested: false } &&
+            ProjectTree.Items.Count == 1 && ProjectTree.Items[0] is TreeViewItem root && loadedProjectDirectories.Contains(root))
+        {
+            await projectSyncGate.WaitAsync(token);
+            try
+            {
+                await SynchronizeProjectTreeAsync(new(RequireProject(), 0, [], RequiresRescan: true), token);
+            }
+            finally
+            {
+                projectSyncGate.Release();
+            }
+        }
+        else
+        {
+            await PopulateProjectTreeAsync(WindowProjectTitle.Text, expandSource: false, token: token);
+        }
         foreach (var path in expanded.OrderBy(path => path.Length))
         {
             var adjusted = renamedFrom is not null && ProjectFileService.ContainsPath(renamedFrom, path) ? selected + path[renamedFrom.Length..] : path;

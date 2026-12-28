@@ -13,7 +13,7 @@ public sealed partial class DebugSessionService
         try
         {
             RequireStopped();
-            if (!IsHardware || HardwareTarget?.Core is not ("Cortex-M3" or "Cortex-M4" or "Cortex-M7"))
+            if (!IsHardware || HardwareTarget?.SupportsScbFaultCapture != true)
             {
                 throw new StudioXException("FAULT_TARGET", "只读现场采集需要已校验固件且暂停的 Cortex-M3/M4/M7 实机会话。");
             }

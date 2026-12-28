@@ -196,7 +196,10 @@ public sealed class PicDebugService(ToolsetCatalog catalog, PicBuildService buil
         Directory.CreateDirectory(home);
         var result = await new ProcessRunner().RunAsync(new(tools.Tool("java"), [.. PicJavaRuntime.Options(home), "-jar", tools.Tool("ipecmd"), .. arguments],
             home, TimeSpan.FromMinutes(5), ToolsetEnvironment.Create(tools), RemoveEnvironment: PicJavaRuntime.AmbientVariables,
-            Output: output, StreamCompleteOutput: true, ContainProcessTree: true), token);
+            Output: output, StreamCompleteOutput: true, ContainProcessTree: true)
+        {
+            RequiresDeviceAccess = true
+        }, token);
         var text = result.StandardOutput + "\n" + result.StandardError;
         await File.AppendAllTextAsync(logPath, string.Join(' ', arguments) + "\n" + text + "\n", CancellationToken.None);
         if (!result.Success || result.OutputTruncated)

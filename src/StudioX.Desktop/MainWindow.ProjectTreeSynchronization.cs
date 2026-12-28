@@ -43,22 +43,39 @@ public partial class MainWindow
         }
     }
 
+    // 宽目录仍立即建立全部文件节点，保持选择、排序和右键操作的语义。
+    // 只有进入虚拟化视口、实际套用模板的文件才需要图标和文字控件。
+    private sealed class ProjectFileNode : TreeViewItem
+    {
+        public override void OnApplyTemplate()
+        {
+            if (Header is string name && Tag is ProjectEntry entry)
+            {
+                Header = FileLabel(name, false);
+                if (!entry.IsLink)
+                {
+                    ToolTip = entry.RelativePath;
+                }
+            }
+            base.OnApplyTemplate();
+        }
+    }
+
     private TreeViewItem CreateProjectNode(ProjectEntry item)
     {
         var deviceSupport = item.IsDirectory && item.RelativePath == "device";
-        var node = new TreeViewItem
-        {
-            Header = FileLabel(item.Name, item.IsDirectory, deviceSupport ? " · 器件支持" : ""),
-            Tag = item,
-            ToolTip = deviceSupport ? "厂商 SDK、寄存器定义、启动文件及内部构建配置；应用代码在 src 中维护。" : item.RelativePath,
-            IsEnabled = !item.IsLink
-        };
+        var node = item.IsDirectory
+            ? new TreeViewItem { Header = FileLabel(item.Name, true, deviceSupport ? " · 器件支持" : "") }
+            : new ProjectFileNode { Header = item.Name, Style = (System.Windows.Style)FindResource(typeof(TreeViewItem)) };
+        node.Tag = item;
         if (item.IsLink)
         {
+            node.IsEnabled = false;
             node.ToolTip = item.RelativePath + "（链接目录或文件暂不展开）";
         }
         if (item.IsDirectory && !item.IsLink)
         {
+            node.ToolTip = deviceSupport ? "厂商 SDK、寄存器定义、启动文件及内部构建配置；应用代码在 src 中维护。" : item.RelativePath;
             node.Items.Add(new TreeViewItem { Header = "正在读取…", IsEnabled = false });
             node.Expanded += Directory_Expanded;
             node.Collapsed += (_, args) =>
@@ -76,7 +93,7 @@ public partial class MainWindow
     {
         var selected = SelectedProjectEntry?.RelativePath;
         await Task.WhenAll(loadingProjectDirectories.Values.ToArray()).WaitAsync(token);
-        var directories = new List<TreeViewItem>();
+        var renames = batch.Changes.Where(change => change.Kind == ProjectFileChangeKind.Renamed).ToArray();
         var movedNodes = new Dictionary<string, TreeViewItem>(StringComparer.OrdinalIgnoreCase);
         void Gather(ItemsControl parent)
         {
@@ -86,7 +103,7 @@ public partial class MainWindow
                 {
                     continue;
                 }
-                foreach (var rename in batch.Changes.Where(change => change.Kind == ProjectFileChangeKind.Renamed))
+                foreach (var rename in renames)
                 {
                     if (ProjectFileService.ContainsPath(rename.PreviousPath!, entry.RelativePath))
                     {
@@ -98,19 +115,25 @@ public partial class MainWindow
                         };
                         node.Tag = entry;
                         movedNodes[path] = node;
-                        node.Header = FileLabel(entry.Name, entry.IsDirectory);
+                        if (path == rename.Path)
+                        {
+                            node.Header = FileLabel(entry.Name, entry.IsDirectory);
+                            SetFolderIcon(node, node.IsExpanded);
+                        }
                         node.ToolTip = path;
                     }
                 }
                 if (entry.IsDirectory && loadedProjectDirectories.Contains(node))
                 {
-                    directories.Add(node);
                     Gather(node);
                 }
             }
         }
-        Gather(ProjectTree);
-        foreach (var rename in batch.Changes.Where(change => change.Kind == ProjectFileChangeKind.Renamed))
+        if (renames.Length > 0)
+        {
+            Gather(ProjectTree);
+        }
+        foreach (var rename in renames)
         {
             if (selected is not null && ProjectFileService.ContainsPath(rename.PreviousPath!, selected))
             {
@@ -118,7 +141,7 @@ public partial class MainWindow
             }
         }
         // 已加载的子树移入尚未展开的目录时，也沿新父路径挂回原节点，保留展开与选择。
-        foreach (var rename in batch.Changes.Where(change => change.Kind == ProjectFileChangeKind.Renamed))
+        foreach (var rename in renames)
         {
             if (movedNodes.TryGetValue(rename.Path, out var moved) &&
                 (loadedProjectDirectories.Contains(moved) || moved.IsSelected || selected is not null && ProjectFileService.ContainsPath(rename.Path, selected)) &&
@@ -129,21 +152,16 @@ public partial class MainWindow
                 target.IsExpanded = moved.IsExpanded || selected is not null && ProjectFileService.ContainsPath(rename.Path, selected) || target.IsExpanded;
             }
         }
-        void GatherLoaded(ItemsControl parent)
-        {
-            foreach (var child in parent.Items.OfType<TreeViewItem>().Where(loadedProjectDirectories.Contains))
-            {
-                if (!directories.Contains(child))
-                {
-                    directories.Add(child);
-                }
-                GatherLoaded(child);
-            }
-        }
-        GatherLoaded(ProjectTree);
+        // 直接使用已加载目录集合，按父目录在前的顺序核对；没有改名时无需遍历整棵树的文件节点。
+        var directories = loadedProjectDirectories.OrderBy(node => ((ProjectEntry)node.Tag).RelativePath.Length).ToArray();
+        var movedItems = movedNodes.Values.ToHashSet();
         foreach (var node in directories)
         {
             token.ThrowIfCancellationRequested();
+            if (!loadedProjectDirectories.Contains(node))
+            {
+                continue;
+            }
             var path = ((ProjectEntry)node.Tag).RelativePath;
             if (!batch.RequiresRescan && !batch.Changes.Any(change => ProjectFileService.ParentDirectory(change.Path).Equals(path, StringComparison.OrdinalIgnoreCase) ||
                 ProjectFileService.ContainsPath(change.Path, path) ||
@@ -162,29 +180,56 @@ public partial class MainWindow
                 continue;
             }
             token.ThrowIfCancellationRequested();
-            var existing = node.Items.OfType<TreeViewItem>().Where(child => child.Tag is ProjectEntry)
-                .GroupBy(child => ((ProjectEntry)child.Tag).RelativePath, StringComparer.OrdinalIgnoreCase).ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
-            var desired = entries.Select(entry => (movedNodes.TryGetValue(entry.RelativePath, out var child) || existing.TryGetValue(entry.RelativePath, out child)) && child.Tag is ProjectEntry before &&
-                before.IsDirectory == entry.IsDirectory && before.IsLink == entry.IsLink ? child : CreateProjectNode(entry)).ToArray();
-            foreach (var obsolete in node.Items.OfType<TreeViewItem>().Except(desired).ToArray())
+            if (renames.Length == 0 && entries.Count == node.Items.Count && MatchesDirectory(entries, node))
             {
-                if (!movedNodes.Values.Contains(obsolete))
+                continue;
+            }
+            var existing = new Dictionary<string, TreeViewItem>(node.Items.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (var child in node.Items.OfType<TreeViewItem>())
+            {
+                if (child.Tag is ProjectEntry item)
+                {
+                    existing.TryAdd(item.RelativePath, child);
+                }
+            }
+            // 新节点在下方分批创建，避免一次导入大量文件时阻塞输入。
+            var desired = entries.Select(entry => (movedNodes.TryGetValue(entry.RelativePath, out var child) || existing.TryGetValue(entry.RelativePath, out child)) && child.Tag is ProjectEntry before &&
+                before.IsDirectory == entry.IsDirectory && before.IsLink == entry.IsLink ? child : null).ToArray();
+            var retained = desired.OfType<TreeViewItem>().ToHashSet();
+            for (var i = node.Items.Count - 1; i >= 0; i--)
+            {
+                if (node.Items[i] is not TreeViewItem obsolete || retained.Contains(obsolete))
+                {
+                    continue;
+                }
+                if (!movedItems.Contains(obsolete))
                 {
                     RemoveProjectTreeCache(obsolete);
                 }
-                node.Items.Remove(obsolete);
+                node.Items.RemoveAt(i);
             }
             for (var i = 0; i < desired.Length; i++)
             {
-                var child = desired[i];
-                child.Tag = entries[i];
-                if (node.Items.IndexOf(child) != i)
+                var child = desired[i] ?? CreateProjectNode(entries[i]);
+                if (child.Tag is not ProjectEntry before || before != entries[i])
                 {
-                    if (ItemsControl.ItemsControlFromItemContainer(child) is { } owner && !ReferenceEquals(owner, node))
+                    child.Tag = entries[i];
+                    child.Header = FileLabel(entries[i].Name, entries[i].IsDirectory);
+                    SetFolderIcon(child, child.IsExpanded);
+                    child.ToolTip = entries[i].RelativePath;
+                }
+                // 若首项改名排到末尾，只摘下该项。用位置比较替代逐项 IndexOf，避免挪动其余几千个节点。
+                while (i < node.Items.Count && node.Items[i] is TreeViewItem displaced &&
+                    !ReferenceEquals(displaced, child) && movedItems.Contains(displaced))
+                {
+                    node.Items.RemoveAt(i);
+                }
+                if (i >= node.Items.Count || !ReferenceEquals(node.Items[i], child))
+                {
+                    if (ItemsControl.ItemsControlFromItemContainer(child) is { } owner)
                     {
                         owner.Items.Remove(child);
                     }
-                    node.Items.Remove(child);
                     node.Items.Insert(i, child);
                 }
                 if (entries[i].RelativePath.Equals(selected, StringComparison.OrdinalIgnoreCase))
@@ -203,6 +248,18 @@ public partial class MainWindow
         {
             RemoveProjectTreeCache(orphan);
         }
+    }
+
+    private static bool MatchesDirectory(IReadOnlyList<ProjectEntry> entries, TreeViewItem node)
+    {
+        for (var i = 0; i < entries.Count; i++)
+        {
+            if (node.Items[i] is not TreeViewItem { Tag: ProjectEntry item } || item != entries[i])
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     private void RemoveProjectTreeCache(TreeViewItem node)

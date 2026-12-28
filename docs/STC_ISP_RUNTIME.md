@@ -4,13 +4,13 @@
 
 ## 准备
 
-运行时使用 [Python 3.14.7 官方 Windows x64 嵌入式包](https://www.python.org/downloads/release/python-3147/)，其 SHA-256 固定为 `d297e5ff019966817ad8502465176139f2d3d840fa4ed84b13bed399a6ab1f15`。构建脚本不会下载依赖，需事先取得官方 ZIP、本机安装的四个 Python 包，以及能构建 Windows x64 程序的 GCC。
+运行时使用 [Python 3.14.7 官方 Windows x64 嵌入式包](https://www.python.org/downloads/release/python-3147/)，其 SHA-256 固定为 `d297e5ff019966817ad8502465176139f2d3d840fa4ed84b13bed399a6ab1f15`。构建脚本不会下载依赖，需事先取得官方 ZIP、四个 Python 包的离线目录和能构建 Windows x64 程序的 GCC。默认使用暂存的 `pc.mingw/1.0.0`，也可通过参数明确指定编译器。
 
 ```powershell
 & .\tools\Prepare-StcIspRuntime.ps1 `
   -PythonEmbedArchive '.\artifacts\vendor\python-3.14.7-embed-amd64.zip' `
   -PackagesDirectory '<本机 Python site-packages 目录>' `
-  -CompilerExecutable '<本机 C 编译器路径>'
+  -CompilerExecutable '<离线 GCC 完整路径>'
 ```
 
 脚本验证包版本为 stcgal 1.10、pyserial 3.5、tqdm 4.67.3、colorama 0.4.6，检查官方 ZIP 的固定哈希，只复制纯 Python 源文件和所需运行库，生成 `artifacts/tool-runtime/stc-isp-portable-3.14.7`。发行流程把这个目录复制为 `runtime/stc-isp`。`provenance.json` 记录来源、版本、元数据哈希、启动器源码哈希、编译器版本及逐文件 SHA-256。运行时约 13.3 MB。

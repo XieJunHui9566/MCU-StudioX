@@ -16,6 +16,18 @@ public sealed class HelpContentService
     public string DiagnosticTopic(string diagnostic)
     {
         bool Has(params string[] terms) => terms.Any(term => diagnostic.Contains(term, StringComparison.OrdinalIgnoreCase));
+        if (Has("AG32_INTERCONNECT"))
+        {
+            return "ag32-soft-ip";
+        }
+        if (Has("AG32_SOFT_IP"))
+        {
+            return "ag32-ip-wiring";
+        }
+        if (Has("CUBEMX_", "CubeMX 工程信息已变化", "请在 CubeMX", "USER CODE BEGIN 3"))
+        {
+            return "project-open";
+        }
         if (Has("CODE_TEMPLATE_"))
         {
             return "code-templates";

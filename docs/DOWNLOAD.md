@@ -2,7 +2,35 @@
 
 CH32V203 新增独立包和 WCH-Link / SDI 下载配置，按具体型号核对 Flash/RAM，不套用 V307 内存划分。C8T6 + WCH-LinkE 已完成最小固件下载、校验和物理 Flash 回读，其他型号仍为软件验证，见 V203 实板记录（本地记录）。IDE 遇到读保护仍拒绝自动解锁。
 
-工程共用顶部「烧录器」下拉栏。STM32F1/F4 提供 ST-Link、DAP-Link (CMSIS-DAP)、J-Link；器件包工程采用包声明的烧录器、传输协议和默认速度，CubeMX 导入工程采用 IDE 中匹配具体型号的下载目录。HAL、标准库及带 FreeRTOS 的模板使用相同入口。
+工程共用顶部「烧录器」下拉栏。已适配的 STM32 提供 ST-Link、DAP-Link (CMSIS-DAP)、J-Link。器件包工程优先采用包声明的烧录器、传输协议和默认速度，CubeMX 导入工程采用 IDE 中匹配具体型号的下载目录。HAL、标准库及带 FreeRTOS 的模板使用相同入口。
+
+## CMSIS-DAP 下载能力
+
+**新建工程**时查看型号下方的下载提示。编译器能生成固件，板上写入还需要正确的接口、Flash 驱动和目标检查。选择不同模板后以当前模板的提示为准。已有工程可以直接重新打开。工具栏出现“暂无下载配置”时，将鼠标停在下载按钮上查看准确料号和包版本。可用厂商烧录工具加载当前工程的固件。不要通过选择相似料号、扩大容量或关闭身份检查来尝试写入。
+
+器件包已有配置时沿用原探针列表和目标脚本。未声明 OpenOCD 的部分原生 Arm 工程由 IDE 的[精确目录](../src/StudioX.Engine/Resources/dap-targets.json)补充 CMSIS-DAP / SWD。目录要求包 ID、器件 ID、架构、内核、Flash 与 SRAM 地址及大小、开发组件和编译器匹配。该路径仅开放下载，在线调试仍按独立的调试目录判断。CubeMX、Zephyr、WCH-Link、串口和专用编程器沿用各自的入口。补充配置不修改已安装包、工程源码或组件锁。
+
+| 目录范围 | 条目 | 写入前的硬件检查 |
+| --- | ---: | --- |
+| 新唐 NuMicro M0 / M4 | 296 | 根据 [numicro 驱动](https://github.com/openocd-org/openocd/blob/e5888bda3/src/flash/nor/numicro.c) 的准确 PDID 与 APROM 容量匹配。仅注册主程序区。共享 Data Flash 型号额外检查随包头文件定义的 FMC 数据区基址。边界不明或与标称程序区重叠时停止。 |
+| 兆易创新 GD32E23x、GD32F1x0、GD32F3x0 | 92 | 按 [stm32f1x 驱动的 GD32 分支](https://github.com/openocd-org/openocd/blob/e5888bda3/src/flash/nor/stm32f1x.c) 同时核对 DEV_ID、REV_ID、内核与出厂 Flash 容量。相同 DEV_ID 无法单独确认系列。 |
+| Microchip SAMD21 / SAMD51 | 40 | 对照 [at91samd](https://github.com/openocd-org/openocd/blob/e5888bda3/src/flash/nor/at91samd.c) 与 [atsame5](https://github.com/openocd-org/openocd/blob/e5888bda3/src/flash/nor/atsame5.c) 的 DSU.DID 器件表，核对 NVM 页数和页大小。 |
+| Nordic nRF52 | 8 | 按 [nrf5 驱动](https://github.com/openocd-org/openocd/blob/e5888bda3/src/flash/nor/nrf5.c) 核对 FICR 中的 PART、RAM 和 Flash。遇到保护不执行 recover。 |
+
+上述条目还需核对 CPUID 和 OpenOCD 探测到的主 Flash 基址及字节数。身份读失败、容量或地址不符会在擦写前停止。硅片标识未必能区分封装、引脚和同组同容量的衍生型号，下载前仍需按丝印确认准确料号。保留底部 OpenOCD 原始日志。当前证据为离线配置与模拟读数检查，未覆盖所有板卡、保护状态和硬件版本。
+
+### 离线复验
+
+使用 `arm.gnu/1.0.0` 内的 xPack OpenOCD 和配套器件包。在新的结果目录运行 `StudioX.DownloadValidation`。第一项逐项检查补充目录和错误路径，用 `noinit` 解析脚本并模拟目标，不连接设备。第二项按指定料号真实编译并准备下载快照，到此结束。
+
+```text
+--dap <runtime> <packs> <new-output>
+--dap-build <runtime> <packs> <new-output> GD32E230C8 M451LG6AE ATSAMD21G18A nRF52840_xxAA
+```
+
+[生成工具](../tools/New-DapTargetCatalog.ps1) 只读取明确指定的器件包仓库及匹配 OpenOCD 提交 `e5888bda3` 的 `src/flash/nor` 目录，校验驱动源文件 SHA-256。更新前核对厂商 SDK 寄存器、驱动的容量与分区约束，检查生成差异并复验。目录中的数量只覆盖表内准确料号。
+
+## 使用与诊断
 
 选择保存在当前工程 `.studiox/download.json`。旁边齿轮和「构建 → 下载设置」可以设置速度（通常为 100–15000 kHz）及可选烧录器序列号；WCH SDI 限定为 400、4000、6000 kHz，仅支持单台连接、序列号留空。更换烧录器会清除旧序列号并恢复新烧录器的默认速度。设置对话框只保存设置，不连接硬件。关闭工程清空下拉栏，忙碌期间禁用选择和再次下载。
 
@@ -30,7 +58,23 @@ OpenOCD 擦写/校验语义参考：[Flash Commands](https://openocd.org/doc/htm
 
 ## 支持范围与维护
 
-CubeMX 下载目录包含已有 F1/F4 包中的 244 个基础型号，容量和目标保护脚本从固定版本的 StudioX 器件包生成，不按型号字符串猜测容量。`tools/New-Stm32DownloadCatalog.ps1` 生成 Engine 嵌入资源 `Resources/stm32-download.json`，其中记录来源包 SHA-256；包的 SDK/Keil PDSC 来源见 `examples/packs/st.stm32-series/*-provenance.json`。可识别例如 STM32F407ZG / STM32F407ZGT6 的明确订货号，含 `(E-G)` 的不确定容量名称不启用下载。CubeMX 改换型号后需重新导入元数据。
+CubeMX 下载目录包含已有 F1/F4 包中的 244 个基础型号。容量、HAL 模板的 CMSIS 宏和目标保护脚本来自固定版本的 StudioX 器件包。`tools/New-Stm32DownloadCatalog.ps1` 生成 Engine 嵌入资源 `Resources/stm32-download.json`，其中记录来源包 SHA-256。包的 SDK/Keil PDSC 来源见 `examples/packs/st.stm32-series/*-provenance.json`。
+
+其余系列用 [CubeMX 扩展目录](CUBEMX_IMPORT.md#器件识别与硬件入口)。离线维护时用 Python 3.10+ 运行下列命令，传入 CubeMX MCU 数据库、Keil DFP 描述文件目录、STM32CubeProgrammer 的 Data_Base 和随附 OpenOCD 的 scripts/target。生成结果记录输入摘要。IDE 运行时只读取内嵌资源，无需安装上述生成工具。
+
+```text
+python tools/New-CubeMxDeviceCatalog.py --mcu <db/mcu> --pdsc <pdsc-dir> --programmer <Data_Base> --targets <scripts/target> --output src/StudioX.Engine/Resources/stm32-cubemx.json
+```
+
+导入、构建、下载和调试共用 `.ioc` 的 `Mcu.CPN`、`Mcu.UserName`、`ProjectManager.DeviceId` 和 `Mcu.Name`。例如 STM32F407ZGT6 和 STM32F407ZGTx 都能确定到 STM32F407ZG。仅有 `Z(E-G)Tx` 这类容量组时禁用硬件入口。字段冲突或与已记录的目标不一致时，先回到 CubeMX 核对、生成，再从文件菜单重新导入。若 CMake 报告的应用目标有冲突的 CMSIS 器件宏或 `-mcpu`，配置阶段就停止。即使宏一致也不据此推断精确容量。
+
+扩展系列在写入前检查 CPUID、DEV_ID 和容量，读取失败即停止。不同封装可能共享这些值，仍需核对板上料号。L5、U3、U5 还要求 TZEN 关闭和 RDP 0 级。调试复用这些条件，连接后校验 ELF。CubeMX 的 OpenOCD 在私有目录启动，避免工程内同名脚本遮蔽随附目标脚本。
+
+- 对有空洞的 1 MiB H7，分别接受从 `0x08000000` 和 `0x08100000` 开始的两个 512 KiB 区间。按每个 ELF 装载段的物理地址检查，跨空洞拒绝。参见 [OpenOCD H7 驱动](https://github.com/openocd-org/openocd/blob/e5888bda3/src/flash/nor/stm32h7x.c)。
+- G4 的 `0x469` 小容量版本在双银行模式下第二段从 `0x08040000` 开始。全部装载段必须能在同一个布局内成立。只用首半段时允许两种模式，涉及后半段则检查实板 DBANK。不会修改选项字节。参见 [OpenOCD G4/L4 驱动](https://github.com/openocd-org/openocd/blob/e5888bda3/src/flash/nor/stm32l4x.c#L2120-L2138)。
+- U0 的旧版编程器 XML 与容量寄存器定义不一致，采用随附驱动和 ST CMSIS 相符的地址。见 [U031](https://github.com/STMicroelectronics/cmsis-device-u0/blob/5fca202fc2c5c5273238cfd27943dd95759a44a6/Include/stm32u031xx.h)、[U073](https://github.com/STMicroelectronics/cmsis-device-u0/blob/5fca202fc2c5c5273238cfd27943dd95759a44a6/Include/stm32u073xx.h) 和 [U083](https://github.com/STMicroelectronics/cmsis-device-u0/blob/5fca202fc2c5c5273238cfd27943dd95759a44a6/Include/stm32u083xx.h)。
+
+调试与下载使用同一份 ELF 凭据。调试在启动 OpenOCD 前由本地 GDB 加载符号并确认有源码信息。ST-Link 和 CMSIS-DAP 可用于 STM32 源码调试，J-Link 仅开放下载。
 
 框架向所有工程类型开放，但并非任意芯片都支持三种烧录器。没有 `openOcd` 定义的器件包保持下载不可用，包括旧 `studiox.preview.ag32vf303 0.1.0` 包。已核实的 AG32VF303CCT6 提供 DAP-Link (CMSIS-DAP) 与 J-Link（V9 及以上）两种 SWD 入口，继续使用 AGM 专用 OpenOCD、156 KiB 应用区和 100 KiB 未压缩逻辑布局。旧工程保存的 `agm-blaster` 选择在读取时兼容为 `cmsis-dap`，不改写工程内的器件包。其余六款 AG32 的下载范围和当前验证记录见上文。
 

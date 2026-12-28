@@ -7,24 +7,30 @@ using StudioX.Foundation;
 /// <summary>有界读取 VCD 标量、总线、别名及 X/Z；超限或格式错误明确报错，不返回伪完整波形。</summary>
 public static class VcdReader
 {
-    public static HdlWaveform Read(string path)
+    internal const int MaximumMiB = 512;
+    internal const int MaximumBytes = MaximumMiB * 1024 * 1024;
+
+    public static HdlWaveform Read(string path, CancellationToken token = default)
     {
-        if (new FileInfo(path).Length > 32 * 1024 * 1024)
+        token.ThrowIfCancellationRequested();
+        using var stream = File.OpenRead(path);
+        if (stream.Length > MaximumBytes)
         {
-            throw WaveLimit("VCD 超过 32 MiB");
+            throw WaveLimit($"VCD 超过 {MaximumMiB} MiB");
         }
-        var text = File.ReadAllText(path);
-        var tokens = new TokenReader(text);
+        using var reader = new StreamReader(stream, bufferSize: 65536);
+        var tokens = new TokenReader(reader, token);
+        var budget = new HdlWaveChanges.Budget();
         var scopes = new List<string>();
         var signals = new List<(string Name, int Width, string Id, (string, int, int)? Range)>();
-        var changes = new Dictionary<string, List<HdlWaveChange>>(StringComparer.Ordinal);
+        var changes = new Dictionary<string, HdlWaveChanges>(StringComparer.Ordinal);
         decimal scale = 1;
         long tick = 0;
-        var count = 0;
         var header = false;
+        var ids = changes.GetAlternateLookup<ReadOnlySpan<char>>();
         while (tokens.TryRead(out var word))
         {
-            if (word == "$enddefinitions")
+            if (word is "$enddefinitions")
             {
                 header = true;
                 continue;
@@ -33,8 +39,9 @@ public static class VcdReader
             {
                 continue;
             }
-            if (word.StartsWith('$'))
+            if (word[0] == '$')
             {
+                var directive = word.ToString();
                 var fields = new List<string>();
                 while (true)
                 {
@@ -42,14 +49,17 @@ public static class VcdReader
                     {
                         throw Error("VCD 指令缺少 $end。");
                     }
-                    if (field == "$end")
+                    if (field is "$end")
                     {
                         break;
                     }
-                    fields.Add(field);
+                    if (directive is "$var" or "$scope" or "$timescale")
+                    {
+                        fields.Add(field.ToString());
+                    }
                 }
                 var body = fields.ToArray();
-                switch (word)
+                switch (directive)
                 {
                     case "$scope" when body.Length >= 2:
                         scopes.Add(body[1]);
@@ -74,20 +84,34 @@ public static class VcdReader
                         });
                         break;
                     case "$var" when body.Length >= 4:
-                        if (!int.TryParse(body[1], out var width) || width is < 1 or > 4096 || signals.Count >= 2048)
-                        {
-                            throw Error("VCD 信号数量或位宽超限。");
-                        }
                         if (body[0] is "real" or "realtime" or "string")
                         {
                             break;
+                        }
+                        if (!int.TryParse(body[1], out var width) || width is < 1 or > 4096)
+
+                        {
+                            throw Error("VCD 数字信号位宽须在 1 至 4096 位之间。");
+                        }
+                        if (signals.Count >= 16384)
+                        {
+                            throw WaveLimit("VCD 超过 16384 条数字信号");
                         }
                         var name = string.Join('.', scopes.Append(string.Concat(body[3..])));
                         // 转义标识符本身可含方括号，只有独立的范围标记才能解释为其下标。
                         var hasRange = body.Length > 4 || !body[3].StartsWith('\\');
                         var range = hasRange && width > 1 ? ParseRange(name, width) : null;
                         signals.Add((name, width, body[2], range));
-                        changes.TryAdd(body[2], []);
+                        if (!changes.TryGetValue(body[2], out var table))
+
+                        {
+                            changes.Add(body[2], new(width, budget));
+                        }
+                        else if (table.Width != width)
+
+                        {
+                            throw Error("VCD 同一信号编号的位宽不一致。");
+                        }
                         break;
                 }
                 continue;
@@ -96,18 +120,18 @@ public static class VcdReader
             {
                 throw Error("VCD 缺少完整信号定义。");
             }
-            if (word.StartsWith('#'))
+            if (word[0] == '#')
             {
-                if (!long.TryParse(word.AsSpan(1), out var next) || next < tick)
+                if (!long.TryParse(word[1..], out var next) || next < tick)
                 {
                     throw Error("VCD 时间戳无效或倒退。");
                 }
                 tick = next;
                 continue;
             }
-            string id;
-            string value;
-            if (word[0] is 'b' or 'B' or 'r' or 'R' or 's' or 'S')
+            var vector = word[0] is 'b' or 'B' or 'r' or 'R' or 's' or 'S';
+            var id = word[1..];
+            if (vector)
             {
                 if (!tokens.TryRead(out id))
                 {
@@ -117,41 +141,19 @@ public static class VcdReader
                 {
                     continue;
                 }
-                value = word[1..].ToLowerInvariant();
             }
-            else
-            {
-                id = word[1..];
-                value = word[..1].ToLowerInvariant();
-            }
-            if (!changes.TryGetValue(id, out var events))
+            if (!ids.TryGetValue(id, out var events))
+
             {
                 throw Error("VCD 包含未定义的数字信号编号。");
             }
-            if (value.Length == 0 || value.Any(character => character is not ('0' or '1' or 'x' or 'z')))
-            {
-                throw Error("VCD 数字信号数值无效。");
-            }
-            if (++count > 1000000)
-            {
-                throw WaveLimit("VCD 超过一百万次变化");
-            }
-            if (events.Count > 0 && events[^1].Tick == tick)
-            {
-                events[^1] = new(tick, value);
-            }
-            else if (events.Count == 0 || events[^1].Value != value)
-            {
-                events.Add(new(tick, value));
-            }
+            events.Append(tick, vector ? word[1..] : word[..1]);
         }
         if (!header || signals.Count == 0)
         {
             throw Error("VCD 中没有可显示的数字信号。");
         }
-        // VCD 的端口别名共用事件数组，避免多个层级把同一百万事件复制数十份。
-        var arrays = changes.ToDictionary(pair => pair.Key, pair => pair.Value.ToArray());
-        return new(scale, tick, signals.Select(signal => new HdlWaveSignal(signal.Name, signal.Width, arrays[signal.Id])
+        return new(scale, tick, signals.Select(signal => new HdlWaveSignal(signal.Name, signal.Width, changes[signal.Id])
         {
             DeclaredRange = signal.Range
         }).ToArray());
@@ -176,26 +178,56 @@ public static class VcdReader
     }
 
     private static StudioXException Error(string message) => new("HDL_VCD", message);
-    private static StudioXException WaveLimit(string reason) => new("HDL_SIM_WAVE_LIMIT",
+    internal static StudioXException WaveLimit(string reason) => new("HDL_SIM_WAVE_LIMIT",
         reason + "。请用「选择信号」只记录需要观察的低频信号，或缩短仿真时间。");
 
-    // 按需分词，避免 32 MiB 波形先膨胀成数百万个正则 Match 对象。
-    private sealed class TokenReader(string text)
+    // 交替使用两块缓冲区，跨块的向量值在读取下一项信号编号时仍然有效。
+    private sealed class TokenReader(StreamReader reader, CancellationToken token)
     {
+        private char[] buffer = new char[65536];
+        private char[] spare = new char[65536];
         private int position;
-        internal bool TryRead(out string token)
+        private int length;
+        private bool eof;
+
+        internal bool TryRead(out ReadOnlySpan<char> word)
         {
-            while (position < text.Length && char.IsWhiteSpace(text[position]))
+            var swapped = false;
+            while (true)
             {
-                position++;
+                while (position < length && char.IsWhiteSpace(buffer[position]))
+                {
+                    position++;
+                }
+                var start = position;
+                while (position < length && !char.IsWhiteSpace(buffer[position]))
+                {
+                    position++;
+                }
+                if (position < length || eof)
+                {
+                    word = buffer.AsSpan(start, position - start);
+                    return !word.IsEmpty;
+                }
+                token.ThrowIfCancellationRequested();
+                position -= start;
+                if (position == buffer.Length)
+                {
+                    throw Error("VCD 中的单个标识或数值过长。");
+                }
+                // 同一次读取即使跨过多个空白块，也不能覆盖上一次返回的向量值。
+                var target = swapped ? buffer : spare;
+                buffer.AsSpan(start, position).CopyTo(target);
+                if (!swapped)
+                {
+                    (spare, buffer) = (buffer, spare);
+                }
+                swapped = true;
+                var read = reader.ReadBlock(buffer.AsSpan(position));
+                length = position + read;
+                eof = length < buffer.Length;
+                position = 0;
             }
-            var start = position;
-            while (position < text.Length && !char.IsWhiteSpace(text[position]))
-            {
-                position++;
-            }
-            token = text[start..position];
-            return position > start;
         }
     }
 }

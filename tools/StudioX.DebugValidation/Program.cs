@@ -15,6 +15,14 @@ if (args is ["--image-verification", var imageVerificationOutput])
 {
     return await ImageVerificationChecks.RunAsync(imageVerificationOutput);
 }
+if (args is ["--f103-stlink", var stLinkRuntime, var stLinkOutput])
+{
+    return await F103StLinkChecks.RunAsync(stLinkRuntime, stLinkOutput);
+}
+if (args is ["--stm32-unicode", var f103Archive, var f103Runtime, var f103Output])
+{
+    return await NonAsciiStm32Checks.RunAsync(f103Archive, f103Runtime, f103Output);
+}
 if (args is ["--stm32", var packDirectory, var stm32Runtime, var matrixOutput])
 {
     return await Stm32TargetChecks.RunAsync(packDirectory, stm32Runtime, matrixOutput);

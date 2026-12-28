@@ -3,6 +3,7 @@ param(
     [string]$OutputDirectory
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Invoke-StudioXPrivateTool.ps1')
 $repo = Split-Path -Parent $PSScriptRoot
 if (!$OutputDirectory)
 {
@@ -38,51 +39,8 @@ function Text-Sha([string]$value)
 }
 function Invoke-PcTool([string]$program, [string[]]$toolArguments, [string]$workingDirectory, [string]$gccRoot, [string]$inputText = '')
 {
-    $start = [Diagnostics.ProcessStartInfo]::new()
-    $start.FileName = $program;
-    $start.WorkingDirectory = $workingDirectory
-    $start.UseShellExecute = $false;
-    $start.CreateNoWindow = $true
-    $start.RedirectStandardOutput = $true;
-    $start.RedirectStandardError = $true;
-    $start.RedirectStandardInput = $true
-    foreach ($item in $toolArguments)
-    {
-        $start.ArgumentList.Add($item)
-    }
-    foreach ($name in @('GCC_EXEC_PREFIX', 'COMPILER_PATH', 'LIBRARY_PATH', 'CPATH', 'C_INCLUDE_PATH', 'CPLUS_INCLUDE_PATH', 'OBJC_INCLUDE_PATH', 'CMAKE_PREFIX_PATH', 'CMAKE_TOOLCHAIN_FILE', 'INCLUDE', 'LIB', 'LIBPATH', 'CC', 'CXX', 'AR', 'LD', 'PKG_CONFIG_PATH', 'PYTHONHOME', 'PYTHONPATH'))
-    {
-        $start.Environment.Remove($name) | Out-Null
-    }
-    $start.Environment['PATH'] = (Join-Path $gccRoot 'bin') + ';' + (Join-Path $env:SystemRoot 'System32') + ';' + $env:SystemRoot
-    $process = [Diagnostics.Process]::new();
-    $process.StartInfo = $start
-    try
-    {
-        $process.Start() | Out-Null
-        $stdout = $process.StandardOutput.ReadToEndAsync();
-        $stderr = $process.StandardError.ReadToEndAsync()
-        if ($inputText)
-        {
-            $process.StandardInput.Write($inputText)
-        };
-        $process.StandardInput.Close()
-        if (!$process.WaitForExit(60000))
-        {
-            $process.Kill($true);
-            throw "PC tool timed out: $([IO.Path]::GetFileName($program))"
-        }
-        $text = $stdout.GetAwaiter().GetResult() + $stderr.GetAwaiter().GetResult()
-        if ($process.ExitCode -ne 0)
-        {
-            throw "PC tool failed ($($process.ExitCode)): $([IO.Path]::GetFileName($program))`n$text"
-        }
-        return $text.Trim()
-    }
-    finally
-    {
-        $process.Dispose()
-    }
+    $text = Invoke-StudioXPrivateTool -Program $program -ToolArguments $toolArguments -WorkingDirectory $workingDirectory -ToolDirectories @(Join-Path $gccRoot 'bin') -InputText $inputText
+    return $text.Trim()
 }
 $gccVersion = Invoke-PcTool (Join-Path $sourceRoot 'bin/gcc.exe') @('-dumpfullversion') $sourceRoot $sourceRoot
 $target = Invoke-PcTool (Join-Path $sourceRoot 'bin/gcc.exe') @('-dumpmachine') $sourceRoot $sourceRoot

@@ -14,7 +14,6 @@ public sealed class SimulationLabService(DeviceHub devices) : IAsyncDisposable
     private FrameSubscription? logSubscription;
     private FrameSubscription? plotSubscription;
     private Task[] consumers = [];
-    private CancellationTokenSource? captureCancellation;
     private FrameSubscription? captureSubscription;
     private Task? captureTask;
     private long generation;
@@ -82,10 +81,9 @@ public sealed class SimulationLabService(DeviceHub devices) : IAsyncDisposable
                 throw new StudioXException("CAPTURE_EXISTS", "记录器不覆盖已有文件，请使用新文件名。");
             }
 
-            captureCancellation = new CancellationTokenSource();
             captureSubscription = session.Subscribe(1024);
             // CaptureFile 使用 CreateNew；检查后另一个进程创建同名文件也不会被覆盖。
-            captureTask = CaptureFile.WriteAsync(path, session, captureSubscription, captureCancellation.Token);
+            captureTask = CaptureFile.WriteAsync(path, session, captureSubscription, CancellationToken.None);
             if (captureTask.IsCompleted)
             {
                 try
@@ -166,12 +164,9 @@ public sealed class SimulationLabService(DeviceHub devices) : IAsyncDisposable
         var cleanup = new ResourceCleanup();
         try
         {
-            await captureCancellation!.CancelAsync().ConfigureAwait(false);
+            // 先停止接收新帧，再让记录器读完有界队列。直接取消会丢掉已入队且未计入溢出的帧。
+            captureSubscription!.Dispose();
             await captureTask.ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (captureCancellation!.IsCancellationRequested)
-        {
-            // 取消是记录结束；CaptureFile 的 finally 已经刷新写入缓冲。
         }
         catch (Exception ex)
         {
@@ -190,14 +185,9 @@ public sealed class SimulationLabService(DeviceHub devices) : IAsyncDisposable
     private void ReleaseCapture()
     {
         var subscription = captureSubscription;
-        var cancellation = captureCancellation;
         captureTask = null;
         captureSubscription = null;
-        captureCancellation = null;
-        var cleanup = new ResourceCleanup();
-        cleanup.Run(() => subscription?.Dispose());
-        cleanup.Run(() => cancellation?.Dispose());
-        cleanup.ThrowIfFailed("模拟记录器资源释放失败。");
+        subscription?.Dispose();
     }
 
     private async Task ConsumeLogAsync(FrameSubscription subscription, long connectionGeneration, CancellationToken token)

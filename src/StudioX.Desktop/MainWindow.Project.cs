@@ -18,7 +18,7 @@ public partial class MainWindow
             return;
         }
         // 先确认目标仍是工程，再关闭当前文档和调试会话。
-        var project = await ProjectService.ReadAsync(directory, token);
+        var project = await Task.Run(() => ProjectService.ReadAsync(directory, token), token);
         if (!await ConfirmDocumentsAsync(decide))
         {
             return;
@@ -28,11 +28,22 @@ public partial class MainWindow
         CancelBuildMemoryRefresh();
         // 官方 SDK 示例保留原文件名和目录；由创建记录指定入口，旧工程继续使用原有默认位置。
         var mainPath = project.EntryFile ?? (project.Kind == ProjectKind.CubeMx ? "Core/Src/main.c" : "src/main.c");
-        var source = !restoringEditorSession && services.Files.FileExists(directory, mainPath)
-            ? await services.Files.ReadAsync(directory, mainPath, token)
-            : null;
+        // 缓存命中的异步读取也可能在调用线程完成。将器件目录解析、入口文件读取和下载配置一起移出 UI，
+        // 在绑定新工程前取得完整结果，避免先清空再重建烧录器和调试控件。
+        var openEntry = !restoringEditorSession;
+        var (source, download) = await Task.Run(async () =>
+        {
+            var entry = openEntry && services.Files.FileExists(directory, mainPath)
+                ? await services.Files.ReadAsync(directory, mainPath, token)
+                : null;
+            var configuration = await services.Downloads.ConfigurationAsync(directory, token);
+            return (entry, configuration);
+        }, token);
+        token.ThrowIfCancellationRequested();
+        ClearAg32Documents();
         ClearEditorDocuments();
         projectDirectory = directory;
+        ResetBuildHistory();
         ResetFirstProjectEvidence();
         lastFailure = "";
         healthDirectory = directory;
@@ -47,7 +58,7 @@ public partial class MainWindow
         StartProjectSynchronization(directory);
         await ProjectTerminal.SetProjectAsync(directory);
         await services.Debugger.OpenProjectAsync(directory, token);
-        ApplyDownloadConfiguration(null);
+        ApplyDownloadConfiguration(download);
         // 新建入口负责关闭确认；器件与模板入口仅展示当前工程配置。
         PackagesTab.Visibility = Visibility.Collapsed;
         ProjectLabel.Text = directory;
@@ -62,10 +73,15 @@ public partial class MainWindow
         ToolsetLabel.Text = project.Kind == ProjectKind.Zephyr
             ? "Zephyr " + project.Zephyr!.ZephyrVersion + " · " + project.DeviceId
             : $"开发环境组件 / {project.ToolsetId} {project.ToolsetVersion}";
-        ApplyDownloadConfiguration(await services.Downloads.ConfigurationAsync(directory, token));
+        string? cubeWarning = null;
         if (source is not null)
         {
+            // 配置已在后台预读，绑定工具栏后主动让出一帧，避免与首次编辑器布局占用同一轮输入调度。
+            await Dispatcher.InvokeAsync(static () =>
+            {
+            }, System.Windows.Threading.DispatcherPriority.Background, token);
             ShowSource(source);
+            cubeWarning = await ProtectCubeMxSourceAsync(directory, source, "CubeMX 打开工程", token);
         }
         else
         {
@@ -138,7 +154,7 @@ public partial class MainWindow
             await services.Intelligence.StartAsync(directory, token);
             QueueLiveDiagnostics();
             Status.Text = IsStcSdccProject ? "已打开 " + project.Name + " · 通用 C 代码提示已就绪；8051 扩展语义以 SDCC 编译为准"
-                : "已打开 " + project.Name + " · " + services.Intelligence.StatusDescription;
+                : cubeWarning ?? "已打开 " + project.Name + " · " + services.Intelligence.StatusDescription;
             QueueOutlineRefresh(clear: true);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -180,9 +196,14 @@ public partial class MainWindow
         {
             await projectTransitions.StopCurrentAsync(token);
             CancelProjectTreeLoading();
+            // 清空控件不会释放目录集合中引用的整棵子树，大工程关闭后应立即解除这些引用。
+            loadingProjectDirectories.Clear();
+            loadedProjectDirectories.Clear();
             CancelBuildMemoryRefresh();
+            ClearAg32Documents();
             ClearEditorDocuments();
             projectDirectory = null;
+            ResetBuildHistory();
             ResetFirstProjectEvidence();
             ClearHdlSchematic();
             ResetAiForProjectChange();
@@ -245,6 +266,14 @@ public partial class MainWindow
     private void UpdateProjectActions(bool busy)
     {
         projectActionsBusy = busy;
+        if (InterconnectDocument is { Busy: false } editor)
+        {
+            editor.Pages.IsEnabled = !busy;
+        }
+        if (Ag32ImportTab.Content is Ag32ConfigurationPreviewView preview)
+        {
+            preview.IsEnabled = !busy;
+        }
         RefreshNewProjectAg32Configuration();
         var available = projectDirectory is not null && !busy;
         VerifyProjectComponentsButton.IsEnabled = available;

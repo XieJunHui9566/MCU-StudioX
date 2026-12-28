@@ -7,8 +7,13 @@ using StudioX.Foundation;
 /// <summary>只读核对生成配置的归属，不运行用户 CMake、不猜测 SDK、不改写原生数据库。</summary>
 public static class AnalysisEnvironmentInspector
 {
-    public static async Task<AnalysisEnvironmentReport> InspectAsync(string directory, ProjectManifest project,
+    public static Task<AnalysisEnvironmentReport> InspectAsync(string directory, ProjectManifest project,
         ResolvedToolset? tools = null, CancellationToken token = default)
+        => InspectAsync(directory, project, tools, new CompilationResponseFiles(), null, token);
+
+    // 加载与健康检查使用同一份有界数据库。逐条投影，不为大 SDK 保留第二套原始参数。
+    internal static async Task<AnalysisEnvironmentReport> InspectAsync(string directory, ProjectManifest project,
+        ResolvedToolset? tools, CompilationResponseFiles responses, Action<string, string, string[]>? collect, CancellationToken token)
     {
         var root = Path.GetFullPath(directory);
         var database = PathBoundary.Resolve(root, ".build/compile_commands.json");
@@ -18,7 +23,6 @@ public static class AnalysisEnvironmentInspector
         }
         var issues = new List<AnalysisEnvironmentIssue>();
         var count = 0;
-        var responses = new CompilationResponseFiles();
         var inspectedSpecs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
         {
@@ -142,34 +146,66 @@ public static class AnalysisEnvironmentInspector
             {
                 throw new JsonException("compile_commands.json 必须为数组。");
             }
+            var normalizedRoot = EspressifPathIdentity.NormalizePath(root);
+            var directories = new Dictionary<string, string>(StringComparer.Ordinal);
+            var compilers = new HashSet<string>(StringComparer.Ordinal);
             foreach (var entry in json.RootElement.EnumerateArray())
             {
                 token.ThrowIfCancellationRequested();
                 var working = Path.GetFullPath(entry.GetProperty("directory").GetString()!, root);
-                var file = Path.GetFullPath(entry.GetProperty("file").GetString()!, working);
+                var source = entry.GetProperty("file").GetString()!;
+                var file = Path.GetFullPath(source, working);
                 if (Path.GetExtension(file).ToLowerInvariant() is not (".c" or ".cpp" or ".cc" or ".cxx"))
                 {
                     continue;
                 }
                 count++;
-                if (!Inside(root, working))
+                // 大多数翻译单元共用工作目录和编译器。只在本次检查中按完整路径复用，重载时重新解析别名。
+                if (!directories.TryGetValue(working, out var normalized))
                 {
-                    Add("LANGUAGE_DATABASE_PROJECT", "编译数据库仍引用其他工程目录", "工程已移动或复制，请预览并重建配置缓存。", "directory=" + working, true);
+                    normalized = EspressifPathIdentity.NormalizePath(working);
+                    if (!InsideNormalized(normalizedRoot, normalized))
+                    {
+                        Add("LANGUAGE_DATABASE_PROJECT", "编译数据库仍引用其他工程目录", "工程已移动或复制，请预览并重建配置缓存。", "directory=" + working, true);
+                    }
+                    if (directories.Count < 1024)
+                    {
+                        directories.Add(working, normalized);
+                    }
                 }
                 var arguments = entry.TryGetProperty("arguments", out var values)
-                    ? values.EnumerateArray().Select(value => value.GetString()!).ToArray()
+                    ? values.EnumerateArray().Select(value => value.GetString() ?? throw new JsonException("编译参数不能为 null。")).ToArray()
                     : CodeIntelligenceService.SplitCMakeCommand(entry.GetProperty("command").GetString()!);
                 if (arguments.Length == 0)
                 {
                     throw new JsonException("编译命令为空：" + file);
                 }
-                InspectSpecs(responses.Expand(arguments, working));
+                var expanded = responses.Expand(arguments, working);
+                InspectSpecs(expanded);
                 if (tools is not null && project.Espressif is not null)
                 {
                     var compiler = Path.GetFullPath(arguments[0], working);
-                    if (!MatchesCompiler(compiler, tools, project.Espressif))
+                    if (!compilers.Contains(compiler) && !MatchesCompiler(compiler, tools, project.Espressif))
                     {
                         Add("LANGUAGE_DATABASE_TOOLSET", "编译数据库与锁定编译器不同", "请重新配置工程，使用当前锁定的开发环境组件。", "compiler=" + compiler, true);
+                    }
+                    if (compilers.Count < 32)
+                    {
+                        compilers.Add(compiler);
+                    }
+                }
+                if (collect != null && issues.Count == 0)
+                {
+                    // ESP 的响应文件按实际工作目录展开，保留短路径或目录别名下的原始语义。
+                    if (project.Espressif != null)
+
+                    {
+                        collect(normalized, EspressifPathIdentity.NormalizePath(Path.GetFullPath(source, normalized)), arguments);
+                    }
+                    else
+
+                    {
+                        collect(working, file, expanded);
                     }
                 }
             }
@@ -188,6 +224,12 @@ public static class AnalysisEnvironmentInspector
             {
                 Add("LANGUAGE_DATABASE_EMPTY", "编译数据库没有 C/C++ 源文件", "请核对工程 CMake 的源文件声明并重新配置。", database);
             }
+            if (collect != null && issues.Count == 0 && (
+                directories.Any(pair => EspressifPathIdentity.NormalizePath(pair.Key) != pair.Value) ||
+                tools != null && project.Espressif is { } configured && compilers.Any(path => !MatchesCompiler(path, tools, configured))))
+            {
+                throw new StudioXException("LANGUAGE_INPUTS_CHANGED", "编译工作目录或编译器在加载期间变化，请稍后重试；未发布旧配置的诊断。");
+            }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -195,7 +237,8 @@ public static class AnalysisEnvironmentInspector
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or ArgumentException or InvalidOperationException or KeyNotFoundException or StudioXException)
         {
-            Add(error is StudioXException studio && studio.Code == "LANGUAGE_ESPRESSIF_RESPONSE" ? studio.Code : "LANGUAGE_DATABASE_INVALID",
+            Add(error is StudioXException { Code: "LANGUAGE_ESPRESSIF_RESPONSE" or "LANGUAGE_ESPRESSIF_COMMAND" or "LANGUAGE_INPUTS_CHANGED" } studio
+                ? studio.Code : "LANGUAGE_DATABASE_INVALID",
                 "原生分析配置无法读取", "请查看原始诊断，配置生成期间可稍后重试；持续失败时重新配置工程。", error.ToString());
         }
         return new(true, count, issues)
@@ -275,12 +318,10 @@ public static class AnalysisEnvironmentInspector
         var bin = Path.GetDirectoryName(tools.Tool("gcc"))!;
         return SamePath(compiler, Path.Combine(bin, "xtensa-esp-elf-gcc.exe")) || SamePath(compiler, Path.Combine(bin, "xtensa-esp-elf-g++.exe"));
     }
-    private static bool Inside(string root, string path)
-    {
-        root = EspressifPathIdentity.NormalizePath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        path = EspressifPathIdentity.NormalizePath(path);
-        return path.Equals(root, StringComparison.OrdinalIgnoreCase) || path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
-    }
+    private static bool Inside(string root, string path) =>
+        InsideNormalized(EspressifPathIdentity.NormalizePath(root), EspressifPathIdentity.NormalizePath(path));
+    private static bool InsideNormalized(string root, string path) =>
+        path.Equals(root, StringComparison.OrdinalIgnoreCase) || path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
     private static async Task<JsonDocument> ReadJsonAsync(string path, long limit, CancellationToken token)
     {
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 131072, true);

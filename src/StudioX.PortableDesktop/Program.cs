@@ -12,6 +12,7 @@ internal static class Program
         try
         {
             Options = StartupOptions.Parse(arguments);
+            StudioX.Foundation.ToolWorkspace.Configure(Options.DataDirectory);
             return AppBuilder.Configure<App>().UsePlatformDetect().LogToTrace().StartWithClassicDesktopLifetime([]);
         }
         catch (Exception error)

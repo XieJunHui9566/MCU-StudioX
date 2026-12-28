@@ -1,12 +1,15 @@
+namespace StudioX.Application;
+
+using System.Buffers;
 using System.Text;
 using StudioX.Foundation;
 using static StudioX.Application.AiChatProtocolLimits;
 
-namespace StudioX.Application;
-
-/// <summary>解码 UTF-8 与 SSE 事件边界；只有收到 [DONE] 才接受完整响应。</summary>
+/// <summary>按物理行验证 UTF-8，跨行组合 SSE 事件。只有收到 [DONE] 才接受完整响应。</summary>
 internal static class AiSseResponseReader
 {
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+
     internal static async Task<AiChatResponse> ReadAsync(HttpContent content,
         Action<AiStreamUpdate> onUpdate, CancellationToken token)
     {
@@ -15,127 +18,142 @@ internal static class AiSseResponseReader
             throw new StudioXException("AI_RESPONSE_SIZE", "AI API 流式响应过大。");
         }
 
-        await using var source = await content.ReadAsStreamAsync(token);
-        using var line = new MemoryStream();
+        await using var source = await content.ReadAsStreamAsync(token).ConfigureAwait(false);
         var block = new byte[16 * 1024];
         var accumulator = new AiStreamAccumulator(onUpdate);
-        var parser = new EventBuffer(accumulator.AppendEvent);
+        var parser = new EventBuffer(accumulator);
         long total = 0;
         int read;
-        while ((read = await source.ReadAsync(block, token)) > 0)
+        while ((read = await source.ReadAsync(block, token).ConfigureAwait(false)) > 0)
         {
             total += read;
             if (total > MaximumStreamBytes)
             {
                 throw new StudioXException("AI_RESPONSE_SIZE", "AI API 流式响应过大。");
             }
-            for (var index = 0; index < read; index++)
+            parser.Consume(block.AsSpan(0, read), token);
+            if (parser.Done)
             {
-                if (block[index] == (byte)'\n')
-                {
-                    parser.AddLine(DecodeSseLine(line));
-                    line.SetLength(0);
-                    if (parser.Done)
-                    {
-                        return accumulator.BuildResponse();
-                    }
-                }
-                else
-                {
-                    if (line.Length >= MaximumStreamLineBytes)
-                    {
-                        throw new StudioXException("AI_RESPONSE_SIZE", "AI API 流式事件过大。");
-                    }
-                    line.WriteByte(block[index]);
-                }
+                return accumulator.BuildResponse();
             }
         }
-        if (line.Length > 0)
-        {
-            parser.AddLine(DecodeSseLine(line));
-        }
-        parser.FlushEvent();
-        if (!parser.Done)
-        {
-            throw new StudioXException("AI_RESPONSE_FORMAT", "AI API 流式响应未正常结束。");
-        }
+        parser.Finish(token);
         return accumulator.BuildResponse();
     }
 
-    private static string DecodeSseLine(MemoryStream line)
+    private sealed class EventBuffer(AiStreamAccumulator accumulator)
     {
-        var bytes = line.GetBuffer().AsSpan(0, checked((int)line.Length));
-        if (bytes.Length > 0 && bytes[^1] == (byte)'\r')
-        {
-            bytes = bytes[..^1];
-        }
-        try
-        {
-            return new UTF8Encoding(false, true).GetString(bytes);
-        }
-        catch (DecoderFallbackException)
-        {
-            throw new StudioXException("AI_RESPONSE_FORMAT", "AI API 流式响应不是有效的 UTF-8 文本。");
-        }
-    }
-
-    // data: 可跨多行；空行才结束一个事件，不能按网络读取块直接解析 JSON。
-    private sealed class EventBuffer(Action<string> onEvent)
-    {
-        private readonly StringBuilder eventData = new();
+        private readonly ArrayBufferWriter<byte> fragments = new();
+        private readonly ArrayBufferWriter<byte> data = new();
+        private int characters;
 
         public bool Done
         {
             get; private set;
         }
 
-        public void AddLine(string line)
+        public void Consume(ReadOnlySpan<byte> block, CancellationToken token)
         {
-            if (Done)
+            while (!block.IsEmpty && !Done)
             {
-                return;
+                token.ThrowIfCancellationRequested();
+                var end = block.IndexOf((byte)'\n');
+                var part = end < 0 ? block : block[..end];
+                if (fragments.WrittenCount + part.Length > MaximumStreamLineBytes)
+                {
+                    throw new StudioXException("AI_RESPONSE_SIZE", "AI API 流式事件过大。");
+                }
+                if (end < 0)
+                {
+                    fragments.Write(part);
+                    return;
+                }
+                if (fragments.WrittenCount == 0)
+                {
+                    AddLine(part);
+                }
+                else
+                {
+                    fragments.Write(part);
+                    AddLine(fragments.WrittenSpan);
+                    fragments.ResetWrittenCount();
+                }
+                block = block[(end + 1)..];
             }
-            line = line.TrimStart('\uFEFF');
-            if (line.Length == 0)
+        }
+
+        public void Finish(CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (fragments.WrittenCount > 0)
+            {
+                AddLine(fragments.WrittenSpan);
+            }
+            FlushEvent();
+            if (!Done)
+            {
+                throw new StudioXException("AI_RESPONSE_FORMAT", "AI API 流式响应未正常结束。");
+            }
+        }
+
+        private void AddLine(ReadOnlySpan<byte> line)
+        {
+            if (!line.IsEmpty && line[^1] == (byte)'\r')
+            {
+                line = line[..^1];
+            }
+            while (line.StartsWith("\uFEFF"u8))
+            {
+                line = line[3..];
+            }
+            if (line.IsEmpty)
             {
                 FlushEvent();
                 return;
             }
-            if (!line.StartsWith("data:", StringComparison.Ordinal))
+            // 包括注释在内的所有行必须是合法 UTF-8。物理行按字节限长，合并事件沿用 UTF-16 字符预算。
+            int count;
+            try
+            {
+                count = StrictUtf8.GetCharCount(line);
+            }
+            catch (DecoderFallbackException)
+            {
+                throw new StudioXException("AI_RESPONSE_FORMAT", "AI API 流式响应不是有效的 UTF-8 文本。");
+            }
+            if (!line.StartsWith("data:"u8))
             {
                 return;
             }
-            var value = line.AsSpan(5);
-            if (value.Length > 0 && value[0] == ' ')
-            {
-                value = value[1..];
-            }
-            if (eventData.Length + value.Length + 1 > MaximumStreamLineBytes)
+            var prefix = line.Length > 5 && line[5] == (byte)' ' ? 6 : 5;
+            var length = count - prefix;
+            if (characters + length + 1 > MaximumStreamLineBytes)
             {
                 throw new StudioXException("AI_RESPONSE_SIZE", "AI API 流式事件过大。");
             }
-            if (eventData.Length > 0)
+            if (characters > 0)
             {
-                eventData.Append('\n');
+                data.Write("\n"u8);
+                characters++;
             }
-            eventData.Append(value);
+            data.Write(line[prefix..]);
+            characters += length;
         }
 
-        public void FlushEvent()
+        private void FlushEvent()
         {
-            if (Done || eventData.Length == 0)
+            if (Done || data.WrittenCount == 0)
             {
                 return;
             }
-            var payload = eventData.ToString();
-            eventData.Clear();
-            if (payload == "[DONE]")
+            if (data.WrittenSpan.SequenceEqual("[DONE]"u8))
             {
                 Done = true;
                 return;
             }
-
-            onEvent(payload);
+            accumulator.AppendEvent(data.WrittenMemory);
+            data.ResetWrittenCount();
+            characters = 0;
         }
     }
 }

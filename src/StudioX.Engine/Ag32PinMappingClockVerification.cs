@@ -11,7 +11,8 @@ internal static class Ag32PinMappingClockVerification
 {
     private const string SdcRelativePath = "studiox-clocks.sdc";
 
-    internal static async Task CreateSdcAsync(string build, CancellationToken token, bool basicMapping = false)
+    internal static async Task CreateSdcAsync(string build, CancellationToken token, bool basicMapping = false,
+        Hdl.Ag32NativeBuildSettings? native = null, Ag32SoftIp[]? ips = null)
     {
         var header = await ReadAsync(build, "pins.hx", token);
         var text = RenderSdc(header);
@@ -19,6 +20,22 @@ internal static class Ag32PinMappingClockVerification
         {
             var netlist = await ReadAsync(build, "pins.vx", token);
             text += Ag32PinMappingTimingConstraints.Render(header, netlist) + Ag32PeripheralSupport.AnalogSdc(netlist) + Ag32HyperRam.Timing(header, netlist);
+        }
+        else if (native is not null)
+        {
+            // 未被用户逻辑使用的 BUS 门可能在综合中被裁掉，只约束 VQM 中实际存在的硬核连接。
+            var mapped = await File.ReadAllTextAsync(PathBoundary.Resolve(build, "pins.vqm"), token);
+            var pins = native.SdcFiles.Length > 0 ? null : await ReadAsync(build, "pins.vex", token);
+            var pads = Ag32SoftIpDesign.Pads(ips ?? []).ToArray();
+            var outputs = pads.Where(p => p.Direction == "OUTPUT").Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
+            var dq = pads.Where(p => p.Direction == "INOUT").Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
+            text += Ag32PinMappingTimingConstraints.Render(header, mapped, nativeClocks: true, nativePinMap: pins,
+                outputs: outputs, openDrain: dq);
+        }
+        else
+        {
+            // 图形保存仅运行 VE 转换，无综合网表。最终布线端点必须在 F7 时核对。
+            text += "# Preview only. F7 adds clock and applicable I/O routing constraints after synthesis.\n";
         }
         await File.WriteAllTextAsync(PathBoundary.Resolve(build, SdcRelativePath), text, token);
     }

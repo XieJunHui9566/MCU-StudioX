@@ -5,13 +5,55 @@ using System.Text;
 /// <summary>有界串口文本终端。跨接收分片保留 ANSI 状态；仅解释显示序列，不执行 OSC/设备查询。</summary>
 public sealed class AnsiTerminal
 {
-    private sealed record Cell(char Value, TerminalStyle Style);
+    private const int MaximumLines = 2000;
+    private static readonly TerminalStyle DefaultStyle = new();
+    private readonly record struct Cell(char Value, TerminalStyle Style);
+
     private sealed class Line(DateTimeOffset time)
     {
-        public DateTimeOffset Time = time; public List<Cell> Cells = [];
+        public DateTimeOffset Time = time;
+        public readonly List<Cell> Cells = [];
     }
-    private readonly List<Line> lines = [];
-    private TerminalStyle style = new();
+
+    // ANSI 光标始终使用逻辑行号。到达上限后循环使用最早一行，快照只暴露文本和不可变样式。
+    private sealed class LineHistory
+    {
+        private readonly Line?[] storage = new Line[MaximumLines];
+        private int first;
+        public int Count
+        {
+            get; private set;
+        }
+        public Line this[int index] => storage[(first + index) % MaximumLines]!;
+
+        public void Append(DateTimeOffset time)
+        {
+            if (Count < MaximumLines)
+            {
+                storage[(first + Count) % MaximumLines] = new(time);
+                Count++;
+                return;
+            }
+            var recycled = this[0];
+            recycled.Time = time;
+            recycled.Cells.Clear();
+            first = (first + 1) % MaximumLines;
+        }
+
+        public void Truncate(int count)
+        {
+            while (Count > count)
+            {
+                Count--;
+                storage[(first + Count) % MaximumLines] = null;
+            }
+        }
+
+        public void Clear() => Truncate(0);
+    }
+
+    private readonly LineHistory lines = new();
+    private TerminalStyle style = DefaultStyle;
     private readonly StringBuilder sequence = new();
     private int state, row, column, savedRow, savedColumn;
     private long version, trimmed;
@@ -20,7 +62,7 @@ public sealed class AnsiTerminal
     public void Clear()
     {
         lines.Clear();
-        style = new();
+        style = DefaultStyle;
         state = row = column = savedRow = savedColumn = 0;
         sequence.Clear();
         trimmed = 0;
@@ -28,12 +70,14 @@ public sealed class AnsiTerminal
     }
     public void ResetControl()
     {
-        style = new();
+        style = DefaultStyle;
         state = 0;
         sequence.Clear();
         version++;
     }
-    public void Feed(string text, DateTimeOffset time, bool ansi)
+    public void Feed(string text, DateTimeOffset time, bool ansi) => Feed(text.AsSpan(), time, ansi);
+
+    internal void Feed(ReadOnlySpan<char> text, DateTimeOffset time, bool ansi)
     {
         currentTime = time;
         foreach (var ch in text)
@@ -172,20 +216,23 @@ public sealed class AnsiTerminal
     {
         while (lines.Count <= row)
         {
-            lines.Add(new(currentTime));
+            lines.Append(currentTime);
         }
     }
     private void NewLine()
     {
         row++;
         column = 0;
-        EnsureLine();
-        if (lines.Count > 2000)
+        if (row == MaximumLines)
         {
-            lines.RemoveAt(0);
+            lines.Append(currentTime);
             row--;
             savedRow = Math.Max(0, savedRow - 1);
             trimmed++;
+        }
+        else
+        {
+            EnsureLine();
         }
     }
     private void Put(char ch)
@@ -196,11 +243,19 @@ public sealed class AnsiTerminal
         }
         EnsureLine();
         var line = lines[row];
-        while (line.Cells.Count <= column)
+        while (line.Cells.Count < column)
         {
-            line.Cells.Add(new(' ', new()));
+            line.Cells.Add(new(' ', DefaultStyle));
         }
-        line.Cells[column++] = new(ch, style);
+        if (line.Cells.Count == column)
+        {
+            line.Cells.Add(new(ch, style));
+        }
+        else
+        {
+            line.Cells[column] = new(ch, style);
+        }
+        column++;
     }
     private void Apply(char command)
     {
@@ -225,7 +280,7 @@ public sealed class AnsiTerminal
                 row = Math.Max(0, row - P(0));
                 break;
             case 'B':
-                row = Math.Min(1999, row + P(0));
+                row = Math.Min(MaximumLines - 1, row + P(0));
                 EnsureLine();
                 break;
             case 'C':
@@ -239,7 +294,7 @@ public sealed class AnsiTerminal
                 break;
             case 'H':
             case 'f':
-                row = Math.Clamp(P(0) - 1, 0, 1999);
+                row = Math.Clamp(P(0) - 1, 0, MaximumLines - 1);
                 column = Math.Clamp(P(1) - 1, 0, 511);
                 EnsureLine();
                 break;
@@ -283,10 +338,7 @@ public sealed class AnsiTerminal
                     {
                         lines[row].Cells.RemoveRange(column, lines[row].Cells.Count - column);
                     }
-                    if (row + 1 < lines.Count)
-                    {
-                        lines.RemoveRange(row + 1, lines.Count - row - 1);
-                    }
+                    lines.Truncate(row + 1);
                 }
                 break;
         }
@@ -315,7 +367,7 @@ public sealed class AnsiTerminal
             var code = values[i];
             style = code switch
             {
-                0 => new(),
+                0 => DefaultStyle,
                 1 => style with { Bold = true },
                 3 => style with { Italic = true },
                 4 => style with { Underline = true },

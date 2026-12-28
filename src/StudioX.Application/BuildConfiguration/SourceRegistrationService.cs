@@ -73,7 +73,8 @@ public sealed class SourceRegistrationService(ProjectFileService files)
         var snapshot = opened ?? new(disk, disk.Text);
         var idf = manifest.Espressif?.Framework == "esp-idf";
         var parser = new SourceListEditor(snapshot.Text, idf, manifest.ToolsetId == Mx251Profile.ToolsetId || manifest.Kind == ProjectKind.Pic);
-        var targets = parser.Describe(value => ResolveSource(project, configuration, value));
+        var directory = Path.GetDirectoryName(PathBoundary.Resolve(project, configuration))!;
+        var targets = parser.Describe(value => ResolveSource(project, directory, value));
         return new(project, identity, snapshot, opened is not null, idf, targets, manifest.ToolsetId == Mx251Profile.ToolsetId || manifest.Kind == ProjectKind.Pic);
     }
 
@@ -132,8 +133,9 @@ public sealed class SourceRegistrationService(ProjectFileService files)
         }
         var configuration = context.Configuration.Source.RelativePath;
         var parser = new SourceListEditor(context.Configuration.Text, context.EspIdf, context.Mx251);
-        var after = parser.Change(target, operations, value => ResolveSource(context.ProjectDirectory, configuration, value),
-            value => Path.GetRelativePath(Path.GetDirectoryName(PathBoundary.Resolve(context.ProjectDirectory, configuration))!, PathBoundary.Resolve(context.ProjectDirectory, value)).Replace('\\', '/'));
+        var directory = Path.GetDirectoryName(PathBoundary.Resolve(context.ProjectDirectory, configuration))!;
+        var after = parser.Change(target, operations, value => ResolveSource(context.ProjectDirectory, directory, value),
+            value => Path.GetRelativePath(directory, PathBoundary.Resolve(context.ProjectDirectory, value)).Replace('\\', '/'));
         if (context.Configuration.Source.Encoding.GetByteCount(after) + context.Configuration.Source.Encoding.GetPreamble().Length > 4 * 1024 * 1024)
         {
             throw new StudioXException("SOURCE_SIZE", "登记后的构建文件超过编辑器读取范围。");
@@ -222,13 +224,13 @@ public sealed class SourceRegistrationService(ProjectFileService files)
         }
         return false;
     }
-    private static string ResolveSource(string project, string configuration, string value)
+    private static string ResolveSource(string project, string directory, string value)
     {
         if (Path.IsPathRooted(value) || value.IndexOfAny(['$', '\\', '"', '*', '?']) >= 0)
         {
             throw SourceListEditor.Unsupported("登记路径必须是明确的项目内相对路径");
         }
-        var full = Path.GetFullPath(value, Path.GetDirectoryName(PathBoundary.Resolve(project, configuration))!);
+        var full = Path.GetFullPath(value, directory);
         var relative = Path.GetRelativePath(project, full).Replace('\\', '/');
         _ = PathBoundary.Resolve(project, relative);
         return relative;

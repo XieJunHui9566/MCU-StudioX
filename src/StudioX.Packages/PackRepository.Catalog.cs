@@ -55,8 +55,9 @@ public sealed partial class PackRepository
         {
             throw new StudioXException("PACK_INSTALLATION", "安装记录格式不支持。");
         }
-        var hashes = await JsonStore.ReadAsync<Dictionary<string, string>>(PathBoundary.Resolve(directory, HashIndex), token);
-        if (CalculateContentHash(hashes) != install.ContentHash || !hashes.TryGetValue("manifest.json", out var manifestHash))
+        await using var index = File.OpenRead(PathBoundary.Resolve(directory, PackArchive.HashIndex));
+        var hashes = await PackArchive.ReadDeviceIndexAsync(index, token);
+        if (PackContentHash.Calculate(hashes, token) != install.ContentHash || !hashes.TryGetValue("manifest.json", out var manifestHash))
         {
             throw new StudioXException("PACK_HASH", "已安装芯片包的内容索引发生变化。");
         }

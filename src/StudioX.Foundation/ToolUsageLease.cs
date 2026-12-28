@@ -95,8 +95,9 @@ public sealed class ToolUsageLease : IDisposable
     {
         var identity = Normalize(toolRoot).TrimEnd(Path.DirectorySeparatorChar).ToUpperInvariant();
         var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
-        // 租约不写入受哈希保护的工具目录；临时目录按当前用户隔离。
-        return Path.Combine(Path.GetTempPath(), "StudioX-tool-leases", key + ".lock");
+        // 同一用户的 IDE、CLI 和不同数据配置必须竞争同一把锁，不能由继承的 TEMP 决定锁身份。
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        return PathBoundary.Resolve(local, "MCUStudioX/locks/toolsets/" + key + ".lock");
     }
     private static string Normalize(string path)
     {

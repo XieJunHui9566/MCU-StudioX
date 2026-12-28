@@ -1,6 +1,5 @@
 namespace StudioX.Application.Editing;
 
-using System.Text;
 using System.Text.RegularExpressions;
 using StudioX.Foundation;
 
@@ -15,7 +14,8 @@ public sealed class WorkspaceEditService(ProjectFileService files)
         => Task.Run(async () =>
         {
             // 即使工程没有文件，也要明确报告非法正则表达式和通配规则。
-            _ = TextSearchService.Find("", options, replacement, token);
+            var plan = TextSearchService.Prepare(options, replacement, token);
+            _ = plan.Find("", token);
             var included = Globs(include);
             var excluded = Globs(exclude);
             var open = buffers.Where(b => !Path.IsPathRooted(b.Source.RelativePath)).ToDictionary(b => b.Source.RelativePath, StringComparer.OrdinalIgnoreCase);
@@ -34,7 +34,7 @@ public sealed class WorkspaceEditService(ProjectFileService files)
                 {
                     throw Limit();
                 }
-                foreach (var entry in files.List(project, directory))
+                foreach (var entry in files.Enumerate(project, directory, token))
                 {
                     token.ThrowIfCancellationRequested();
                     if (entry.IsLink)
@@ -72,7 +72,7 @@ public sealed class WorkspaceEditService(ProjectFileService files)
                         continue;
                     }
                     var text = buffer?.Text ?? source.Text;
-                    var found = TextSearchService.Find(text, options, replacement, token);
+                    var found = plan.Find(text, token);
                     if (found.Count == 0)
                     {
                         continue;
@@ -100,7 +100,7 @@ public sealed class WorkspaceEditService(ProjectFileService files)
     public static string ApplyText(string text, IReadOnlyList<TextSearchMatch> edits)
     {
         var ordered = edits.OrderBy(e => e.Start).ToArray();
-        var builder = new StringBuilder();
+        long length = text.Length;
         var end = 0;
         foreach (var edit in ordered)
         {
@@ -108,15 +108,27 @@ public sealed class WorkspaceEditService(ProjectFileService files)
             {
                 throw new StudioXException("WORKSPACE_EDIT_RANGE", "修改位置无效或互相重叠，未修改文件。");
             }
-            builder.Append(text, end, edit.Start - end).Append(edit.Replacement);
+            length += (long)edit.Replacement.Length - edit.Length;
             end = edit.Start + edit.Length;
         }
-        builder.Append(text, end, text.Length - end);
-        if (builder.Length > 4 * 1024 * 1024)
+        if (length > 4 * 1024 * 1024)
         {
             throw Limit();
         }
-        return builder.ToString();
+        // 先核对所有区间和净长度。等位置插入保持调用顺序，超限计划不分配目标文本。
+        return ordered.Length == 0 ? text : string.Create((int)length, (text, ordered), static (destination, state) =>
+        {
+            var cursor = 0;
+            foreach (var edit in state.ordered)
+            {
+                var prefix = state.text.AsSpan(cursor, edit.Start - cursor);
+                prefix.CopyTo(destination);
+                edit.Replacement.AsSpan().CopyTo(destination[prefix.Length..]);
+                destination = destination[(prefix.Length + edit.Replacement.Length)..];
+                cursor = edit.Start + edit.Length;
+            }
+            state.text.AsSpan(cursor).CopyTo(destination);
+        });
     }
 
     public async Task ValidateAsync(string project, IReadOnlyList<WorkspaceFileChange> changes,
@@ -143,6 +155,22 @@ public sealed class WorkspaceEditService(ProjectFileService files)
     private static Regex[] Globs(string patterns) => patterns.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
         .Select(p => new Regex("^" + Regex.Escape(p.Replace('\\', '/')).Replace(@"\*\*/", "(?:.*/)?").Replace(@"\*", ".*").Replace(@"\?", ".") + "$",
             RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(100))).ToArray();
-    private static bool Matches(Regex[] patterns, string path, bool empty) => patterns.Length == 0 ? empty : patterns.Any(p => p.IsMatch(path) || p.IsMatch(Path.GetFileName(path)));
+    private static bool Matches(Regex[] patterns, string path, bool empty)
+    {
+        if (patterns.Length == 0)
+        {
+            return empty;
+        }
+        var name = Path.GetFileName(path.AsSpan());
+        foreach (var pattern in patterns)
+        {
+            if (pattern.IsMatch(path) || (name.Length != path.Length && pattern.IsMatch(name)))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static StudioXException Limit() => new("WORKSPACE_SEARCH_LIMIT", "工程搜索达到范围上限（10,000 文件/匹配、500 个结果文件、32 Mi 字符），请用文件过滤缩小范围；未修改文件。");
 }

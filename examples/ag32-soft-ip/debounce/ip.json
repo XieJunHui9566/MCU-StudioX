@@ -1,0 +1,38 @@
+{
+  "formatVersion": 3,
+  "id": "debounce",
+  "version": "1.0.0",
+  "title": "硬件消抖",
+  "binding": "Debounce",
+  "parameters": [
+    {
+      "name": "SAMPLES",
+      "label": "稳定拍数",
+      "minimum": 1,
+      "maximum": 16777216,
+      "defaultValue": 1000000
+    }
+  ],
+  "inputs": [
+    {
+      "name": "din",
+      "width": 1
+    }
+  ],
+  "outputs": [
+    {
+      "name": "level",
+      "width": 1
+    }
+  ],
+  "windowBytes": 0,
+  "registers": [],
+  "resources": {
+    "lut": 10,
+    "m9k": 0,
+    "parameter": "SAMPLES",
+    "lutPerUnit": 3,
+    "m9kPerUnit": 0,
+    "scale": "bits"
+  }
+}

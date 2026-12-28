@@ -248,7 +248,10 @@ public sealed class PicDownloadService(ToolsetCatalog catalog, PicBuildService b
         Directory.CreateDirectory(home);
         return await new ProcessRunner().RunAsync(new(tools.Tool("java"), [.. PicJavaRuntime.Options(home), "-jar", tools.Tool("ipecmd"), .. resolvedArguments],
             home, TimeSpan.FromMinutes(10), ToolsetEnvironment.Create(tools), RemoveEnvironment: PicJavaRuntime.AmbientVariables,
-            Output: output, StreamCompleteOutput: true, ContainProcessTree: true), token);
+            Output: output, StreamCompleteOutput: true, ContainProcessTree: true)
+        {
+            RequiresDeviceAccess = true
+        }, token);
     }
 
     private static async Task RequireProjectAsync(string root, CancellationToken token)

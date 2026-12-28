@@ -58,8 +58,7 @@ public partial class MainWindow
     private void ShowBuildLog_Click(object sender, RoutedEventArgs e) => ShowBottom(0);
     private async void ProjectTerminal_Click(object sender, RoutedEventArgs e)
     {
-        savedBottomHeight = Math.Max(savedBottomHeight, 310);
-        ShowBottom(3);
+        ShowBottom(3, 310);
         await ProjectTerminal.EnsureStartedAsync();
     }
     private async void ProjectTerminalTab_GotFocus(object sender, RoutedEventArgs e)
@@ -69,9 +68,10 @@ public partial class MainWindow
             await ProjectTerminal.EnsureStartedAsync();
         }
     }
-    private void ShowBottom(int tab)
+    private void ShowBottom(int tab, double minimum = 0)
     {
-        BottomRow.Height = new GridLength(savedBottomHeight);
+        var preferred = BottomPanel.Visibility == Visibility.Visible ? BottomRow.Height.Value : savedBottomHeight;
+        BottomRow.Height = new GridLength(Math.Max(minimum, preferred));
         BottomPanel.Visibility = Visibility.Visible;
         BottomTabs.SelectedIndex = tab;
     }
@@ -79,7 +79,7 @@ public partial class MainWindow
     {
         if (BottomPanel.Visibility == Visibility.Visible)
         {
-            savedBottomHeight = Math.Max(100, BottomRow.ActualHeight);
+            savedBottomHeight = Math.Max(100, BottomRow.Height.Value);
             BottomRow.Height = new GridLength(0);
             BottomPanel.Visibility = Visibility.Collapsed;
         }
@@ -92,7 +92,7 @@ public partial class MainWindow
     {
         if (ProjectPanel.Visibility == Visibility.Visible)
         {
-            savedProjectWidth = Math.Max(180, ProjectColumn.ActualWidth);
+            savedProjectWidth = Math.Max(180, ProjectColumn.Width.Value);
             ProjectColumn.Width = new GridLength(0);
             ProjectSplitterColumn.Width = new GridLength(0);
             ProjectPanel.Visibility = Visibility.Collapsed;

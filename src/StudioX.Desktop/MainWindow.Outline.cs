@@ -17,6 +17,10 @@ public partial class MainWindow
     private Task outlineTask = Task.CompletedTask;
     private long outlineRevision;
     private TextDocument? outlineDocument;
+    private ITextSourceVersion? outlineVersion;
+    private bool OutlineIsCurrent => outlineDocument != null && outlineDocument == SourceEditor.Document &&
+        outlineDocument.Version == outlineVersion;
+    private readonly Dictionary<CodeDocumentSymbol, EditorOutlineNode> outlineFunctions = new(ReferenceEqualityComparer.Instance);
     private string outlineText = "";
     private IReadOnlyList<CodeDocumentSymbol> outlineSymbols = [];
     private double savedOutlineWidth = 270;
@@ -25,15 +29,22 @@ public partial class MainWindow
 
     private void InitializeOutline()
     {
+        OutlineTree.AddHandler(TreeViewItem.ExpandedEvent, new RoutedEventHandler(OutlineFunction_Expanded));
         outlineTimer.Tick += (_, _) =>
         {
             outlineTimer.Stop();
             outlineTask = RefreshOutlineAsync();
         };
         SourceEditor.IsVisibleChanged += (_, _) => QueueOutlineRefresh(clear: true);
-        EditorSurface.SizeChanged += (_, _) =>
+        EditorSurface.SizeChanged += (_, args) =>
         {
-            var visible = outlinePreferred && EditorSurface.ActualWidth >= 650;
+            if (!args.WidthChanged)
+            {
+                return;
+            }
+            FitEditorActions();
+            OutlineColumn.MaxWidth = Math.Clamp(EditorSurface.ActualWidth - 364, 190, 480);
+            var visible = outlinePreferred && !aiCollapsedOutline && EditorSurface.ActualWidth >= 650;
             if (visible != (OutlinePanel.Visibility == Visibility.Visible))
             {
                 SetOutlineVisible(visible, false);
@@ -45,6 +56,7 @@ public partial class MainWindow
     {
         outlineTimer.Stop();
         outlineRevision++;
+        outlineFunctions.Clear();
         outlineCancellation?.Cancel();
         foreach (var request in outlineDetailRequests)
         {
@@ -65,7 +77,8 @@ public partial class MainWindow
             outlineSymbols = [];
             outlineDocument = null;
             outlineText = "";
-            OutlineTree.Items.Clear();
+            outlineVersion = null;
+            OutlineTree.ItemsSource = null;
         }
         OutlineFileName.Text = activeDocument is { } source ? Path.GetFileName(source.RelativePath) : "";
         OutlineFileName.ToolTip = activeDocument?.RelativePath;
@@ -103,6 +116,7 @@ public partial class MainWindow
         }
         var revision = outlineRevision;
         var document = session.Buffer;
+        var version = document.Version;
         var text = document.Text;
         var path = session.Source.RelativePath;
         var devicetree = CodeLanguage.ForFile(path) == "Devicetree";
@@ -111,7 +125,7 @@ public partial class MainWindow
         var cancellation = new CancellationTokenSource();
         outlineCancellation = cancellation;
         bool Current() => !closing && !cancellation.IsCancellationRequested && revision == outlineRevision &&
-            activeEditor == session && SourceEditor.Document == document && document.Text == text;
+            activeEditor == session && SourceEditor.Document == document && document.Version == version;
         try
         {
             // 解析和语言请求都在后台；过期返回不能覆盖已切换文件或更新后的缓冲区。
@@ -124,6 +138,7 @@ public partial class MainWindow
                 return;
             }
             outlineDocument = document;
+            outlineVersion = version;
             outlineText = text;
             outlineSymbols = symbols;
             RenderOutline();
@@ -153,7 +168,7 @@ public partial class MainWindow
 
     private void OutlineSearch_TextChanged(object sender, TextChangedEventArgs e)
     {
-        if (OutlineTree is not null && outlineDocument == SourceEditor.Document && outlineText == SourceEditor.Text)
+        if (OutlineTree is not null && OutlineIsCurrent && OutlineTree.IsEnabled)
         {
             RenderOutline();
         }
@@ -163,40 +178,65 @@ public partial class MainWindow
     {
         var query = OutlineSearch.Text.Trim();
         var devicetree = CodeLanguage.ForFile(activeDocument?.RelativePath ?? "") == "Devicetree";
+        var verilog = IsVerilogDocument;
         var expanded = new HashSet<string>();
-        void Remember(ItemsControl parent)
+        void Remember(IEnumerable<EditorOutlineNode> nodes)
         {
-            foreach (var item in parent.Items.OfType<TreeViewItem>())
+            foreach (var node in nodes)
             {
-                if (item.IsExpanded && item.Uid.Length > 0)
+                if (node.IsExpanded && node.ExpansionKey is { } key)
                 {
-                    expanded.Add(item.Uid);
+                    expanded.Add(key);
                 }
-                Remember(item);
+                if (node.Children.Count > 0)
+                {
+                    Remember(node.Children);
+                }
             }
         }
-        Remember(OutlineTree);
-        OutlineTree.Items.Clear();
+        if (OutlineTree.ItemsSource is IEnumerable<EditorOutlineNode> previous)
+        {
+            Remember(previous);
+        }
+
         var displayed = 0;
         var truncated = false;
-        var groups = IsVerilogDocument ? new[] { ("模块 / 宏", 2), ("信号", 1), ("函数 / 任务", 0) } : devicetree ? new[] { ("节点", 2), ("属性", 1) } : new[] { ("函数", 0), ("变量", 1), ("类型与其他", 2) };
+        var groups = verilog ? new[] { ("模块 / 宏", 2), ("信号", 1), ("函数 / 任务", 0) } : devicetree ? new[] { ("节点", 2), ("属性", 1) } : new[] { ("函数", 0), ("变量", 1), ("类型与其他", 2) };
+        var roots = new List<EditorOutlineNode>(groups.Length);
         foreach (var (label, group) in groups)
         {
-            var root = new TreeViewItem { IsExpanded = true, Focusable = false };
-            foreach (var symbol in outlineSymbols.Where(s => OutlineGroup(s.Kind) == group))
+            var children = new List<EditorOutlineNode>();
+            foreach (var symbol in outlineSymbols)
             {
+                if (OutlineGroup(symbol.Kind) != group)
+                {
+                    continue;
+                }
                 if (MakeItem(symbol, "", false) is { } item)
                 {
-                    root.Items.Add(item);
+                    children.Add(item);
+                }
+                if (truncated)
+                {
+                    break;
                 }
             }
-            if (root.Items.Count == 0)
+            if (children.Count > 0)
+
             {
-                continue;
+                roots.Add(new($"{label} ({children.Count})", children)
+                {
+                    IsExpanded = true,
+                    IsGroup = true
+                });
             }
-            root.Header = new TextBlock { Text = $"{label} ({root.Items.Count})", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 6, 0, 4) };
-            OutlineTree.Items.Add(root);
+            if (truncated)
+            {
+                break;
+            }
         }
+        // 只投影数据。直接往 Items 里塞 TreeViewItem 会绕过容器虚拟化，筛选一次就要构造数千套控件。
+        OutlineTree.ItemsSource = roots;
         OutlineStatus.ToolTip = null;
         OutlineStatus.Text = displayed == 0
             ? query.Length > 0 ? (devicetree ? "没有匹配的节点或属性" : "没有匹配的函数或变量") :
@@ -204,62 +244,65 @@ public partial class MainWindow
             : $"{displayed} 个{(devicetree ? "节点/属性" : "符号")} · 单击跳转" +
                 (activeEditor?.IsDirty == true ? " · 含未保存修改" : "") + (truncated ? " · 仅显示前 3000 项" : "");
 
-        TreeViewItem? MakeItem(CodeDocumentSymbol symbol, string parentKey, bool include)
+        EditorOutlineNode? MakeItem(CodeDocumentSymbol symbol, string parentKey, bool include)
         {
+            var matches = include || query.Length == 0 ||
+                symbol.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                symbol.Detail.Contains(query, StringComparison.OrdinalIgnoreCase);
+            if (!matches && symbol.Children.Count == 0)
+            {
+                return null;
+            }
             if (displayed >= 3000)
             {
                 truncated = true;
                 return null;
             }
-            var matches = include || query.Length == 0 || symbol.Name.Contains(query, StringComparison.OrdinalIgnoreCase) || symbol.Detail.Contains(query, StringComparison.OrdinalIgnoreCase);
-            var key = parentKey + "/" + symbol.Kind + ":" + symbol.Name;
-            var item = new TreeViewItem { Tag = symbol, Uid = key, Padding = new Thickness(2, 3, 2, 3) };
-            foreach (var child in symbol.Children)
+            // 先给父节点留出名额；筛选后没有命中子项时退还。深层嵌套也不会突破显示上限。
+            displayed++;
+            var function = symbol.Kind is 6 or 9 or 12;
+            var needsVariables = !verilog && function && symbol.Children.Count == 0;
+            if (needsVariables && outlineFunctions.TryGetValue(symbol, out var existing))
             {
-                if (MakeItem(child, key, matches) is { } childItem)
+                return existing;
+            }
+            var key = symbol.Children.Count > 0 || needsVariables ? $"{parentKey}/{symbol.Kind}:{symbol.Name}" : null;
+            List<EditorOutlineNode>? children = null;
+            if (symbol.Children.Count > 0)
+            {
+                foreach (var child in symbol.Children)
                 {
-                    item.Items.Add(childItem);
+                    if (MakeItem(child, key!, matches) is { } row)
+                    {
+                        (children ??= []).Add(row);
+                    }
+                    if (truncated)
+                    {
+                        break;
+                    }
+                }
+                if (!matches && children is null)
+                {
+                    displayed--;
+                    return null;
                 }
             }
-            if (!matches && item.Items.Count == 0)
+            if (needsVariables)
             {
-                return null;
+                children = [new("展开查看参数与局部变量")];
             }
-            if (!IsVerilogDocument && symbol.Kind is 6 or 9 or 12 && symbol.Children.Count == 0)
+            return new(symbol.Name, children)
             {
-                item.Items.Add(new TreeViewItem { Header = "展开查看参数与局部变量", IsEnabled = false });
-                item.Expanded += OutlineFunction_Expanded;
-            }
-            displayed++;
-            var (glyph, color, kind) = OutlineStyle(symbol.Kind);
-            var row = new StackPanel { Orientation = Orientation.Horizontal };
-            row.Children.Add(new TextBlock { Text = glyph, Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color)), FontFamily = new FontFamily("Consolas"), FontWeight = FontWeights.Bold, Width = 23, VerticalAlignment = VerticalAlignment.Center });
-            row.Children.Add(new TextBlock { Text = symbol.Name, VerticalAlignment = VerticalAlignment.Center });
-            var line = new TextBlock { Text = (symbol.SelectionRange.Start.Line + 1).ToString(), FontSize = 11, Margin = new Thickness(9, 0, 2, 0), VerticalAlignment = VerticalAlignment.Center };
-            line.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-            row.Children.Add(line);
-            item.Header = row;
-            item.ToolTip = $"{kind}  {symbol.Name}" + (symbol.Detail.Length > 0 ? "\n" + symbol.Detail : "") + $"\n第 {symbol.SelectionRange.Start.Line + 1} 行";
-            AutomationProperties.SetName(item, $"{kind} {symbol.Name}，第 {symbol.SelectionRange.Start.Line + 1} 行");
-            item.IsExpanded = ((devicetree || IsVerilogDocument) && parentKey.Length == 0) ||
-                (symbol.Kind is not (6 or 9 or 12) && query.Length > 0) || expanded.Contains(key);
-            return item;
+                Symbol = symbol,
+                ExpansionKey = key,
+                NeedsVariables = needsVariables,
+                IsExpanded = key != null && (((devicetree || verilog) && parentKey.Length == 0) ||
+                    (!function && query.Length > 0) || expanded.Contains(key))
+            };
         }
     }
 
     private static int OutlineGroup(int kind) => kind is 6 or 9 or 12 ? 0 : kind is 7 or 8 or 13 or 14 or 256 ? 1 : 2;
-    private static (string Glyph, string Color, string Kind) OutlineStyle(int kind) => kind switch
-    {
-        255 => ("N", "#63BC92", "节点"),
-        256 => ("p", "#58B9D8", "属性"),
-        6 or 9 or 12 => ("f", "#D5A859", "函数"),
-        7 or 8 => ("m", "#58B9D8", "成员变量"),
-        13 => ("v", "#62A2F5", "变量"),
-        14 => ("c", "#AD8BE8", "常量"),
-        5 or 10 or 11 or 23 or 26 => ("{}", "#63BC92", "类型"),
-        22 => ("e", "#AD8BE8", "枚举项"),
-        _ => ("#", "#AD8BE8", "声明")
-    };
 
     private async void OutlineTree_MouseUp(object sender, MouseButtonEventArgs e)
     {
@@ -270,7 +313,7 @@ public partial class MainWindow
             {
                 return;
             }
-            if (node is TreeViewItem { Tag: CodeDocumentSymbol symbol })
+            if (node is TreeViewItem { DataContext: EditorOutlineNode { Symbol: { } symbol } })
             {
                 e.Handled = true;
                 await NavigateOutlineAsync(symbol);
@@ -280,7 +323,7 @@ public partial class MainWindow
     }
     private async void OutlineTree_KeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter && OutlineTree.SelectedItem is TreeViewItem { Tag: CodeDocumentSymbol symbol })
+        if (e.Key == Key.Enter && OutlineTree.SelectedItem is EditorOutlineNode { Symbol: { } symbol })
         {
             e.Handled = true;
             await NavigateOutlineAsync(symbol);
@@ -288,7 +331,7 @@ public partial class MainWindow
     }
     private Task NavigateOutlineAsync(CodeDocumentSymbol symbol)
     {
-        if (!OutlineTree.IsEnabled || activeDocument is null || outlineDocument != SourceEditor.Document || outlineText != SourceEditor.Text)
+        if (!OutlineTree.IsEnabled || activeDocument is null || !OutlineIsCurrent)
         {
             return Task.CompletedTask;
         }
@@ -298,67 +341,53 @@ public partial class MainWindow
 
     private async void OutlineFunction_Expanded(object sender, RoutedEventArgs e)
     {
-        if (sender is not TreeViewItem { Tag: CodeDocumentSymbol function } item || e.OriginalSource != item ||
-            activeDocument is null || outlineDocument != SourceEditor.Document || outlineText != SourceEditor.Text)
+        if (e.OriginalSource is not TreeViewItem { DataContext: EditorOutlineNode { NeedsVariables: true, Symbol: { } function } node } ||
+            closing || activeDocument is null || !OutlineIsCurrent || !OutlineTree.IsVisible)
         {
             return;
         }
-        item.Expanded -= OutlineFunction_Expanded;
+        // 局部变量属于这版文档中的函数。筛选、折叠和滚动可回收容器，不能把异步结果写回容器。
+        node.NeedsVariables = false;
+        outlineFunctions[function] = node;
         var revision = outlineRevision;
         var path = activeDocument.RelativePath;
         var text = outlineText;
         var snapshots = CaptureCodeDocuments();
-        var cancellation = new CancellationTokenSource();
+        using var cancellation = new CancellationTokenSource();
         outlineDetailRequests.Add(cancellation);
-        item.Items.Clear();
-        item.Items.Add(new TreeViewItem { Header = "正在读取局部变量…", IsEnabled = false });
+        node.SetChildren([new("正在读取局部变量…")]);
+        bool Current() => !closing && !cancellation.IsCancellationRequested && revision == outlineRevision && OutlineIsCurrent;
         try
         {
             var variables = await Task.Run(() => services.Intelligence.FunctionVariablesAsync(path, text, function.Range, cancellation.Token, snapshots), cancellation.Token);
-            if (closing || cancellation.IsCancellationRequested || revision != outlineRevision)
+            if (!Current())
             {
                 return;
             }
-            item.Items.Clear();
-            foreach (var variable in variables)
-            {
-                var row = new StackPanel { Orientation = Orientation.Horizontal };
-                row.Children.Add(new TextBlock { Text = "v", Foreground = new SolidColorBrush(Color.FromRgb(98, 162, 245)), FontFamily = new FontFamily("Consolas"), FontWeight = FontWeights.Bold, Width = 23 });
-                row.Children.Add(new TextBlock { Text = variable.Name });
-                var line = new TextBlock { Text = (variable.Range.Start.Line + 1).ToString(), FontSize = 11, Margin = new Thickness(9, 0, 0, 0) };
-                line.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-                row.Children.Add(line);
-                var child = new TreeViewItem { Header = row, Tag = variable, ToolTip = variable.Detail + $"\n第 {variable.Range.Start.Line + 1} 行", Padding = new Thickness(2, 3, 2, 3) };
-                AutomationProperties.SetName(child, $"{variable.Detail.Split('·')[0].Trim()} {variable.Name}，第 {variable.Range.Start.Line + 1} 行");
-                item.Items.Add(child);
-            }
-            if (variables.Count == 0)
-            {
-                item.Items.Add(new TreeViewItem { Header = "没有参数或局部变量", IsEnabled = false });
-            }
+            node.SetChildren(variables.Count == 0 ? [new("没有参数或局部变量")] :
+                variables.Select(variable => new EditorOutlineNode(variable.Name) { Symbol = variable, IsLocal = true }).ToArray());
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
         }
         catch (Exception ex)
         {
-            if (!closing && !cancellation.IsCancellationRequested && revision == outlineRevision)
+            if (Current())
             {
-                item.Items.Clear();
-                item.Items.Add(new TreeViewItem { Header = "局部变量暂不可用", ToolTip = ex.Message, IsEnabled = false });
+                node.SetChildren([new("局部变量暂不可用", hint: ex.Message)]);
+                node.NeedsVariables = true;
                 await RecordAnalysisFailureAsync("局部变量", ex);
-                item.Expanded += OutlineFunction_Expanded;
             }
         }
         finally
         {
             outlineDetailRequests.Remove(cancellation);
-            cancellation.Dispose();
         }
     }
 
     private void ToggleOutline_Click(object sender, RoutedEventArgs e)
     {
+        aiCollapsedOutline = false;
         SetOutlineVisible(OutlinePanel.Visibility != Visibility.Visible);
     }
 
@@ -369,9 +398,9 @@ public partial class MainWindow
             outlinePreferred = visible;
         }
         var hide = !visible;
-        if (hide)
+        if (hide && OutlineColumn.Width.Value > 0)
         {
-            savedOutlineWidth = Math.Max(190, OutlineColumn.ActualWidth);
+            savedOutlineWidth = Math.Max(190, OutlineColumn.Width.Value);
         }
         OutlineColumn.Width = new GridLength(hide ? 0 : savedOutlineWidth);
         OutlineSplitterColumn.Width = new GridLength(hide ? 0 : 4);

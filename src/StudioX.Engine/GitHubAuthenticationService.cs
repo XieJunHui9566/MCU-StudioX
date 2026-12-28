@@ -65,13 +65,9 @@ public sealed class GitHubAuthenticationService(GitRepositoryService git)
         ValidateAccount(account);
 
         // GCM 的 get 标准输出含 password=OAuthToken，绝不能走 ProcessRunner 的日志/诊断管线。
-        var start = NewStartInfo(["get"], interactive: false, redirectInput: true);
-        using var process = new Process { StartInfo = start };
+        var start = NewStartInfo(["get"], redirectInput: true);
         token.ThrowIfCancellationRequested();
-        if (!process.Start())
-        {
-            throw new StudioXException("GITHUB_GCM_START", "无法启动内置 Git Credential Manager。");
-        }
+        using var process = ToolProcess.Launch(start, SafeEnvironment(interactive: false), errorCode: "GITHUB_GCM_START");
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(1));
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, timeout.Token);
         var input = process.StandardInput.WriteAsync($"protocol=https\nhost=github.com\nusername={account}\n\n".AsMemory(), linked.Token);
@@ -112,10 +108,10 @@ public sealed class GitHubAuthenticationService(GitRepositoryService git)
     {
         git.RequireCredentialManagerAvailable();
         return runner.RunAsync(new(git.CredentialManagerExecutable, args, git.RootDirectory, timeout,
-            SafeEnvironment(interactive: true), RemoveEnvironment: AmbientCredentialVariables()), token);
+            SafeEnvironment(interactive: true)), token);
     }
 
-    private ProcessStartInfo NewStartInfo(IReadOnlyList<string> args, bool interactive, bool redirectInput)
+    private ProcessStartInfo NewStartInfo(IReadOnlyList<string> args, bool redirectInput)
     {
         var start = new ProcessStartInfo(git.CredentialManagerExecutable)
         {
@@ -128,14 +124,6 @@ public sealed class GitHubAuthenticationService(GitRepositoryService git)
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8
         };
-        foreach (var key in AmbientCredentialVariables())
-        {
-            start.Environment.Remove(key);
-        }
-        foreach (var (key, value) in SafeEnvironment(interactive))
-        {
-            start.Environment[key] = value;
-        }
         foreach (var arg in args)
         {
             start.ArgumentList.Add(arg);
@@ -158,11 +146,6 @@ public sealed class GitHubAuthenticationService(GitRepositoryService git)
         }
         return environment;
     }
-
-    private static string[] AmbientCredentialVariables() =>
-        System.Environment.GetEnvironmentVariables().Keys.Cast<string>()
-            .Where(k => k.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase)
-                || k.StartsWith("GCM_", StringComparison.OrdinalIgnoreCase)).ToArray();
 
     private static IReadOnlyList<string> ParseAccounts(string output) => output
         .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)

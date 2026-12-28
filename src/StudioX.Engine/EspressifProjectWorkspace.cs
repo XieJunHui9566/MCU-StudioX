@@ -21,7 +21,7 @@ internal static class EspressifProjectWorkspace
         Directory.CreateDirectory(stage);
         var native = EspressifNativePath.For(stage);
         var stamp = await DebugSourceStamp.ComputeAsync(root, token);
-        var inputs = SourceFiles(root).ToArray();
+        var inputs = SourceFiles(root).ToHashSet(StringComparer.Ordinal);
         var manifest = PathBoundary.Resolve(owner, "inputs.json");
         if (File.Exists(manifest))
         {
@@ -31,7 +31,7 @@ internal static class EspressifProjectWorkspace
                 {
                     throw new StudioXException("ESPRESSIF_WORKSPACE", "私有构建输入清单含有保留路径。");
                 }
-                if (!inputs.Contains(old, StringComparer.Ordinal))
+                if (!inputs.Contains(old))
                 {
                     File.Delete(PathBoundary.Resolve(stage, old));
                 }
@@ -41,33 +41,14 @@ internal static class EspressifProjectWorkspace
         {
             await CopyChangedAsync(root, stage, relative, token);
         }
-        // 编译选项侧车位于 .build，属于输入而不是可复用的原生 CMake 缓存。
-        foreach (var relative in new[] { EspressifModuleSettings.GeneratedConfigPath, EspressifModuleSdkConfig.BaseRelativePath })
+        await SyncConfigurationAsync(root, stage, token);
+        if (stamp != await DebugSourceStamp.ComputeAsync(root, token))
         {
-            if (File.Exists(PathBoundary.Resolve(root, relative)))
-            {
-                await CopyChangedAsync(root, stage, relative, token);
-            }
+            throw new StudioXException("ESPRESSIF_BUILD_CHANGED", "准备私有构建目录期间原工程发生变化，请重新编译。");
         }
-        if (await EspressifModuleSdkConfig.ReadBaseAsync(root, token) is { } nativeBase)
+        if (!await MatchesAsync(root, stage, stamp, await DebugSourceStamp.ComputeAsync(stage, token), token))
         {
-            await CopyChangedAsync(root, stage, Path.GetRelativePath(root, nativeBase).Replace('\\', '/'), token);
-        }
-        var baseRecord = PathBoundary.Resolve(stage, EspressifModuleSdkConfig.BaseRelativePath);
-        if (File.Exists(baseRecord))
-        {
-            using var json = JsonDocument.Parse(await File.ReadAllBytesAsync(baseRecord, token));
-            using var buffer = new MemoryStream();
-            using (var writer = new Utf8JsonWriter(buffer))
-            {
-                Rewrite(json.RootElement, writer, text => text.Replace(root.Replace('\\', '/'), stage.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase)
-                    .Replace(root, stage, StringComparison.OrdinalIgnoreCase));
-            }
-            await File.WriteAllBytesAsync(baseRecord, buffer.ToArray(), token);
-        }
-        if (stamp != await DebugSourceStamp.ComputeAsync(root, token) || stamp != await DebugSourceStamp.ComputeAsync(stage, token))
-        {
-            throw new StudioXException("ESPRESSIF_BUILD_CHANGED", "准备私有构建目录期间工程发生变化，请重新编译。");
+            throw new StudioXException("ESPRESSIF_WORKSPACE", "私有构建目录与原工程输入不一致，未启动编译。请检查 SDK 配置和构建缓存。");
         }
         string Display(string text)
         {
@@ -163,14 +144,15 @@ internal static class EspressifProjectWorkspace
             {
                 var receipt = await JsonStore.ReadAsync<BuildReceipt>(PathBoundary.Resolve(stage, BuildReceipt.RelativePath), token);
                 var compiledStamp = await DebugSourceStamp.ComputeAsync(stage, token);
-                if (receipt.SourceStamp != compiledStamp || compiledStamp != await DebugSourceStamp.ComputeAsync(root, token) ||
+                var publishedStamp = await DebugSourceStamp.ComputeAsync(root, token);
+                if (receipt.SourceStamp != compiledStamp || !await MatchesAsync(root, stage, publishedStamp, compiledStamp, token) ||
                     project != await ProjectService.ReadAsync(root, token))
                 {
                     throw new StudioXException("ESPRESSIF_BUILD_CHANGED", "发布前源码或构建配置已变化，旧固件未获得下载凭据。");
                 }
                 await JsonStore.WriteAsync(PathBoundary.Resolve(root, BuildReceipt.RelativePath), receipt with
                 {
-                    SourceStamp = compiledStamp,
+                    SourceStamp = publishedStamp,
                     EspressifLayout = await EspressifFlashLayoutReader.ParseAsync(root, ".build/flasher_args.json", project.Espressif!.Target, token: token)
                 }, token);
             }
@@ -200,6 +182,73 @@ internal static class EspressifProjectWorkspace
                 throw;
             }
         }
+    }
+
+    private static async Task<bool> MatchesAsync(string root, string stage, string original, string copy, CancellationToken token)
+    {
+        if (original == copy)
+        {
+            return true;
+        }
+        // 原生配置记录按所属工程绑定绝对目录。仅跨目录校验用已验证的相对路径和配置内容，
+        // 构建开始、结束以及下载校验仍使用各自的完整指纹。
+        return File.Exists(PathBoundary.Resolve(root, EspressifModuleSdkConfig.BaseRelativePath)) &&
+            File.Exists(PathBoundary.Resolve(stage, EspressifModuleSdkConfig.BaseRelativePath)) &&
+            await DebugSourceStamp.ComputeEspressifMirrorAsync(root, token) == await DebugSourceStamp.ComputeEspressifMirrorAsync(stage, token);
+    }
+
+    private static async Task SyncConfigurationAsync(string root, string stage, CancellationToken token)
+    {
+        // 工程清理 .build 后，不得由私有缓存重新引入已经移除的模块配置。
+        const string generated = EspressifModuleSettings.GeneratedConfigPath;
+        if (File.Exists(PathBoundary.Resolve(root, generated)))
+        {
+            await CopyChangedAsync(root, stage, generated, token);
+        }
+        else if (File.Exists(PathBoundary.Resolve(stage, generated)))
+        {
+            File.Delete(PathBoundary.Resolve(stage, generated));
+        }
+        if (await EspressifModuleSdkConfig.ReadBaseAsync(root, token) is { } nativeBase)
+        {
+            var relative = Path.GetRelativePath(root, nativeBase).Replace('\\', '/');
+            await CopyChangedAsync(root, stage, relative, token);
+            await EspressifModuleSdkConfig.WriteBaseAsync(stage, relative, token);
+        }
+        else if (File.Exists(PathBoundary.Resolve(stage, EspressifModuleSdkConfig.BaseRelativePath)))
+        {
+            File.Delete(PathBoundary.Resolve(stage, EspressifModuleSdkConfig.BaseRelativePath));
+        }
+
+        // 自定义 SDKCONFIG 可以位于 .studiox 或 .build。首次创建私有副本时也要沿用原生选择。
+        var config = await EspressifModuleSdkConfig.ReadConfigurationPathAsync(root, token);
+        var prior = await EspressifModuleSdkConfig.ReadConfigurationPathAsync(stage, token);
+        const string description = EspressifModuleSdkConfig.DescriptionPath;
+        var destination = PathBoundary.Resolve(stage, description);
+        if (config is null || (config == generated && prior != generated &&
+            (await EspressifModuleConfiguration.ReadSettingsAsync(root, token)).HasOverrides))
+        {
+            // 启用模块覆盖时，生成配置已由上面独立同步，首次编译无需引入旧的 IDF 描述。
+            if (File.Exists(destination))
+            {
+                File.Delete(destination);
+            }
+            return;
+        }
+        if (config.StartsWith(".build/", StringComparison.OrdinalIgnoreCase) && config != generated)
+        {
+            await CopyChangedAsync(root, stage, config, token);
+        }
+        if (prior == config)
+        {
+            return;
+        }
+        // 仅传递已校验的工程内配置选择。reconfigure 将重建描述，不能把旧的构建路径带入私有目录。
+        await JsonStore.WriteAsync(destination, new
+        {
+            project_path = stage.Replace('\\', '/'),
+            config_file = PathBoundary.Resolve(stage, config).Replace('\\', '/')
+        }, token);
     }
 
     private static IEnumerable<string> SourceFiles(string root) => ProjectSourceSnapshot.Files(root).Concat(

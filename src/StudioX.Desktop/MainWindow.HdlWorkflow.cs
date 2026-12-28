@@ -62,13 +62,14 @@ public partial class MainWindow
                 Log("RTL 仿真日志：" + result.LogPath);
                 Status.Text = HdlWorkflowView.EndSummary(result);
             }
-            catch (StudioXException error) when (error.Code == "HDL_SIM_TIMEOUT")
+            catch (StudioXException error) when (error.Code is "HDL_SIM_TIMEOUT" or "HDL_SIM_CAPTURE_START")
             {
                 if (projectDirectory == root)
                 {
                     ClearHdlResult("");
-                    HdlWorkflow.ShowTimeIssue(error.Message.Split('\n')[0], HdlWorkflow.Timeout);
-                    Status.Text = "仿真器运行超时。";
+                    var timeout = error.Code == "HDL_SIM_TIMEOUT";
+                    HdlWorkflow.ShowTimeIssue(error.Message.Split('\n')[0], timeout ? HdlWorkflow.Timeout : HdlWorkflow.CaptureStart);
+                    Status.Text = timeout ? "仿真器运行超时。" : "未到达波形记录起点。";
                 }
                 Log(error.Message);
             }

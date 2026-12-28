@@ -27,6 +27,14 @@ const string helper = "def blink(pin):\n    pin.on()\n    return pin\n";
 await File.WriteAllTextAsync(Path.Combine(root, "main.py"), source);
 await File.WriteAllTextAsync(Path.Combine(root, "lib/helper.py"), helper);
 var service = new PythonNavigationService();
+const string firstColumn = "reading = 1\nprint(reading)\n";
+const string consumer = "import sensor_data\nprint(sensor_data.reading)\n";
+var firstColumnRefs = await service.FindAsync(root, "sensor_data.py", firstColumn, 0, true, [new("consumer.py", consumer)]);
+Check(firstColumnRefs.Count == 3 && firstColumnRefs.Single(item => item.DocumentPath == "consumer.py").Range.Start.Character == 18,
+    "模块与文件开头的变量使用不同绑定，成员引用不会混入模块名");
+var chain = firstColumn + "missing" + string.Concat(Enumerable.Repeat(".reading", 5000));
+Check((await service.FindAsync(root, "sensor_data.py", chain, 0, true)).Count == 2,
+    "长未解析属性链不会绑定同名全局变量");
 var profile = new MicroPythonProfile("RPI_PICO", "1.29.0");
 Task<IReadOnlyList<CodeLocation>> Find(string marker, bool references = false, IReadOnlyList<CodeDocumentSnapshot>? buffers = null) =>
     service.FindAsync(root, "main.py", source, source.IndexOf(marker, StringComparison.Ordinal), references, buffers, profile);

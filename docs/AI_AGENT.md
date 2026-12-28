@@ -2,6 +2,14 @@
 
 打开工程后，点击窗口右上角的 AI 按钮，右侧会展开聊天栏。内置 Agent 通过真实 MCP 客户端发现并调用 StudioX 的工程工具。外部客户端可启动同一套工具的本机 stdio 服务端，配置见 [外部 MCP 客户端接入](AI_MCP_EXTERNAL.md)。
 
+## 让 Agent 操作 AG32 连连看
+
+在启用自定义逻辑的 AG32 工程中，可以直接说“先预览四路互锁与 SPI 路由，把换向死区设成 8 拍，自检 guard，列出未绑定的脚，暂时别保存”。确认方案后再说“应用刚才的预览，重新读取 AHB 寄存器表”。操作会走已有的工程权限和未保存修改检查。预览仅在当前会话内保留，新预览会替换旧预览。
+
+自定义核也可直接交给 Agent。例如“导入 src/user_io，挂两个 4 位实例，把 send.pins 接到 recv.sample，给我看 AHB 地址和自检结果”。确认后可要求“应用预览，收录到个人库，联合编译并报告三个布局的最低余量”。升级或回退时指定包标识与准确版本，Agent 会先核对全部同核实例。切换前需分别授权工程写入和个人库归档。
+
+详见[连连看的 MCP 接口](AG32_SOFT_IP_V3.md#连连看的-mcp-接口)。引脚分配、联合编译和硬件下载各有独立入口。
+
 ## API 设置
 
 未保存当前接口的 API Key 时，聊天栏提示“未配置 API”，已保存的工程历史仍可查看。从「工具 → AI 接口设置…」打开独立设置窗口，可填写兼容服务的 API 路由地址、模型标识和 API Key，以及可选的 Tavily 联网检索 Key。默认服务为 DeepSeek，默认 Base URL 是 `https://api.deepseek.com`，默认模型是 `deepseek-flash`。Base URL 可为 HTTPS 基础地址或完整 /chat/completions 地址，不带账号、查询参数或片段。仅支持 OpenAI 兼容的 Chat Completions API（包括 DeepSeek），不支持 Anthropic Messages API。模型 API Key 与 Tavily Key 分别保存在当前 Windows 用户的凭据管理器中，不写入工程文件或源码仓库。提问内容及 Agent 读取的工程内容会按会话需要发送给所选 API 服务。
@@ -10,7 +18,9 @@
 
 Enter 直接发送，左 Shift+Enter 换行；右 Shift 不触发换行。中文输入法的候选确认不会发送消息，按住 Enter 不会重复发送。
 
-Agent 工作时输入框仍可使用：发送的新文字会显示为「待注入」。正在进行的模型生成会被取消，随后将方向调整作为用户消息继续同一任务；已经开始的工具批次先完整结束，保持工具调用和结果配对。中断请求可能不返回 usage，不能将其视为零用量或保证停止服务端计费。模型若已给出最终回答但排队提示已经接受，会先处理提示再结束。待注入提示可从输入框上方撤回；请求取消或失败时尚未注入的文字会放回输入框。已注入的「调整方向」会作为用户气泡保存在本工程的对话历史中。
+Agent 工作时仍可在输入框调整方向。发送的新文字会显示为「待注入」。模型正在生成时会先中断生成，再按补充要求继续。正在执行的工具先返回结果，同批尚未启动的调用会收到 `AI_TOOL_SKIPPED`，模型收到新的指令后再决定下一步。用户拒绝权限或一项修复写入失败时，也会跳过同批剩余调用。已成功的修改仍然保留，可在「AI 修改」页核对。
+
+中断请求可能不返回 usage，不能将其视为零用量或保证停止服务端计费。模型若已给出最终回答但排队提示已经接受，会先处理提示再结束。待注入提示可以从输入框上方撤回。请求取消或失败时尚未注入的文字会放回输入框。已注入的「调整方向」会作为用户气泡保存在本工程的对话历史中。
 
 ## 技能入口与自定义 MCP
 
@@ -40,13 +50,23 @@ DeepSeek 前缀缓存默认由服务端自动管理，依据官方规则复用�
 
 ### 桌面编辑器与授权模式
 
-聊天栏底部可选择以下模式，点击即生效，按工程保存在用户数据目录 `agent-access` 中，重启后恢复。新工程默认「逐次确认」，其他工程和外部 MCP 客户端不会继承本工程的选择。
+聊天栏底部可选择以下模式，点击即生效。授权记录位于用户数据目录 `agent-access`，绑定 Windows 工程路径、工程目录和 `.studiox` 目录身份。首次使用新版时，只有路径的旧授权不沿用。新工程、目录被替换或无法确认身份时默认逐次确认。保存失败会让本次会话回到逐次确认，重开后请检查原有设置。外部 MCP 客户端使用独立的启动权限。
 
 | 模式 | 自动批准范围 |
 |---|---|
 | 逐次确认 | 保留现有授权卡；只读工程查询直接执行 |
-| 全面授权 | 当前工程文件编辑、保存、构建和本地 Git 操作；外部目录读取、设备、串口及 Git 远端仍显示授权卡 |
-| 完全访问 | 自动批准现有全部 Agent 工具的授权请求，包含外部目录读取、设备与串口操作、Git 远端 |
+| 全面授权 | 当前工程文件编辑、Agent 修改保存、构建和本地 Git 操作。外部目录读取、设备、串口及 Git 远端仍显示授权卡 |
+| 完全访问 | 可自动批准外部目录读取、设备与串口操作、Git 远端等请求。保存用户草稿和恢复磁盘检查点仍须确认 |
+
+**三种模式均保留两项确认。** 编译前保存包含用户未保存内容的缓冲区时单独询问。Agent 调用 `project_checkpoint_restore` 时也单独询问，列出要恢复或移除的文件。
+
+降低授权模式会同时撤销本会话的外部目录授权。也可让 Agent 单独调用 `external_project_close` 关闭一个目录。目录被替换后旧 `rootId` 失效，新目录须重新授权。绑定工程或其 `.studiox` 目录被替换后，请重新打开工程。
+
+#### 直接写入与恢复
+
+「AI 修改」页同时显示缓冲区编辑计划和磁盘检查点。源码新建、直接编辑与补丁、AG32 引脚方案应用、连连看应用和逻辑工作流设置会按实际写入文件记录变更。选择「磁盘检查点」可查看前后内容，点击「恢复此检查点」按原始字节恢复整组文件，也会移除该次新建的文件。对已经改变的文件、未保存编辑、已使用过的检查点或工程清单变化，恢复会停止。恢复后须重新验证。
+
+`project_checkpoint_list` 可查看同一会话的记录。`fileCount` 是整组文件数，`filesTruncated` 为真时仅列出部分路径。恢复始终针对整组。检查点只在内存中保留最近 32 组且原始字节合计不超过 32 MiB。编辑器计划仍用原有撤销功能。检查点不恢复外部复制、目录结构、个人 IP 库、Git 历史、构建产物或设备状态。
 
 模式决定是否询问，不改变工具自身的目标、路径、器件身份、固件哈希、文件冲突和会话所有权校验。「完全访问」不新增任意终端命令或外部目录写入工具，也不意味着插件进程成为权限沙箱。可随时切回「逐次确认」；已开始的操作由停止按钮取消。
 
@@ -68,9 +88,9 @@ DeepSeek 前缀缓存默认由服务端自动管理，依据官方规则复用�
 
 审阅长文件时，滚轮、滚动条和翻页均以正在操作的一侧为准；另一侧按差异位置跟随，不能在大段新增或删除内容中反向拉回。相同计划只更新状态时保留两侧的纵向及横向浏览位置，调整窗口或切换上下布局不自动跳到旧光标。上述离线验收同时覆盖 900 行原文、独立增删块、原生窗口滚轮和半格累积、文件末尾、状态刷新，以及深浅主题、自定义强调色和较大字体。
 
-任务提示要求先读取编辑器上下文，再生成和应用计划，检查实时诊断，必要时执行 `project_build`。桌面构建工具会按当前模式保存明确的缓冲区快照（包括用户的未保存内容），再次检查冲突与保存状态，再调用锁定的内置开发环境组件。构建返回原始日志、实际产物和状态；构建失败、取消、构建期间变化，以及成功后继续编辑，都会使之前的验证结果无效。界面明确区分「尚未验证」「编译失败」「编译通过 · 尚未实板验证」。Python 支持正文读取、搜索与文本修改计划；这里的语义重构和实时诊断目前仅接入 C/C++。
+内置 Agent 可以结合 `editor_context` 的编辑器状态和 [`hardware_context` 的已保存配置](HARDWARE_CONTEXT.md) 规划修改。构建前再次检查冲突和保存状态，使用工程锁定的工具链。[`project_verify`](MCP_PROJECT_VERIFY.md) 支持编译、按需 RTL 仿真、结构化诊断和修复后自动复验。失败、取消或后续编辑会使旧的验证结论失效。编译成功不代表实板验证。Python 支持正文读取、搜索与文本修改计划，语义重构和实时诊断目前接入 C/C++。
 
-离线模型驱动真实 MCP、clangd、GCC 和桌面交互的验证记录见 [Agent 编辑与授权验收](AI_AGENT_WORKSPACE_VALIDATION.md)。以下通用工具表中的确认要求，桌面端均由上面的模式处理；外部 MCP 继续使用逐次确认。
+离线模型驱动真实 MCP、clangd、GCC 和桌面交互的验证记录见 [Agent 编辑与授权验收](AI_AGENT_WORKSPACE_VALIDATION.md)。下表的授权要求由桌面模式或 [外部 MCP 启动权限](AI_MCP_EXTERNAL.md#授权与范围) 处理。
 
 | 范围 | 工具 | 行为 |
 |---|---|---|
@@ -78,13 +98,13 @@ DeepSeek 前缀缓存默认由服务端自动管理，依据官方规则复用�
 | 本地源码检索 | `project_qmd_search` | 内置 C# BM25 按完整单词和标识符检索安全源码快照，返回短片段；部分匹配和正则使用 `project_search` |
 | 互联网资料 | `web_search`、`web_fetch` | 用 Tavily 搜索公开网页并按需读取页面内容；结果按需续页，返回原始 URL 供核对；不访问本机或内网地址 |
 | PDF 数据手册与原理图 | `pdf_list`、`pdf_inspect`、`pdf_page` | 在当前工程或已授权的外部目录内发现 PDF、查页码与文字、按页读取；原理图可按页面区域返回图像供视觉模型核对连线 |
-| 外部示例 | `external_project_open`、`external_project_roots`、`external_project_list_files`、`external_project_find_files`、`external_project_read_file`、`external_project_search`、`external_project_copy` | 授权目录在当前 MCP 会话内只读；同目录复用授权标识，目录与搜索结果可用 `nextCursor` 续页；复制到当前工程须逐次授权且不覆盖已有文件 |
+| 外部示例 | `external_project_open`、`external_project_close`、`external_project_roots`、`external_project_list_files`、`external_project_find_files`、`external_project_read_file`、`external_project_search`、`external_project_copy` | 授权目录在当前 MCP 会话内只读，同一目录复用授权标识。目录与搜索结果可用 `nextCursor` 续页。复制到当前工程须取得写权限且不覆盖已有文件 |
 | 编译 | `project_build`、`project_build_log` | 使用工程锁定的内置开发环境组件配置或编译；按需分段读取原始日志 |
-| 烧录 | `firmware_download_plan`、`firmware_download` | 只读预检当前工程唯一的已编译固件、目标型号、SHA-256 与探针；逐次授权后使用 OpenOCD 核对目标、按映像范围擦写、校验并复位运行 |
-| STC 串口 ISP | `stc_isp_plan`、`stc_isp_download` | 只读预检已编译 HEX、准确型号、COM 口、波特率、时钟设置和 SHA-256；明确接受可能整片擦除及无读回后再逐次授权下载 |
-| Git | `git_status`、`git_diff`、`git_log`、`git_stage`、`git_commit`、`git_branch`、`git_remote` | 检查本工程仓库；变更操作逐次确认，不提供强制推送或破坏性重置 |
+| 烧录 | `firmware_download_plan`、`firmware_download` | 只读预检当前工程唯一的已编译固件、目标型号、SHA-256 与探针；授权后使用 OpenOCD 核对目标、按映像范围擦写、校验并复位运行 |
+| STC 串口 ISP | `stc_isp_plan`、`stc_isp_download` | 只读预检已编译 HEX、准确型号、COM 口、波特率、时钟设置和 SHA-256；明确接受可能整片擦除及无读回后再授权下载 |
+| Git | `git_status`、`git_diff`、`git_log`、`git_stage`、`git_commit`、`git_branch`、`git_remote` | 检查本工程仓库；变更操作需授权，不提供强制推送或破坏性重置 |
 | 调试 | `debug_status`、`debug_wait`、`debug_log`、`debug_start_offline`、`debug_start_hardware`、`debug_control`、`debug_breakpoint_set`、`debug_breakpoint_remove`、`debug_read_memory`、`debug_disassemble`、`debug_rtos_snapshot`、`debug_snapshot` | 等待断点或状态变化、按偏移读取有界原始日志；暂停时读取内存、反汇编及 FreeRTOS 任务/堆/同步对象，未知统计值保留为空和诊断；硬件附加不隐式下载或烧录 |
-| 串口 | `serial_list_ports`、`serial_status`、`serial_connect`、`serial_send`、`serial_read`、`serial_read_raw`、`serial_disconnect` | Agent 自有端口会话；发送逐次确认，可读终端文本及有界原始 RX 帧 |
+| 串口 | `serial_list_ports`、`serial_status`、`serial_connect`、`serial_send`、`serial_read`、`serial_read_raw`、`serial_disconnect` | Agent 自有端口会话；发送需授权，可读终端文本及有界原始 RX 帧 |
 | 绘图 | `plot_start`、`plot_snapshot`、`plot_stop` | Agent 自有的 16 通道串口绘图采集或离线演示；快照最多 200 组样本 |
 | 器件资料 | `device_search`、`device_info`、`device_templates` | 查询已安装且通过校验的 StudioX 格式 1 包，返回型号、内存、模板、探针和来源哈希 |
 | Microchip 官方资料 | `microchip_search_products`、`microchip_product_profile`、`microchip_search_documents` | 只向 Microchip 官方 MCP 发送检索词，查询产品和文档；不上传工程文件 |
@@ -105,7 +125,7 @@ DeepSeek 前缀缓存默认由服务端自动管理，依据官方规则复用�
 
 DeepSeek 的提示缓存由服务端对**完全相同的历史前缀**自动命中。StudioX 将系统指令、固定顺序的 MCP 工具定义、技能目录和本轮开始时选定的历史保持稳定；本轮新消息和工具结果追加在后面。只有工具上下文越过高水位时才成批回收较早的完整调用。界面显示 API 实际报告的 `prompt_cache_hit_tokens` 和 `prompt_cache_miss_tokens`，便于对照优化前后；缓存命中是服务端尽力提供的结果，不能预设固定百分比。参考 [DeepSeek 缓存说明](https://api-docs.deepseek.com/guides/kv_cache/)与 [DeepSeek Harness 的前缀设计](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/core/system-prompt/README.md)。
 
-文件写入、复制、编译、烧录、Git 变更及远端操作、调试控制、硬件连接、串口连接与发送、开始绘图都经过宿主授权。桌面端按所选模式自动批准或显示授权卡；外部 MCP 保留逐次确认。需要询问时，内置 Agent 在聊天区临时显示授权卡，列出工具、工程和操作摘要；用户选择后立即移除卡片。“允许本次”只授权当前调用，外部目录的“允许本会话读取”也只作用于卡片列出的目录。拒绝、停止请求、切换工程或关闭窗口都不会执行未完成的操作。外部主机在可交互 Windows 桌面显示独立确认框，无法弹窗时拒绝。串口和绘图会话由 Agent 自己持有，不接管 IDE 现有窗口。烧录工具不自动编译、不接受模型提供的任意文件路径，审批时展示具体芯片、产物 SHA-256、探针或 COM 口；执行前再次核对。OpenOCD 不执行整片擦除或选项字节修改；STC ISP 会按芯片协议擦除原程序，可能整片擦除，而且没有原程序备份或 Flash 读回能力，因此需额外明确确认。当前不提供任意命令执行工具。
+文件写入、复制、编译、烧录、Git 变更及远端操作、调试控制、硬件连接、串口连接与发送、开始绘图都经过宿主授权。桌面端按所选模式自动批准或显示授权卡；外部 MCP 仅放行启动时已批准的权限。需要询问时，内置 Agent 在聊天区临时显示授权卡，列出工具、工程和操作摘要；用户选择后立即移除卡片。“允许本次”只授权当前调用，外部目录的“允许本会话读取”也只作用于卡片列出的目录。拒绝、停止请求、切换工程或关闭窗口都不会执行未完成的操作。外部主机不弹窗，未授权时返回拒绝。串口和绘图会话由 Agent 自己持有，不接管 IDE 现有窗口。烧录工具不自动编译、不接受模型提供的任意文件路径，审批时展示具体芯片、产物 SHA-256、探针或 COM 口；执行前再次核对。OpenOCD 不执行整片擦除或选项字节修改；STC ISP 会按芯片协议擦除原程序，可能整片擦除，而且没有原程序备份或 Flash 读回能力，因此需额外明确确认。当前不提供任意命令执行工具。
 
 每次 `project_edit_file`、`project_patch_file` 或 `project_create_file` 成功后，聊天区立即显示工具进度，代码编辑区会在该次工具调用完成时重读已打开的干净文件；新文件自动打开。若用户同时编辑了未保存的缓冲区，IDE 保留缓冲区并提示磁盘冲突，不覆盖用户内容。模型接口若返回 `reasoning_content`，聊天区逐段显示实际收到的推理文本；未提供该字段时仅显示请求、工具和耗时等实际进度。
 

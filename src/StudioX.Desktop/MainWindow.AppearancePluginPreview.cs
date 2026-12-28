@@ -36,6 +36,11 @@ public partial class MainWindow
             "符号标记与实际字符覆盖共同拦截工程符号和图标字体");
         Check(TextFontCatalog.IsTextFamily("Microsoft YaHei UI") && TextFontCatalog.IsTextFamily("Consolas") &&
             TextFontCatalog.IsTextFamily("STSong"), "常用中文与代码文本字体继续可选");
+        Check(TextFontCatalog.IsTextFamily("segoe ui, Microsoft YaHei UI") &&
+            !TextFontCatalog.IsTextFamily("Segoe UI, StudioX_Missing_Font_5479") &&
+            !TextFontCatalog.IsTextFamily("Segoe UI UnknownVariant5479") &&
+            TextFontCatalog.InterfaceFont("Consolas").Source == "Consolas, Microsoft YaHei UI",
+            "逐项核对已保存字体，拒绝未知名称并保留中文后备");
         await services.Typography.SaveAsync(new(1, "AmdtSymbols", 13));
         await services.EditorSettings.SaveAsync(new(1, "Wingdings", 16, true, 76)
         {
@@ -57,6 +62,7 @@ public partial class MainWindow
         await ReloadPluginSessionsAsync(CancellationToken.None);
         Check(pluginApplication?.Contributions.Count == 1 && pluginWorkspace is null && pluginActivities.ContainsKey(installed.Id),
             "欢迎页从真实独立宿主加载外观目录与活动入口");
+        Check(!TextFontCatalog.ListingStarted, "欢迎页与隐藏的外观插件不枚举系统字体");
         ShowDocument(pluginActivities[installed.Id].Tab);
         // 使用工程树的真实标签构造入口，复现用户截图中的混合中英文文件名。
         ProjectTree.Items.Clear();
@@ -70,6 +76,8 @@ public partial class MainWindow
         }
         await Layout();
         var view = PluginDescendants(pluginPanels[installed.Id + "/appearance"].Host).OfType<PluginAppearanceView>().Single();
+        await view.PendingFonts;
+        Check(TextFontCatalog.ListingStarted, "实际打开外观页后才在后台生成可选字体列表");
         T Control<T>(string name) where T : FrameworkElement => PluginDescendants(view).OfType<T>().Single(control => control.Name == name);
         Check(Control<ComboBox>("AppearanceUiFont").Items.Cast<string>().All(TextFontCatalog.IsTextFamily) &&
             Control<ComboBox>("AppearanceCodeFont").Items.Cast<string>().All(TextFontCatalog.IsTextFamily), "界面和代码字体列表只包含可读文本字体");
@@ -144,7 +152,8 @@ public partial class MainWindow
         {
             Control<Button>("AppearanceApply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await view.PendingApply;
-            Check(Control<TextBlock>("AppearanceStatus").Text.StartsWith("已保存", StringComparison.Ordinal), "真实外观按钮保存成功");
+            Check(Control<TextBlock>("AppearanceStatus").Text == "配色与字体已保存" &&
+                (await services.Themes.LoadAsync()).Id == currentTheme.Id, "真实外观按钮保存成功");
             await Layout();
         }
         await Apply();

@@ -361,6 +361,8 @@ var inventory = new ToolInventoryService(catalog);
 await File.WriteAllTextAsync(installedProbe, "unrelated damaged version");
 var listing = await inventory.DescribeAsync();
 Check(listing.Contains("10.0.0") && !listing.Contains("检查失败"), "startup inventory only reads manifests even when an unrelated installed payload is damaged");
+Check(listing.Contains("测试工具  ·  test.gcc / 1.0.0") && listing.Contains("fixture: 1.0.0") && listing.Contains("编译器标识：test-gcc"),
+    "inventory preserves display metadata following the file hash index");
 using (var unrelatedLease = ToolUsageLease.Acquire(Path.Combine(catalog.RootDirectory, "test.gcc", "10.0.0"), maintenance: true))
 {
     var verifiedProject = await inventory.VerifyProjectAsync(project);
@@ -368,6 +370,7 @@ using (var unrelatedLease = ToolUsageLease.Acquire(Path.Combine(catalog.RootDire
         "project verification ignores unrelated damaged and exclusively occupied versions");
 }
 await catalog.SetEnabledAsync("test.gcc", "1.0.0", false);
+Check((await inventory.DescribeAsync()).Contains("已禁用"), "inventory refresh reads activation changes without reusing stale display state");
 await Reject(() => inventory.VerifyProjectAsync(project), "TOOLSET_DISABLED");
 await catalog.SetEnabledAsync("test.gcc", "1.0.0", true);
 var primaryProbe = Path.Combine(catalog.RootDirectory, "test.gcc", "1.0.0", "probe.exe");

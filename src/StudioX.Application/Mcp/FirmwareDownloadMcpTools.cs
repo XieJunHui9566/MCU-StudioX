@@ -31,7 +31,7 @@ internal sealed partial class FirmwareDownloadMcpTools(McpSessionContext context
             return await EspressifPlanAsync(port, baudRate, cancellationToken).ConfigureAwait(false);
         }
         var configuration = await Services.Downloads.ConfigurationAsync(Project, cancellationToken).ConfigureAwait(false)
-            ?? throw new StudioXException("DOWNLOAD_UNSUPPORTED", "当前工程没有 OpenOCD 下载配置。");
+            ?? throw new StudioXException("DOWNLOAD_UNSUPPORTED", OpenOcdService.UnavailableMessage(project));
         var selected = SelectDownloadOptions(configuration, probeId, speedKhz, serial);
         var preview = await Services.Downloads.PreviewAsync(Project, selected, cancellationToken).ConfigureAwait(false);
         return JsonSerializer.Serialize(new
@@ -99,7 +99,7 @@ internal sealed partial class FirmwareDownloadMcpTools(McpSessionContext context
             throw new StudioXException("DOWNLOAD_APPROVAL", "需要预检返回的准确芯片型号及完整固件 SHA-256。");
         }
         var configuration = await Services.Downloads.ConfigurationAsync(Project, cancellationToken).ConfigureAwait(false)
-            ?? throw new StudioXException("DOWNLOAD_UNSUPPORTED", "当前工程没有 OpenOCD 下载配置。");
+            ?? throw new StudioXException("DOWNLOAD_UNSUPPORTED", OpenOcdService.UnavailableMessage(project));
         var selected = new DownloadOptions(probeId, speedKhz, serial);
         var preview = await Services.Downloads.PreviewAsync(Project, selected, cancellationToken).ConfigureAwait(false);
         if (!string.Equals(preview.Configuration.Device.Id, deviceId, StringComparison.Ordinal) ||

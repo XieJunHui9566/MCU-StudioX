@@ -3,6 +3,7 @@ namespace StudioX.Desktop;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Threading;
+using ICSharpCode.AvalonEdit.Document;
 using StudioX.Application;
 
 public partial class MainWindow
@@ -12,6 +13,8 @@ public partial class MainWindow
     private readonly DispatcherTimer findTimer = new() { Interval = TimeSpan.FromMilliseconds(180) };
     private readonly SemaphoreSlim findGate = new(1, 1);
     private CancellationTokenSource? findCancellation;
+    private sealed record FindResult(TextDocument Document, ITextSourceVersion Version, TextSearchOptions Options, IReadOnlyList<TextSearchMatch> Matches);
+    private FindResult? findResult;
     private TextSearchOptions SearchOptions => new(FindText.Text, FindCase.IsChecked == true, FindWord.IsChecked == true, FindRegex.IsChecked == true);
 
     private void InitializeFindReplace()
@@ -60,6 +63,7 @@ public partial class MainWindow
     private void CloseFind_Click(object sender, RoutedEventArgs e)
     {
         FindPanel.Visibility = Visibility.Collapsed;
+        findResult = null;
         CancelFind();
         SourceEditor.Focus();
     }
@@ -68,6 +72,7 @@ public partial class MainWindow
 
     private void RefreshFindStatus()
     {
+        findResult = null;
         if (updatingFind)
         {
             return;
@@ -92,13 +97,14 @@ public partial class MainWindow
         findCancellation?.Cancel();
     }
 
-    private Task UpdateFindStatusAsync() => SearchDocumentAsync(null, "查找无效：", matches =>
+    private Task UpdateFindStatusAsync() => SearchDocumentAsync(null, "查找无效：", (matches, _) =>
     {
         FindStatus.Text = FindText.Text.Length == 0 ? "当前文件 · 输入查找内容" : $"当前文件 · {matches.Count} 处匹配";
         ReplaceOneButton.IsEnabled = ReplaceAllButton.IsEnabled = CanEditSource && matches.Count > 0;
     });
 
-    private async Task SearchDocumentAsync(string? replacement, string errorPrefix, Action<IReadOnlyList<TextSearchMatch>> apply)
+    private async Task SearchDocumentAsync(string? replacement, string errorPrefix,
+        Action<IReadOnlyList<TextSearchMatch>, EditorReplacementPlan?> apply, bool replaceAll = false)
     {
         CancelFind();
         if (!CanFindSource || closing || FindPanel.Visibility != Visibility.Visible)
@@ -108,30 +114,57 @@ public partial class MainWindow
         var document = SourceEditor.Document;
         var version = document.Version;
         var options = SearchOptions;
-        var text = document.Text;
+        (int Start, int Length)? selection = replacement != null && !replaceAll
+            ? (SourceEditor.SelectionStart, SourceEditor.SelectionLength) : null;
         var request = new CancellationTokenSource();
         findCancellation = request;
         var applying = false;
         bool Current() => !closing && !request.IsCancellationRequested && findCancellation == request &&
             SourceEditor.Document == document && document.Version == version && SearchOptions == options &&
-            FindPanel.Visibility == Visibility.Visible && (replacement is null || ReplaceText.Text == replacement);
+            FindPanel.Visibility == Visibility.Visible && (replacement is null || ReplaceText.Text == replacement) &&
+            (selection is null || selection == (SourceEditor.SelectionStart, SourceEditor.SelectionLength));
         try
         {
-            // 连续输入合并到最新请求；旧正则退出前不再启动另一个匹配工作线程。
-            await findGate.WaitAsync(request.Token);
             IReadOnlyList<TextSearchMatch> matches;
-            try
+            EditorReplacementPlan? plan = null;
+            // 只保留当前文档一次完整查找的命中位置。替换始终重新校验捕获组和输出长度。
+            if (replacement is null && findResult is { } result && result.Document == document &&
+                result.Version == version && result.Options == options)
             {
-                matches = await Task.Run(() => TextSearchService.Find(text, options, replacement, request.Token), request.Token);
+                matches = result.Matches;
             }
-            finally
+            else
             {
-                findGate.Release();
+                // 等待旧正则退出后再取快照，后台展开正文，避免在 UI 线程复制大文件。
+                await findGate.WaitAsync(request.Token);
+                try
+                {
+                    if (!Current())
+                    {
+                        return;
+                    }
+                    var snapshot = document.CreateSnapshot();
+                    (matches, plan) = await Task.Run(() =>
+                    {
+                        var text = snapshot.Text;
+                        var found = TextSearchService.Find(text, options, replacement, request.Token);
+                        var prepared = replacement is null ? null : EditorReplacementPlan.Prepare(text, found, selection, request.Token);
+                        return (found, prepared);
+                    }, request.Token);
+                }
+                finally
+                {
+                    findGate.Release();
+                }
+                if (replacement is null && Current())
+                {
+                    findResult = new(document, version, options, matches);
+                }
             }
             if (Current())
             {
                 applying = true;
-                apply(matches);
+                apply(matches, plan);
             }
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
@@ -142,7 +175,9 @@ public partial class MainWindow
             if (applying || Current())
             {
                 FindStatus.Text = errorPrefix + ex.Message;
-                ReplaceOneButton.IsEnabled = ReplaceAllButton.IsEnabled = false;
+                // 查找本身有效，仅替换文本不符合限制时，用户可直接修正替换内容再试。
+                ReplaceOneButton.IsEnabled = ReplaceAllButton.IsEnabled = !applying && replacement != null &&
+                    CanEditSource && findResult is { Matches.Count: > 0 };
             }
         }
         finally
@@ -158,7 +193,7 @@ public partial class MainWindow
     private async void FindNext_Click(object sender, RoutedEventArgs e) => await FindMatchAsync(false);
     private async void FindPrevious_Click(object sender, RoutedEventArgs e) => await FindMatchAsync(true);
 
-    private Task FindMatchAsync(bool backwards) => SearchDocumentAsync(null, "查找无效：", matches => SelectFindMatch(matches, backwards));
+    private Task FindMatchAsync(bool backwards) => SearchDocumentAsync(null, "查找无效：", (matches, _) => SelectFindMatch(matches, backwards));
 
     private void SelectFindMatch(IReadOnlyList<TextSearchMatch> matches, bool backwards)
     {
@@ -168,27 +203,30 @@ public partial class MainWindow
             return;
         }
         var position = SourceEditor.SelectionStart;
-        var current = -1;
-        var index = -1;
-        for (var i = 0; i < matches.Count; i++)
+        // 正则和普通查找均按起点递增。定位首个不早于当前选区的匹配，避免逐项遍历。
+        var first = 0;
+        var end = matches.Count;
+        while (first < end)
         {
-            var match = matches[i];
-            if (match.Start == position && match.Length == SourceEditor.SelectionLength)
+            var middle = first + (end - first) / 2;
+            if (matches[middle].Start < position)
             {
-                current = i;
+                first = middle + 1;
             }
-            if (backwards ? match.Start < position : index < 0 && match.Start >= position)
+            else
             {
-                index = i;
+                end = middle;
             }
         }
-        if (current >= 0)
-        {
-            index = (current + (backwards ? matches.Count - 1 : 1)) % matches.Count;
-        }
+        var selected = first < matches.Count && matches[first].Start == position && matches[first].Length == SourceEditor.SelectionLength;
+        var index = backwards ? first - 1 : selected ? first + 1 : first;
         if (index < 0)
         {
-            index = backwards ? matches.Count - 1 : 0;
+            index = matches.Count - 1;
+        }
+        if (index == matches.Count)
+        {
+            index = 0;
         }
         SelectMatch(matches[index]);
         FindStatus.Text = $"当前文件 · 第 {index + 1} / {matches.Count} 处";
@@ -211,50 +249,37 @@ public partial class MainWindow
         {
             return;
         }
-        var selectionStart = SourceEditor.SelectionStart;
-        var selectionLength = SourceEditor.SelectionLength;
         var advance = false;
-        await SearchDocumentAsync(ReplaceText.Text, "替换失败：", matches =>
+        await SearchDocumentAsync(ReplaceText.Text, "替换失败：", (matches, plan) =>
         {
-            if (!CanEditSource || !all && (SourceEditor.SelectionStart != selectionStart || SourceEditor.SelectionLength != selectionLength))
+            if (!CanEditSource)
             {
                 return;
             }
             var document = SourceEditor.Document;
-            if (!all)
+            if (plan is null)
             {
-                var match = matches.FirstOrDefault(item => item.Start == SourceEditor.SelectionStart && item.Length == SourceEditor.SelectionLength);
-                if (match is null)
-                {
-                    SelectFindMatch(matches, false);
-                    return;
-                }
-                matches = [match];
+                SelectFindMatch(matches, false);
+                return;
             }
             // 先校验完整替换计划，正则错误或超限时不产生部分写入；一次操作对应一次撤销。
             updatingFind = true;
             try
             {
-                using (document.RunUpdate())
-                {
-                    foreach (var match in matches.Reverse())
-                    {
-                        document.Replace(match.Start, match.Length, match.Replacement);
-                    }
-                }
+                plan.Apply(document);
             }
             finally
             {
                 updatingFind = false;
             }
-            FindStatus.Text = $"已替换 {matches.Count} 处 · 当前文件 · Ctrl+Z 可撤销";
-            if (!all && matches.Count > 0)
+            FindStatus.Text = $"已替换 {plan.Edits.Count} 处 · 当前文件 · Ctrl+Z 可撤销";
+            if (!all)
             {
-                var next = matches[0].Start + matches[0].Replacement.Length;
+                var next = plan.Edits[0].Start + plan.Edits[0].Replacement.Length;
                 SourceEditor.Select(Math.Min(next, document.TextLength), 0);
                 advance = true;
             }
-        });
+        }, replaceAll: all);
         if (advance)
         {
             await FindMatchAsync(false);

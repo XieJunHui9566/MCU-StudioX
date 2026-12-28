@@ -8,7 +8,7 @@ STC 8 位工程的编译与下载设置分开保存：代码容量/优化档位�
 
 启用准确匹配的图形配置器时，改由工程 `device.mcuconfig` [托管时钟](GRAPHICAL_CONFIGURATION_CLOCK.md)：本页时钟只读，端口与传输波特率仍可调整。ISP 使用分频前源频率，编译与计时计算使用派生系统频率；下载设置不另存一份频率。未保存、校验失败或配置变更后固件过期均会阻止下载准备；停用插件后需显式解除才恢复手动时钟。
 
-下载使用 `stcgal 1.10`（MIT 许可），依赖 Python、pyserial 和 tqdm。发行版的 `runtime/stc-isp` 内置隔离 Python 3.14.7、stcgal 及依赖；来源、版本与逐文件 SHA-256 记录在该目录的 `provenance.json`，许可证保留在 `licenses/`。IDE 先查找用户级配置、发行目录 `runtime/stc-isp/Scripts/stcgal.exe`、再查找 PATH；用户选择外部 `stcgal.exe` 的路径只保存在用户数据目录 `stc-isp-tool.json`，不进入工程或器件包。用户配置失效时会回退到内置或 PATH 中的可用运行时。
+下载使用 `stcgal 1.10`（MIT 许可），依赖 Python、pyserial 和 tqdm。发行版的 `runtime/stc-isp` 内置隔离 Python 3.14.7、stcgal 及依赖；来源、版本与逐文件 SHA-256 记录在该目录的 `provenance.json`，许可证保留在 `licenses/`。IDE 优先检查用户明确保存的 `stcgal.exe`，其路径只保存在用户数据目录 `stc-isp-tool.json`。未配置或配置失效时仅检查发行目录 `runtime/stc-isp/Scripts/stcgal.exe`，不搜索系统 PATH。Windows 下内置运行时的模块自检在临时 AppContainer 内完成，实际串口操作仍需要单独授权。
 
 下载前 IDE 验证当前开发环境组件、构建凭据、源码快照、Intel HEX 校验和、代码地址上限，然后复制固件快照，在输出栏显示型号、COM 口、SHA-256 和时钟设置。点击下载后直接进入流程，不再弹出下载前确认。`stcgal` 启动后等待芯片上电，用户此时按开发板的电源/下载键；提示保留在输出栏。受控脚本在同一次 ISP 会话中识别芯片完整型号及代码容量，只有匹配才进入擦除与写入；型号不符时不擦写。IAP15F2K61S2 的校验为 `0xF449`/62464 字节代码空间。STC8G1K08/17 的封装后缀和 STC89C52RC/LE52RC 共用识别名采用经过核对的允许列表，其他相近型号不会自动代用。
 

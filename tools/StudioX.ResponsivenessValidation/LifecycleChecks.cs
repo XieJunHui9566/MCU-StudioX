@@ -7,6 +7,54 @@ using StudioX.Foundation;
 
 internal static class LifecycleChecks
 {
+    public static async Task<string> OwnershipAsync()
+    {
+        var timeout = TimeSpan.FromSeconds(3);
+        var opening = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var closing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var slow = new FakeTransport { OpenGate = opening.Task, CloseGate = closing.Task };
+        await using var hub = new DeviceHub();
+        var connecting = hub.OpenAsync(slow);
+        var other = hub.ReserveAsync("fixture:other");
+        var independent = other.IsCompletedSuccessfully;
+        var duplicate = hub.ReserveAsync(slow.Key.ToUpperInvariant());
+        opening.SetResult();
+        using var unrelated = await other.WaitAsync(timeout);
+        var session = await connecting.WaitAsync(timeout);
+        try
+        {
+            using var unexpected = await duplicate.WaitAsync(timeout);
+            throw new InvalidOperationException("连接建立期间不得重复预约。");
+        }
+        catch (StudioXException ex) when (ex.Code == "DEVICE_OWNED")
+        {
+        }
+        var first = session.DisposeAsync().AsTask();
+        var second = session.DisposeAsync().AsTask();
+        var shutdown = hub.DisposeAsync().AsTask();
+        var premature = second.IsCompleted || shutdown.IsCompleted;
+        closing.SetResult();
+        await Task.WhenAll(first, second, shutdown).WaitAsync(timeout);
+        if (!independent || premature || slow.Closes != 1)
+        {
+            throw new InvalidOperationException($"independent={independent}, premature={premature}, closes={slow.Closes}");
+        }
+
+        var stopping = new DeviceHub();
+        var never = new FakeTransport { OpenGate = Task.Delay(Timeout.Infinite) };
+        var pending = stopping.OpenAsync(never);
+        await stopping.DisposeAsync().AsTask().WaitAsync(timeout);
+        try
+        {
+            await pending.WaitAsync(timeout);
+            throw new InvalidOperationException("退出时发布了迟到的设备会话。");
+        }
+        catch (OperationCanceledException) when (never.Closed)
+        {
+        }
+        return "unrelated reservation, exclusive open, shared shutdown and cancellation of pending open";
+    }
+
     public static async Task<string> SerialAsync(string output)
     {
         await using var hub = new DeviceHub();
@@ -87,11 +135,15 @@ internal static class LifecycleChecks
         {
             get; init;
         }
-        public bool Closed
+        public Task OpenGate { get; init; } = Task.CompletedTask;
+        public Task CloseGate { get; init; } = Task.CompletedTask;
+        public int Closes
         {
             get; private set;
         }
-        public ValueTask OpenAsync(CancellationToken cancellationToken) => ValueTask.CompletedTask;
+        public bool Closed => Closes != 0;
+
+        public ValueTask OpenAsync(CancellationToken cancellationToken) => new(OpenGate.WaitAsync(cancellationToken));
         public async IAsyncEnumerable<ReadOnlyMemory<byte>> ReceiveAsync([EnumeratorCancellation] CancellationToken cancellationToken)
         {
             await foreach (var packet in Packets.Reader.ReadAllAsync(cancellationToken))
@@ -106,11 +158,11 @@ internal static class LifecycleChecks
                 await Task.Delay(Timeout.Infinite, cancellationToken);
             }
         }
-        public ValueTask DisposeAsync()
+        public async ValueTask DisposeAsync()
         {
-            Closed = true;
+            await CloseGate;
+            Closes++;
             Packets.Writer.TryComplete();
-            return ValueTask.CompletedTask;
         }
     }
 }

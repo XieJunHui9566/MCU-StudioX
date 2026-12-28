@@ -57,7 +57,7 @@ public sealed class HdlSimulationEngine(ToolsetCatalog catalog)
         await JsonStore.WriteAsync(PathBoundary.Resolve(root, HdlSimulationSettings.RelativePath), settings, token);
     }
 
-    private static void Validate(string root, HdlSimulationSettings settings)
+    public static void Validate(string root, HdlSimulationSettings settings)
     {
         if (settings.FormatVersion != 1 || settings.Sources is null || settings.IncludeDirectories is null || settings.Defines is null ||
             string.IsNullOrWhiteSpace(settings.TestbenchFile) || string.IsNullOrWhiteSpace(settings.TestbenchTop) ||
@@ -65,6 +65,11 @@ public sealed class HdlSimulationEngine(ToolsetCatalog catalog)
             settings.TimeoutSeconds is < 1 or > HdlSimulationSettings.MaximumTimeoutSeconds)
         {
             throw new StudioXException("HDL_SIM_SETTINGS", "请指定 testbench 顶层、1 ns 至 1 小时的仿真时长上限和 1 至 3600 秒的运行超时。");
+        }
+        if (settings.CaptureStartNanoseconds < 0 || settings.CaptureStartNanoseconds >= settings.DurationNanoseconds)
+
+        {
+            throw new StudioXException("HDL_SIM_SETTINGS", "开始记录时间必须非负且早于仿真时长上限。");
         }
         if (settings.WaveformSignals?.Any(signal => !HdlSimulationSignals.IsRelativeName(signal)) == true)
         {
@@ -84,7 +89,8 @@ public sealed class HdlSimulationEngine(ToolsetCatalog catalog)
         };
         Validate(root, settings);
         var tools = await catalog.ResolveAsync("hdl.iverilog", "14.0.0", "iverilog", token);
-        var run = Directory.CreateTempSubdirectory("studiox-hdl-signals-").FullName;
+        using var workspace = new ToolWorkspace();
+        var run = workspace.TemporaryDirectory;
         try
         {
             await HdlSchematicInputs.SnapshotAsync(root, Path.Combine(run, "source"), settings.Inputs, token, drafts);
@@ -110,7 +116,7 @@ public sealed class HdlSimulationEngine(ToolsetCatalog catalog)
         Validate(root, settings);
         progress?.Report("校验 RTL 仿真工具…");
         var tools = await catalog.ResolveAsync("hdl.iverilog", "14.0.0", "iverilog", token, progress: progress);
-        var run = PathBoundary.Resolve(root, ".build/hdl-simulation/" + Guid.NewGuid().ToString("N"));
+        var run = HdlSchematicInputs.CreateRunDirectory(root, "hdl-simulation");
         var source = Path.Combine(run, "source");
         Directory.CreateDirectory(source);
         var hashes = await HdlSchematicInputs.SnapshotAsync(root, source, settings.Inputs, token);
@@ -123,45 +129,88 @@ public sealed class HdlSimulationEngine(ToolsetCatalog catalog)
             logPath, progress, output, settings.TestbenchTop);
         await ExecuteAsync(tools, "vvp", ["-n", "-M", library, "simulation.vvp"], run, settings.TimeoutSeconds,
             "RTL 事件仿真", token, logPath, progress, output);
-        var current = hashes.Where(pair => pair.Key != HdlSimulationSettings.RelativePath).ToDictionary();
-        if (!await HdlSchematicInputs.IsCurrentAsync(root, current, settings.Inputs, token) ||
-            (File.Exists(settingsPath) ? await Ag32NativeBuildService.HashAsync(settingsPath, token) : "") != hashes[HdlSimulationSettings.RelativePath])
-        {
-            throw new StudioXException("HDL_SIM_CHANGED", "仿真期间源码或设置发生变化，结果只保留为历史记录：" + run);
-        }
         var vcd = Path.Combine(run, "wave.vcd");
+        if (settings.CaptureStartNanoseconds > 0 && (!File.Exists(vcd) || new FileInfo(vcd).Length == 0))
+
+        {
+            throw new StudioXException("HDL_SIM_CAPTURE_START", $"未在 {settings.CaptureStartNanoseconds} ns 开始记录。请检查 testbench 是否提前结束，或调早开始记录时间。日志：" + logPath);
+        }
         if (!File.Exists(vcd))
         {
             throw new StudioXException("HDL_SIM_WAVE", "testbench 未产生预期 VCD；请勿覆盖自动记录器的 $dumpfile。日志：" + logPath);
         }
-        var lines = await File.ReadAllLinesAsync(logPath, token);
-        if (lines.Any(line => line.Contains("Dump file limit", StringComparison.OrdinalIgnoreCase)))
-        {
-            throw new StudioXException("HDL_SIM_WAVE_LIMIT", "波形超过 32 MiB。请用「选择信号」只记录需要的信号，或缩短仿真时间。原始日志：" + logPath);
-        }
+        // $display 可能产生数百万行输出。完整日志在磁盘保留，界面只收集有界的诊断摘要。
+        var reachedTimeLimit = false;
         var warnings = new List<string>();
-        for (var index = 0; index < lines.Length; index++)
+        HdlSimulationStop? stop = null;
+        var continuation = false;
+        var omitted = false;
+        await foreach (var line in File.ReadLinesAsync(logPath, token))
         {
-            if (!lines[index].Contains("warning", StringComparison.OrdinalIgnoreCase))
+            if (line.Contains("Dump file limit", StringComparison.OrdinalIgnoreCase))
+
+            {
+                throw VcdReader.WaveLimit($"波形超过 {VcdReader.MaximumMiB} MiB，原始日志位于 {logPath}");
+            }
+            if (line == "STUDIOX_SIMULATION_TIME_LIMIT")
+            {
+                reachedTimeLimit = true;
+            }
+            if (line.StartsWith("source", StringComparison.Ordinal) && line.Contains(" called at ", StringComparison.Ordinal))
+
+            {
+                stop = FindStopLocation(line, hashes) ?? stop;
+            }
+            if (continuation && line.Length > 0 && char.IsWhiteSpace(line[0]))
+            {
+                if (warnings[^1].Length + line.Length < 4096)
+                {
+                    warnings[^1] += "\n" + line;
+                }
+                else
+                {
+                    omitted = true;
+                }
+                continue;
+            }
+            continuation = false;
+            if (!line.Contains("warning", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
-            var message = lines[index];
-            while (index + 1 < lines.Length && lines[index + 1].Length > 0 && char.IsWhiteSpace(lines[index + 1][0]))
+            if (warnings.Count == 256)
             {
-                message += "\n" + lines[++index];
+                omitted = true;
+                continue;
             }
-            warnings.Add(message);
+            if (line.Length > 4096)
+            {
+                omitted = true;
+            }
+            warnings.Add(line.Length > 4096 ? line[..4096] : line);
+            continuation = true;
         }
-        var reachedTimeLimit = lines.Contains("STUDIOX_SIMULATION_TIME_LIMIT", StringComparer.Ordinal);
+        if (omitted)
+        {
+            warnings.Add("警告摘要已省略部分内容，完整诊断见 " + logPath);
+        }
         if (reachedTimeLimit)
         {
             warnings.Add("已达到仿真时间上限；这不代表 testbench 中的全部断言已执行。");
         }
-        var report = new HdlSimulationResult(root, settings, VcdReader.Read(vcd), vcd, logPath, hashes, tools.Fingerprint, warnings.ToArray())
+        progress?.Report("读取 VCD 波形…");
+        var waveform = VcdReader.Read(vcd, token);
+        var current = hashes.Where(pair => pair.Key != HdlSimulationSettings.RelativePath).ToDictionary();
+        if (!await HdlSchematicInputs.IsCurrentAsync(root, current, settings.Inputs, token) ||
+            (File.Exists(settingsPath) ? await Ag32NativeBuildService.HashAsync(settingsPath, token) : "") != hashes[HdlSimulationSettings.RelativePath])
+
+        {
+            throw new StudioXException("HDL_SIM_CHANGED", "仿真期间源码或设置发生变化，结果只保留为历史记录：" + run);
+        }
+        var report = new HdlSimulationResult(root, settings, waveform, vcd, logPath, hashes, tools.Fingerprint, warnings.ToArray())
         {
             ReachedTimeLimit = reachedTimeLimit,
-            StopLocation = reachedTimeLimit ? null : FindStopLocation(lines, hashes)
+            StopLocation = reachedTimeLimit ? null : stop
         };
         // VCD 是事件的唯一持久副本，索引只存摘要，避免端口别名让 JSON 成倍膨胀。
         await JsonStore.WriteAsync(Path.Combine(run, "result.json"), new
@@ -182,23 +231,20 @@ public sealed class HdlSimulationEngine(ToolsetCatalog catalog)
         return report;
     }
 
-    private static HdlSimulationStop? FindStopLocation(string[] lines, Dictionary<string, string> inputs)
+    private static HdlSimulationStop? FindStopLocation(string text, Dictionary<string, string> inputs)
     {
         // 只导航到本次快照中的工程文件。$finish(0) 等情形可能没有源码位置。
-        for (var index = lines.Length - 1; index >= 0; index--)
+        var match = Regex.Match(text, @"^source[/\\](?<file>.+):(?<line>[0-9]+): (?<task>\$(?:stop|finish)) called at ");
+        if (!match.Success)
         {
-            var match = Regex.Match(lines[index], @"^source[/\\](?<file>.+):(?<line>[0-9]+): (?<task>\$(?:stop|finish)) called at ");
-            if (!match.Success)
-            {
-                continue;
-            }
-            var file = match.Groups["file"].Value.Replace('\\', '/');
-            var source = inputs.Keys.FirstOrDefault(path => path.Replace('\\', '/').Equals(file, StringComparison.OrdinalIgnoreCase));
-            if (source is not null && int.TryParse(match.Groups["line"].Value, out var number) && number > 0)
+            return null;
+        }
+        var file = match.Groups["file"].Value.Replace('\\', '/');
+        var source = inputs.Keys.FirstOrDefault(path => path.Replace('\\', '/').Equals(file, StringComparison.OrdinalIgnoreCase));
+        if (source is not null && int.TryParse(match.Groups["line"].Value, out var number) && number > 0)
 
-            {
-                return new(match.Groups["task"].Value, source, number);
-            }
+        {
+            return new(match.Groups["task"].Value, source, number);
         }
         return null;
     }
@@ -208,8 +254,12 @@ public sealed class HdlSimulationEngine(ToolsetCatalog catalog)
         var recorded = settings.WaveformSignals is { Length: > 0 } signals
             ? string.Join(", ", signals.Distinct(StringComparer.Ordinal).Select(signal => $"{settings.TestbenchTop}.{signal}"))
             : settings.TestbenchTop;
-        var capture = "`timescale 1ns/1ps\nmodule studiox_capture;\ninitial begin\n$dumpfile(\"wave.vcd\");\n$dumpvars(0, " +
-            recorded + ");\n$dumplimit(33554432);\n#(64'd" + settings.DurationNanoseconds.ToString(CultureInfo.InvariantCulture) +
+        // 延迟的是记录器，testbench 从零运行，超时时刻和 VCD tick 都是绝对时间。
+        var start = settings.CaptureStartNanoseconds == 0 ? "" :
+            "#(64'd" + settings.CaptureStartNanoseconds.ToString(CultureInfo.InvariantCulture) + ");\n";
+        var capture = "`timescale 1ns/1ps\nmodule studiox_capture;\ninitial begin\n" + start +
+            "$dumpfile(\"wave.vcd\");\n$dumpvars(0, " + recorded + ");\n$dumplimit(" + VcdReader.MaximumBytes +
+            ");\nend\ninitial begin\n#(64'd" + settings.DurationNanoseconds.ToString(CultureInfo.InvariantCulture) +
             ");\n$display(\"\\nSTUDIOX_SIMULATION_TIME_LIMIT\");\n$finish;\nend\nendmodule\n";
         await File.WriteAllTextAsync(Path.Combine(run, "capture.v"), capture, token);
         var arguments = new List<string> { "-B", library, "-g2012", "-gspecify", "-Wall", "-s", settings.TestbenchTop,
@@ -232,11 +282,14 @@ public sealed class HdlSimulationEngine(ToolsetCatalog catalog)
         IProgress<string>? progress = null, IProgress<string>? output = null, string? captureTop = null)
     {
         progress?.Report(phase);
-        using var writer = logPath is null ? null : new StreamWriter(logPath, true) { AutoFlush = true };
+        using var writer = logPath is null ? null : new StreamWriter(logPath, true);
         writer?.WriteLine("[" + phase + "]");
         var result = await new ProcessRunner().RunAsync(new(tools.Tool(executable), args, run, TimeSpan.FromSeconds(timeout),
             ToolsetEnvironment.Create(tools), RemoveEnvironment: ["IVERILOG_ICONFIG", "IVERILOG_VPI_MODULE_PATH", "VVP_DUMPER"],
-            Output: writer is null ? output : new LogProgress(writer, output), StreamCompleteOutput: true), token);
+            Output: writer is null ? output : new LogProgress(writer, output), StreamCompleteOutput: true)
+        {
+            WriteDirectories = [run]
+        }, token);
         writer?.WriteLine($"exit={result.ExitCode}; timeout={result.TimedOut}");
         if (result.Success)
         {

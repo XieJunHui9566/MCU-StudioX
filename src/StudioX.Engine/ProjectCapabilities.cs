@@ -61,11 +61,22 @@ public sealed record ProjectCapabilities(
             StcMon51Targets.Supports(project.DeviceId)
                 ? "调试复用已保存的下载串口和波特率，先握手；仅握手失败才制作对应型号的 Mon51 监控，制作后按输出提示重新上电。"
                 : project.DeviceId + " 未接入 Mon51 串口仿真；可正常编译和 ISP 下载，调试入口不可用。"),
-        ProjectKind.Pack or ProjectKind.CubeMx => new(true, true, true, project.Espressif is null or { Framework: "esp-idf" }, true, project.Espressif is null,
+        ProjectKind.CubeMx => CubeMx(project.DeviceId),
+        ProjectKind.Pack => new(true, true, true, project.Espressif is null or { Framework: "esp-idf" }, true, project.Espressif is null,
             project.Espressif is not null ? "SDK 工程支持配置、编译和串口下载；源码调试尚未接入，硬件行为以对应板卡验收为准。"
                 : "原生工程支持配置、编译和源码登记；下载与调试还需器件包提供匹配配置，软件检查不代表实板验收。",
             project.Espressif is { Framework: not "esp-idf" } ? "当前 SDK 工程的源码列表需要在构建文件中维护；通用源码登记暂不适用。" : "新增、移除或改名 C/C++ 源文件后使用“源码登记与编译列表”，预览后保存并重新编译；出现在工程树中不等于参与编译。",
             "核对实板、供电、接口和当前固件，下载前决定是否备份。在下载设置选择实际探针或 COM；调试还需匹配 ELF 和板上固件，连接、下载和调试由你明确启动。"),
         _ => new(false, false, false, false, false, false, "尚未打开受支持的工程。", "请先打开工程。", "请先打开工程。")
     };
+
+    private static ProjectCapabilities CubeMx(string device)
+    {
+        var supported = Stm32DownloadCatalog.FindProfile(device) is not null;
+        var target = CubeMxIdentity.DescribeTarget(device);
+        return new(true, true, true, true, supported, supported,
+            "CubeMX 工程支持 CMake 配置、编译和源码登记。每次连接前重新核对 .ioc。" + target,
+            "用户源码在根 CMakeLists.txt 登记。生成前备份工程，修改生成文件时将代码放在 USER CODE 保留区。",
+            target);
+    }
 }

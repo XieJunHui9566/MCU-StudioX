@@ -1,0 +1,158 @@
+{
+  "formatVersion": 3,
+  "id": "uart485",
+  "version": "1.0.0",
+  "title": "RS-485 UART",
+  "binding": "Uart485",
+  "parameters": [
+    {
+      "name": "TICKS",
+      "label": "每位拍数",
+      "minimum": 16,
+      "maximum": 65535,
+      "defaultValue": 1736
+    },
+    {
+      "name": "MODE",
+      "label": "帧格式",
+      "minimum": 0,
+      "maximum": 3,
+      "defaultValue": 0
+    },
+    {
+      "name": "LEAD",
+      "label": "前置拍数",
+      "minimum": 1,
+      "maximum": 4095,
+      "defaultValue": 40
+    },
+    {
+      "name": "TAIL",
+      "label": "保持拍数",
+      "minimum": 3,
+      "maximum": 4095,
+      "defaultValue": 40
+    },
+    {
+      "name": "INVERT",
+      "label": "反向使能",
+      "minimum": 0,
+      "maximum": 1,
+      "defaultValue": 0
+    }
+  ],
+  "inputs": [
+    {
+      "name": "rx",
+      "width": 1
+    }
+  ],
+  "outputs": [
+    {
+      "name": "tx",
+      "width": 1
+    },
+    {
+      "name": "de",
+      "width": 1
+    },
+    {
+      "name": "busy",
+      "width": 1
+    },
+    {
+      "name": "valid",
+      "width": 1
+    },
+    {
+      "name": "fault",
+      "width": 1
+    },
+    {
+      "name": "done",
+      "width": 1
+    }
+  ],
+  "windowBytes": 4,
+  "registers": [
+    {
+      "name": "data",
+      "width": 32,
+      "access": "RW",
+      "offset": 0,
+      "reset": 0,
+      "fields": [
+        {
+          "name": "data",
+          "lsb": 0,
+          "width": 8
+        },
+        {
+          "name": "rejected",
+          "lsb": 25,
+          "width": 1
+        },
+        {
+          "name": "parity",
+          "lsb": 26,
+          "width": 1
+        },
+        {
+          "name": "framing",
+          "lsb": 27,
+          "width": 1
+        },
+        {
+          "name": "overrun",
+          "lsb": 28,
+          "width": 1
+        },
+        {
+          "name": "ready",
+          "lsb": 29,
+          "width": 1
+        },
+        {
+          "name": "valid",
+          "lsb": 30,
+          "width": 1
+        },
+        {
+          "name": "busy",
+          "lsb": 31,
+          "width": 1
+        }
+      ],
+      "writeFields": [
+        {
+          "name": "data",
+          "lsb": 0,
+          "width": 8
+        },
+        {
+          "name": "clear",
+          "lsb": 29,
+          "width": 1
+        },
+        {
+          "name": "ack",
+          "lsb": 30,
+          "width": 1
+        },
+        {
+          "name": "start",
+          "lsb": 31,
+          "width": 1
+        }
+      ]
+    }
+  ],
+  "resources": {
+    "lut": 64,
+    "m9k": 0,
+    "parameter": "TICKS",
+    "lutPerUnit": 5,
+    "m9kPerUnit": 0,
+    "scale": "bits"
+  }
+}

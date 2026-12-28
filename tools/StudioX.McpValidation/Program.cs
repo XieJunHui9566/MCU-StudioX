@@ -9,6 +9,12 @@ using StudioX.Devices;
 using StudioX.Engine;
 using StudioX.Foundation;
 
+if (args is ["--hardware-context", var hardwareOutput])
+{
+    await HardwareContextChecks.RunAsync(Path.GetFullPath(hardwareOutput));
+    return;
+}
+
 if (args is ["--agent-workload", var agentWorkloadOutput])
 {
     await AgentExternalWorkloadChecks.RunStandaloneAsync(Path.GetFullPath(agentWorkloadOutput));
@@ -376,6 +382,7 @@ try
         "revoking project Skill access takes effect in an existing MCP session");
 
     await ExternalProjectMcpChecks.RunAsync(session, services, authorizer, project, root, Check);
+    await McpAccessLifecycleChecks.RunAsync(services, project, root, Check);
     await AgentExternalWorkloadChecks.RunAsync(session, authorizer, project, root, Check);
     await ExternalProjectPaginationChecks.RunAsync(services, authorizer, project, root, Check);
     await ProjectMcpPagingChecks.RunAsync(session, authorizer, project, Check);
@@ -387,7 +394,13 @@ try
     await PdfMcpChecks.RunAsync(session, authorizer, project, root, Check);
     await McpErrorPropagationChecks.RunAsync(services, project, Check);
     await McpSessionCreationCleanupChecks.RunAsync(services, project, Check);
-    var cliExecutable = Path.GetFullPath("src/StudioX.Cli/bin/Debug/net10.0/StudioX.Cli.exe");
+    var cliExecutable = args is ["--cli", var executable]
+        ? Path.GetFullPath(executable)
+        : Path.GetFullPath("src/StudioX.Cli/bin/Debug/net10.0/StudioX.Cli.exe");
+    if (args is ["--cli", _] && !File.Exists(cliExecutable))
+    {
+        throw new FileNotFoundException(cliExecutable);
+    }
     if (File.Exists(cliExecutable))
     {
         await McpErrorPropagationChecks.RunExternalAsync(cliExecutable, project,

@@ -8,7 +8,11 @@ using StudioX.Packages;
 internal static class FirmwareImage
 {
     public static ulong Validate(byte[] bytes, string format, DeviceDefinition device)
+        => Validate(bytes, format, device, out _);
+
+    public static ulong Validate(byte[] bytes, string format, DeviceDefinition device, out bool? dualBank)
     {
+        dualBank = null;
         if (device.OpenOcd?.ApplicationFlashBytes is { } applicationBytes)
         {
             if (applicationBytes == 0 || applicationBytes > device.FlashBytes)
@@ -20,12 +24,32 @@ internal static class FirmwareImage
                 FlashBytes = applicationBytes
             };
         }
+        var layout = device.OpenOcd?.TargetScript == "" ? CubeMxDeviceCatalog.Resolve(device.Id) : null;
+        var origin = (ulong)device.FlashOrigin;
+        var limit = origin + device.FlashBytes;
+        var firstBankEnd = origin + device.FlashBytes / 2;
+        var contiguous = layout?.Split != true;
+        var separated = !contiguous || layout?.SelectableBanks == true;
+        var secondBank = origin + (layout?.Split == true ? 0x100000UL : 0x40000UL);
+        void CheckRange(ulong start, ulong end)
+        {
+            // 所有 PT_LOAD 必须在同一种物理布局下都成立，不能各取一种布局绕过空洞。
+            contiguous &= start >= origin && end <= limit;
+            separated &= (start >= origin && end <= firstBankEnd) ||
+                (start >= secondBank && end <= secondBank + device.FlashBytes / 2);
+            if (!contiguous && !separated)
+            {
+                Fail($"固件装载段 0x{start:X8}–0x{end - 1:X8} 超出器件应用 Flash 范围或跨越存储空洞，请检查链接脚本。");
+            }
+        }
         if (format == "bin")
         {
             if (bytes.Length == 0 || bytes.Length > device.FlashBytes)
             {
                 Fail("固件大小超出器件应用 Flash 范围。");
             }
+            CheckRange(origin, origin + (ulong)bytes.Length);
+            dualBank = contiguous == separated ? null : separated;
             return (ulong)bytes.Length;
         }
         if (format != "elf" || bytes.Length < 52 || bytes[0] != 0x7f || bytes[1] != 'E' || bytes[2] != 'L' || bytes[3] != 'F' ||
@@ -58,10 +82,11 @@ internal static class FirmwareImage
                 continue;
             }
             var end = (ulong)address + length;
-            if (length > memoryLength || (ulong)fileOffset + length > (ulong)bytes.Length || address < device.FlashOrigin || end > (ulong)device.FlashOrigin + device.FlashBytes)
+            if (length > memoryLength || (ulong)fileOffset + length > (ulong)bytes.Length)
             {
                 Fail("ELF 装载段超出所选器件应用 Flash 范围，或固件文件损坏；请检查链接脚本。");
             }
+            CheckRange(address, end);
             if (ranges.Any(range => address < range.End && end > range.Start))
             {
                 Fail("ELF 装载段相互重叠。");
@@ -73,6 +98,7 @@ internal static class FirmwareImage
         {
             Fail("ELF 未包含有效的 Flash 程序入口。");
         }
+        dualBank = contiguous == separated ? null : separated;
         return ranges.Aggregate(0UL, (sum, range) => checked(sum + range.End - range.Start));
     }
     private static ushort U16(byte[] bytes, int offset) => BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(offset, 2));

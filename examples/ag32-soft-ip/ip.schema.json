@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "StudioX AG32 soft IP format 1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["formatVersion", "id", "version", "title", "parameter", "minimum", "maximum", "defaultValue", "access"],
+  "properties": {
+    "formatVersion": { "const": 1 },
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,23}$" },
+    "version": { "type": "string", "pattern": "^[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}$" },
+    "title": { "$ref": "#/$defs/label" },
+    "parameter": { "$ref": "#/$defs/label" },
+    "minimum": { "$ref": "#/$defs/value" },
+    "maximum": { "$ref": "#/$defs/value" },
+    "defaultValue": { "$ref": "#/$defs/value" },
+    "access": { "enum": ["RW", "WO", "RO", null] }
+  },
+  "$defs": {
+    "label": { "type": "string", "minLength": 1, "maxLength": 36, "pattern": "^[\\p{L}\\p{Nd} _().·-]+$", "not": { "pattern": "^ +$" } },
+    "value": { "type": "integer", "minimum": 1, "maximum": 16777216 }
+  }
+}

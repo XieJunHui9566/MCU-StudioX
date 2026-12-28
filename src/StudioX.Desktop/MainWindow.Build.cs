@@ -1,7 +1,5 @@
 namespace StudioX.Desktop;
 
-using System.Windows.Threading;
-using StudioX.Application.Output;
 using StudioX.Engine;
 
 public partial class MainWindow
@@ -10,19 +8,6 @@ public partial class MainWindow
     {
         BeginBuildOutput();
         InvalidateBuildAssembly("正在编译，完成后更新汇编；不显示上一次构建结果。");
-        var outputLines = new OutputLineBuffer();
-        void ToolLine(string text)
-        {
-            Log(text);
-            ReportBuildToolLine(text);
-        }
-        void FlushToolOutput()
-        {
-            if (outputLines.Flush() is { } tail)
-            {
-                ToolLine(tail);
-            }
-        }
         CancelBuildMemoryRefresh();
         ClearBuildDiagnostics();
         var revision = diagnosticRevision;
@@ -46,6 +31,11 @@ public partial class MainWindow
                 checking = false;
             }
             Log("编译前健康检查：" + health.Summary);
+            foreach (var check in health.Checks.Where(check => check.Code.StartsWith("HEALTH_CUBEMX", StringComparison.Ordinal) &&
+                check.State == StudioX.Application.Health.HealthState.Warning))
+            {
+                Log("注意 · " + check.Detail);
+            }
             guideHealthPassed = health.Errors == 0;
             RefreshFirstProjectGuide();
             if (!health.CanBuild)
@@ -58,25 +48,8 @@ public partial class MainWindow
             await SaveHdlBuildSettingsAsync(token);
             BuildMemory.SetMessage("正在编译，完成后更新占用…");
             var buildClock = System.Diagnostics.Stopwatch.StartNew();
-            var report = await services.Builds.BuildAsync(directory,
-                new Progress<string>(text =>
-                {
-                    Status.Text = text;
-                    ReportBuildActivity(text);
-                }), token,
-                new Progress<string>(text =>
-                {
-                    foreach (var line in outputLines.Append(text))
-                    {
-                        ToolLine(line);
-                    }
-                }));
-            buildClock.Stop();
-            // 等待 Progress 已投递的输出，避免工具尾部文本排到中文结论之后。
-            await Dispatcher.InvokeAsync(() =>
-            {
-            }, DispatcherPriority.Background);
-            FlushToolOutput();
+            var report = await StreamBuildOutputAsync((progress, output) =>
+                services.Builds.BuildAsync(directory, progress, token, output), buildClock);
             ReportBuildActivity("整理构建结果");
             try
             {
@@ -144,10 +117,6 @@ public partial class MainWindow
         {
             ClearBuildDiagnostics();
             BuildMemory.SetMessage("编译已取消，请重新编译以更新占用。");
-            await Dispatcher.InvokeAsync(() =>
-            {
-            }, DispatcherPriority.Background);
-            FlushToolOutput();
             Log("编译已取消，退出代码：不可用（用户停止）");
             FinishBuildOutput("编译已取消", null);
             throw;
@@ -156,10 +125,6 @@ public partial class MainWindow
         {
             ClearBuildDiagnostics();
             BuildMemory.SetMessage("编译失败，暂无本次占用数据。");
-            await Dispatcher.InvokeAsync(() =>
-            {
-            }, DispatcherPriority.Background);
-            FlushToolOutput();
             Log(ex.ToString());
             FinishBuildOutput("编译失败，原始诊断见下方输出", false);
             ShowTroubleshooting(FailureDiagnostic(ex), buildFailure: true);
@@ -168,10 +133,6 @@ public partial class MainWindow
         }
         finally
         {
-            await Dispatcher.InvokeAsync(() =>
-            {
-            }, DispatcherPriority.Background);
-            FlushToolOutput();
             // 产物目录不进入源码监听；成功、失败和取消后都要呈现实际磁盘状态。
             await RefreshBuildArtifactsTreeAsync(directory);
             if (currentProjectManifest?.PinMapping is not null && currentProjectManifest.Logic is null && projectDirectory == directory)

@@ -5,6 +5,7 @@ param(
     [string]$OutputDirectory
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Invoke-StudioXPrivateTool.ps1')
 $projectRoot = Split-Path -Parent $PSScriptRoot
 if (!$OutputDirectory)
 {
@@ -12,8 +13,7 @@ if (!$OutputDirectory)
 }
 if (!$CompilerExecutable)
 {
-    $command = Get-Command gcc.exe -ErrorAction Stop
-    $CompilerExecutable = $command.Source
+    $CompilerExecutable = Join-Path $projectRoot 'artifacts/tool-runtime/toolsets/pc.mingw/1.0.0/gcc/bin/gcc.exe'
 }
 $archivePath = [IO.Path]::GetFullPath($PythonEmbedArchive)
 $packages = [IO.Path]::GetFullPath($PackagesDirectory)
@@ -86,8 +86,8 @@ foreach ($relative in @('tqdm-4.67.3.dist-info/licenses/LICENCE', 'colorama-0.4.
         throw "Missing package license: $relative"
     }
 }
-$compilerOutput = (& $compiler --version 2>&1 | Out-String).Trim()
-if ($LASTEXITCODE -ne 0 -or !$compilerOutput)
+$compilerOutput = (Invoke-StudioXPrivateTool -Program $compiler -ToolArguments @('--version')).Trim()
+if (!$compilerOutput)
 {
     throw 'Cannot determine native launcher compiler version.'
 }
@@ -163,57 +163,28 @@ foreach ($name in @('Stcgal-MIT.txt', 'PySerial-BSD-3-Clause.txt', 'MPL-2.0.txt'
 # 使用原生启动器从自身位置解析 ../python.exe。
 $launcher = Join-Path $output 'Scripts/stcgal.exe'
 [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($launcher)) | Out-Null
-& $compiler -O2 -s -static-libgcc -municode -Wall -Wextra -o $launcher (Join-Path $PSScriptRoot 'stcgal-portable-launcher.c')
-if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $launcher -PathType Leaf))
+Invoke-StudioXPrivateTool -Program $compiler -ToolArguments @('-O2', '-s', '-static-libgcc', '-municode', '-Wall', '-Wextra', '-o', $launcher, (Join-Path $PSScriptRoot 'stcgal-portable-launcher.c'))
+if (!(Test-Path -LiteralPath $launcher -PathType Leaf))
 {
     throw 'Portable stcgal launcher compilation failed.'
 }
 
-# 这些检查命令不会打开串口；验证时将包内解释器与开发机 PATH、
-# 用户安装的 Python 模块隔离，避免误用宿主依赖。
-$oldPath = $env:PATH
-$oldPythonHome = $env:PYTHONHOME
-$oldPythonPath = $env:PYTHONPATH
-try
+# 这些检查仅加载模块和帮助，不访问串口。
+$check = 'import stcgal,serial,tqdm,colorama; print(stcgal.__version__,serial.__version__,tqdm.__version__,colorama.__version__)'
+$import = (Invoke-StudioXPrivateTool -Program (Join-Path $output 'python.exe') -ToolArguments @('-I', '-B', '-c', $check)).Trim()
+if ($import -ne '1.10 3.5 4.67.3 0.4.6')
 {
-    $env:PATH = "$env:SystemRoot\System32"
-    Remove-Item Env:PYTHONHOME -ErrorAction SilentlyContinue
-    Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue
-    $import = (& (Join-Path $output 'python.exe') -B -c 'import stcgal,serial,tqdm,colorama; print(stcgal.__version__,serial.__version__,tqdm.__version__,colorama.__version__)' 2>&1 | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0 -or $import -ne '1.10 3.5 4.67.3 0.4.6')
-    {
-        throw "Bundled Python import check failed: $import"
-    }
-    $reported = (& $launcher -V 2>&1 | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0 -or $reported -ne 'stcgal 1.10')
-    {
-        throw "Portable launcher version check failed: $reported"
-    }
-    $help = (& $launcher --help 2>&1 | Out-String)
-    if ($LASTEXITCODE -ne 0 -or !$help.Contains('STC MCU ISP flash tool'))
-    {
-        throw 'Portable launcher help check failed.'
-    }
+    throw "Bundled Python import check failed: $import"
 }
-finally
+$reported = (Invoke-StudioXPrivateTool -Program $launcher -ToolArguments @('-V')).Trim()
+if ($reported -ne 'stcgal 1.10')
 {
-    $env:PATH = $oldPath
-    if ($null -eq $oldPythonHome)
-    {
-        Remove-Item Env:PYTHONHOME -ErrorAction SilentlyContinue
-    }
-    else
-    {
-        $env:PYTHONHOME = $oldPythonHome
-    }
-    if ($null -eq $oldPythonPath)
-    {
-        Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue
-    }
-    else
-    {
-        $env:PYTHONPATH = $oldPythonPath
-    }
+    throw "Portable launcher version check failed: $reported"
+}
+$help = Invoke-StudioXPrivateTool -Program $launcher -ToolArguments @('--help')
+if (!$help.Contains('STC MCU ISP flash tool'))
+{
+    throw 'Portable launcher help check failed.'
 }
 
 $fileHashes = [ordered]@{}

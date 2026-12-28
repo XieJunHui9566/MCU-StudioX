@@ -20,6 +20,13 @@ internal sealed class McpSessionContext
         this.authorizer = authorizer ?? throw new ArgumentNullException(nameof(authorizer));
         this.hasUnsavedDocuments = hasUnsavedDocuments;
         AgentEditor = agentEditor;
+        Binding = agentEditor?.Binding ?? new McpProjectBinding(Project);
+        if (!Binding.IsFor(Project))
+
+        {
+            throw new StudioXException("MCP_PROJECT", "编辑器会话与 MCP 绑定的工程不同。");
+        }
+        Checkpoints = agentEditor?.Checkpoints ?? new Editing.AgentDiskCheckpoints(services, Project);
         WebResearch = webResearch ?? services.WebResearch;
         Workspace = new McpWorkspaceAccess(Project);
         Debug = new McpDebugAccess(services.Debugger, Project);
@@ -31,6 +38,14 @@ internal sealed class McpSessionContext
         get;
     }
     internal McpOperationTracker Operations { get; } = new();
+    internal McpProjectBinding Binding
+    {
+        get;
+    }
+    internal Editing.AgentDiskCheckpoints Checkpoints
+    {
+        get;
+    }
     internal Editing.AgentEditorSession? AgentEditor
     {
         get;
@@ -60,13 +75,15 @@ internal sealed class McpSessionContext
         StudioXMcpPermission permission, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        Binding.RequireCurrent();
         var approved = await authorizer.ApproveAsync(new(Project, tool, summary, permission), token)
             .ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         if (!approved)
         {
-            throw new ModelContextProtocol.McpException("MCP_APPROVAL_DENIED: 用户没有授权本次 MCP 操作。");
+            throw new ModelContextProtocol.McpException($"MCP_APPROVAL_DENIED: 未授权 {permission}（{tool}），该操作未执行。");
         }
+        Binding.RequireCurrent();
     }
 
     internal async Task RequireSavedDocumentsAsync()
@@ -75,5 +92,12 @@ internal sealed class McpSessionContext
         {
             throw new ModelContextProtocol.McpException("MCP_UNSAVED_FILES: 编辑器有未保存的改动，请先保存，再调用 MCP 工具。");
         }
+    }
+
+    // 审批结束后才占用维护租约，与同一工作台的构建、下载和检查点恢复互斥。
+    internal IDisposable BeginProjectWrite(CancellationToken token)
+    {
+        Binding.RequireCurrent();
+        return Services.Builds.AcquireMaintenance(token);
     }
 }

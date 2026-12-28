@@ -1,20 +1,41 @@
 namespace StudioX.Engine.Debugging;
 
 using System.Security.Cryptography;
-using System.Text;
-using System.Text.Json;
 using StudioX.Foundation;
 
 internal static class DebugSourceStamp
 {
+    private static readonly HashSet<string> SourceExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".c", ".h", ".s", ".asm", ".cpp", ".cc", ".cxx", ".hpp", ".inc", ".ld", ".cmake", ".ioc"
+    };
+
     // 不把构建日志、IDE 设置或 Git 元数据计入源码；覆盖工程内源文件、头文件和构建脚本。
-    internal static async Task<string> ComputeAsync(string root, CancellationToken token)
+    internal static Task<string> ComputeAsync(string root, CancellationToken token, IncrementalHash? cubeConfiguration = null)
+        => Task.Run(() => ComputeCoreAsync(root, token, cubeConfiguration: cubeConfiguration), token);
+
+    private static bool CubeMxConfiguration(string relative) =>
+        Path.GetFileName(relative).Equals("CMakeLists.txt", StringComparison.OrdinalIgnoreCase) ||
+        relative.Equals(".mxproject", StringComparison.OrdinalIgnoreCase) ||
+        relative.EndsWith(".cmake", StringComparison.OrdinalIgnoreCase) ||
+        relative.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ||
+        relative.EndsWith(".ioc", StringComparison.OrdinalIgnoreCase) ||
+        relative.EndsWith(".ld", StringComparison.OrdinalIgnoreCase);
+
+    // 仅用于对比原工程与私有副本。实际下载凭据仍绑定本地配置记录的全部字节。
+    internal static Task<string> ComputeEspressifMirrorAsync(string root, CancellationToken token)
+        => Task.Run(() => ComputeCoreAsync(root, token, compareMirrors: true), token);
+
+    private static async Task<string> ComputeCoreAsync(string root, CancellationToken token, bool compareMirrors = false,
+        IncrementalHash? cubeConfiguration = null)
     {
         var projectPath = Path.Combine(root, ".studiox", "project.json");
         var project = File.Exists(projectPath) ? await ProjectService.ReadAsync(root, token) : null;
         var espressif = project?.Espressif is not null;
+        var cubeMx = project?.Kind == ProjectKind.CubeMx;
         var allProjectInputs = espressif || project?.ToolsetId == Mx251Profile.ToolsetId;
         var files = new List<string>();
+        string? moduleBase = null;
         if (project?.GraphicalConfiguration is { } graphical)
         {
             var configuration = PathBoundary.Resolve(root, graphical.Path);
@@ -40,7 +61,8 @@ internal static class DebugSourceStamp
                         ? entry.Name.Equals(".git", StringComparison.OrdinalIgnoreCase) ||
                             directory.Equals(root, StringComparison.OrdinalIgnoreCase) &&
                             (entry.Name.Equals(".build", StringComparison.OrdinalIgnoreCase) || entry.Name.Equals(".studiox", StringComparison.OrdinalIgnoreCase))
-                        : entry.Name is ".build" or ".git" or ".studiox" or "build" or "Build" or "Debug" or "Release";
+                        : entry.Name is ".build" or ".git" or ".studiox" or "build" or "Build" or "Debug" or "Release" ||
+                          cubeMx && entry.Name.StartsWith("cmake-build-", StringComparison.OrdinalIgnoreCase);
                     if (!excluded)
                     {
                         pending.Push(entry.FullName);
@@ -48,16 +70,19 @@ internal static class DebugSourceStamp
                 }
                 // IDF 可嵌入任意资源；MX251 的 CMake 可读取任意后缀配置。暂以保守全量签名避免漏掉真实输入。
                 else if (allProjectInputs || entry.Name.Equals("CMakeLists.txt", StringComparison.OrdinalIgnoreCase) ||
+                    // .mxproject 记录 CubeMX 生成清单，预设可通过 include 引入任意命名的 JSON。
+                    cubeMx && (entry.Name.Equals(".mxproject", StringComparison.OrdinalIgnoreCase) ||
+                        entry.Extension.Equals(".json", StringComparison.OrdinalIgnoreCase) &&
+                        !entry.Name.Equals("compile_commands.json", StringComparison.OrdinalIgnoreCase)) ||
                     entry.Name is "sdkconfig" or "dependencies.lock" or "idf_component.yml" or "idf_component.yaml" or Mx251Profile.ConfigurationFile ||
                     entry.Name.StartsWith("sdkconfig.defaults", StringComparison.Ordinal) ||
                     entry.Name.StartsWith("Kconfig", StringComparison.Ordinal) ||
-                    new[] { ".c", ".h", ".s", ".asm", ".cpp", ".cc", ".cxx", ".hpp", ".inc", ".ld", ".cmake", ".ioc" }.Contains(entry.Extension.ToLowerInvariant()))
+                    SourceExtensions.Contains(entry.Extension))
                 {
                     files.Add(entry.FullName);
                 }
             }
         }
-        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var componentLock = PathBoundary.Resolve(root, DevelopmentComponentLock.RelativePath);
         if (File.Exists(componentLock) || project?.DevelopmentComponents is not null)
         {
@@ -87,7 +112,8 @@ internal static class DebugSourceStamp
             if (module.HasOverrides)
             {
                 // 模块侧车和本次原生 SDK 使用的配置都影响二进制，不能因它们位于排除目录而漏掉。
-                var config = Path.Combine(root, EspressifModuleSettings.GeneratedConfigPath);
+                // IDF 的描述也会指向此文件。统一分隔符，避免 Windows 在首次同步时重复计入同一份配置。
+                var config = PathBoundary.Resolve(root, EspressifModuleSettings.GeneratedConfigPath);
                 if (File.Exists(config))
                 {
                     files.Add(config);
@@ -96,51 +122,33 @@ internal static class DebugSourceStamp
                 if (nativeBase is not null)
                 {
                     // 原生配置可以位于 IDE/构建目录；基础配置及其路径记录也须绑定已有下载凭据。
-                    files.Add(PathBoundary.Resolve(root, EspressifModuleSdkConfig.BaseRelativePath));
+                    if (compareMirrors)
+                    {
+                        moduleBase = Path.GetRelativePath(root, nativeBase).Replace('\\', '/');
+                    }
+                    else
+                    {
+                        files.Add(PathBoundary.Resolve(root, EspressifModuleSdkConfig.BaseRelativePath));
+                    }
                     files.Add(nativeBase);
                 }
             }
-            var description = Path.Combine(root, ".build/project_description.json");
-            if (File.Exists(description))
+            if (await EspressifModuleSdkConfig.ReadConfigurationPathAsync(root, token) is { } relative)
             {
-                // 自定义 CMake 可以选择工程内其他配置文件；原生描述属于可重建缓存，损坏时交给配置阶段修复。
-                try
-                {
-                    using var json = JsonDocument.Parse(await File.ReadAllTextAsync(description, token));
-                    if (json.RootElement.TryGetProperty("project_path", out var projectDirectory) &&
-                        projectDirectory.ValueKind == JsonValueKind.String && projectDirectory.GetString() is { } directory &&
-                        EspressifPathIdentity.AreEqual(directory, root) && json.RootElement.TryGetProperty("config_file", out var actual) &&
-                        actual.ValueKind == JsonValueKind.String && actual.GetString() is { } actualPath)
-                    {
-                        var canonical = EspressifPathIdentity.NormalizePath(Path.GetFullPath(actualPath, root));
-                        var relative = Path.GetRelativePath(EspressifPathIdentity.NormalizePath(root), canonical).Replace('\\', '/');
-                        if (!relative.StartsWith("../", StringComparison.Ordinal) && !Path.IsPathFullyQualified(relative))
-                        {
-                            var config = PathBoundary.Resolve(root, relative);
-                            if (File.Exists(config))
-                            {
-                                files.Add(config);
-                            }
-                        }
-                    }
-                }
-                catch (JsonException)
-                { /* 原生配置重新生成描述；损坏的描述仍会被下载布局的严格解析拒绝。 */
-                }
+                files.Add(PathBoundary.Resolve(root, relative));
             }
         }
         var stcIspPath = Path.Combine(root, StcIspSettings.RelativePath);
         StcIspSettings? stcIsp = File.Exists(stcIspPath) ? await StcIspSettings.ReadAsync(root, token) : null;
-        if (stcIsp is { ClockMode: not StcClockMode.Preserve })
+        var prefix = stcIsp is { ClockMode: not StcClockMode.Preserve }
+            ? $"stc-clock\0{stcIsp.ClockMode}:{stcIsp.ClockFrequencyHz}\0" : null;
+        if (moduleBase is not null)
         {
-            hash.AppendData(Encoding.UTF8.GetBytes($"stc-clock\0{stcIsp.ClockMode}:{stcIsp.ClockFrequencyHz}\0"));
+            prefix += $"esp-module-base\0{moduleBase}\0";
         }
-        foreach (var file in files.Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase))
-        {
-            hash.AppendData(Encoding.UTF8.GetBytes(Path.GetRelativePath(root, file).Replace('\\', '/') + "\0"));
-            await using var stream = File.OpenRead(file);
-            hash.AppendData(await SHA256.HashDataAsync(stream, token));
-        }
-        return Convert.ToHexString(hash.GetHashAndReset());
+        // 调试凭据按宿主绝对路径排序，不能改成其他后端的正斜杠相对路径顺序。
+        var ordered = files.Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)
+            .Select(file => (Path.GetRelativePath(root, file).Replace('\\', '/'), file));
+        return SourceFingerprint.Compute(ordered, token, cubeConfiguration, prefix, CubeMxConfiguration);
     }
 }

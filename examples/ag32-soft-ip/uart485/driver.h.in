@@ -1,0 +1,36 @@
+/* Nonblocking. One owner per port, including ISR access. Read status before
+   clearing latched errors. A successful submit does not imply wire completion. */
+#define @BUS@_WORD @WORD@u
+#define @BUS@_BITS 8u
+#define @BUS@_MASK ((1u << @BUS@_BITS) - 1u)
+#define @BUS@_BUSY (1u << 31)
+#define @BUS@_VALID (1u << 30)
+#define @BUS@_READY (1u << 29)
+#define @BUS@_REJECTED (1u << 25)
+static inline uint32_t @BUS@_Status(void)
+{
+    uint32_t status = 0;
+    (void)@BANK@_Read(@BUS@_WORD, &status);
+    return status;
+}
+static inline void @BUS@_ClearErrors(void)
+{ (void)@BANK@_Write(@BUS@_WORD, 1u << 29); }
+/* Returns 0 on null or empty. Acknowledge only a consumed result. */
+static inline int @BUS@_TryRead(uint8_t *value)
+{
+    if (!value) return 0;
+    const uint32_t s = @BUS@_Status();
+    if (!(s & @BUS@_VALID)) return 0;
+    *value = (uint8_t)(s & @BUS@_MASK);
+    return @BANK@_Write(@BUS@_WORD, 1u << 30);
+}
+#define @BUS@_BIT_TICKS @VALUE@u
+#define @BUS@_OVERRUN (1u << 28)
+#define @BUS@_FRAMING (1u << 27)
+#define @BUS@_PARITY (1u << 26)
+/* Returns 0 if the one-byte queue is full. BUSY includes the DE hold time. */
+static inline int @BUS@_TryWrite(uint8_t value)
+{
+    if (!(@BUS@_Status() & @BUS@_READY)) return 0;
+    return @BANK@_Write(@BUS@_WORD, (1u << 31) | value);
+}

@@ -32,7 +32,7 @@ public sealed partial class BuildService
 
     private Task<BuildReport> NativeAsync(BuildBackendRequest request) => request.Project.ToolsetId == Mx251Profile.ToolsetId
         ? ExecuteMx251Async(request)
-        : ExecuteNativeAsync(request.Root, request.Project, request.ConfigureOnly, request.Progress, request.Token, request.Output);
+        : ExecuteNativeAsync(request.Root, request.Project, request.ConfigureOnly, request.Progress, request.Token, request.Output, request.Verification);
 
     private async Task<BuildReport> ExecuteMx251Async(BuildBackendRequest request)
     {

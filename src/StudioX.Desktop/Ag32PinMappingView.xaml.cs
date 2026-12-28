@@ -48,6 +48,8 @@ public partial class Ag32PinMappingView : UserControl
         OpenButton.IsEnabled = (customLogic || enabled) && !missingSource && !busy;
         SchematicButton.Visibility = customLogic ? Visibility.Visible : Visibility.Collapsed;
         SchematicButton.IsEnabled = !busy;
+        InterconnectButton.Visibility = customLogic ? Visibility.Visible : Visibility.Collapsed;
+        InterconnectButton.IsEnabled = !busy && !missingSource;
         WorkflowButton.Visibility = customLogic ? Visibility.Visible : Visibility.Collapsed;
         WorkflowButton.IsEnabled = !busy;
         LicenseButton.IsEnabled = !busy;

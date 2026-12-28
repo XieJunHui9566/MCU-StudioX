@@ -6,6 +6,7 @@ param(
     [switch]$Compact
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Invoke-StudioXPrivateTool.ps1')
 $repo = Split-Path -Parent $PSScriptRoot
 if (!$SdccDirectory)
 {
@@ -20,8 +21,6 @@ $output = [IO.Path]::GetFullPath($OutputDirectory)
 New-Item -ItemType Directory -Force -Path $output | Out-Null
 $compiler = Join-Path $sdccRoot 'bin/sdcc.exe'
 $simulator = Join-Path $sdccRoot 'bin/s51.exe'
-# 工具仅在本进程中进入 PATH；不会修改用户或系统环境。
-$env:PATH = (Join-Path $sdccRoot 'bin') + ';' + [Environment]::GetFolderPath('System')
 $include = Join-Path $repo 'firmware/StudioX.Rt51/include'
 $common = @('-mmcs51', '--model-large', '--stack-auto', '--debug', '--int-long-reent', '--float-reent', '-I', $include)
 $common += switch ($Optimization)
@@ -52,9 +51,8 @@ if ($Compact)
 }
 function Invoke-Compiler([string[]]$arguments, [string]$log)
 {
-    $text = (& $compiler @arguments 2>&1 | Out-String)
-    [IO.File]::WriteAllText($log, $text)
-    if ($LASTEXITCODE -ne 0 -or $text -match '(?i)(warning|error|undefined global)')
+    $text = Invoke-StudioXPrivateTool -Program $compiler -ToolArguments $arguments -Log $log
+    if ($text -match '(?i)(warning|error|undefined global)')
     {
         throw "SDCC failed or emitted a diagnostic: $text"
     }
@@ -70,48 +68,8 @@ function Address([string]$map, [string]$symbol)
 }
 function Invoke-Simulator([string]$image, [string[]]$commands, [string]$log)
 {
-    $start = [Diagnostics.ProcessStartInfo]::new($simulator)
-    $start.UseShellExecute = $false
-    $start.RedirectStandardInput = $true
-    $start.RedirectStandardOutput = $true
-    $start.RedirectStandardError = $true
-    $start.CreateNoWindow = $true
-    foreach ($argument in @('-q', '-t', 'C52', '-X', '12M', '-c', '-', $image))
-    {
-        $start.ArgumentList.Add($argument)
-    }
-    $process = [Diagnostics.Process]::new()
-    $process.StartInfo = $start
-    try
-    {
-        if (!$process.Start())
-        {
-            throw 'Cannot start uCsim'
-        }
-        $stdout = $process.StandardOutput.ReadToEndAsync()
-        $stderr = $process.StandardError.ReadToEndAsync()
-        foreach ($command in $commands)
-        {
-            $process.StandardInput.WriteLine($command)
-        }
-        $process.StandardInput.Close()
-        if (!$process.WaitForExit(15000))
-        {
-            $process.Kill($true);
-            throw 'uCsim exceeded the 15 second wall-clock limit'
-        }
-        $trace = $stdout.GetAwaiter().GetResult() + $stderr.GetAwaiter().GetResult()
-        [IO.File]::WriteAllText($log, $trace)
-        if ($process.ExitCode -ne 0)
-        {
-            throw "uCsim failed: $trace"
-        }
-        return $trace
-    }
-    finally
-    {
-        $process.Dispose()
-    }
+    $inputText = ($commands -join [Environment]::NewLine) + [Environment]::NewLine
+    return Invoke-StudioXPrivateTool -Program $simulator -ToolArguments @('-q', '-t', 'C52', '-X', '12M', '-c', '-', $image) -InputText $inputText -Log $log -TimeoutMilliseconds 15000
 }
 foreach ($source in @('rt51', 'rt51_port_sdcc', 'rt51_timers'))
 {

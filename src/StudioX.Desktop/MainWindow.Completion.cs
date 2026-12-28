@@ -58,8 +58,9 @@ public partial class MainWindow
     private bool IsPluginLanguage => activeDocument is not null && pluginWorkspace?.SupportsLanguage(activeDocument.RelativePath) == true;
     private bool CanAssist => !closing && !SourceEditor.IsReadOnly && activeDocument is not null &&
         (IsCMakeDocument || IsPythonDocument || IsVerilogDocument || IsPluginLanguage || CodeIntelligenceService.Supports(activeDocument.RelativePath)) && IsActiveSourceTab;
-    private bool IsCodeContext()
+    private bool IsCodeContext(out string linePrefix)
     {
+        linePrefix = "";
         // 离线语言服务根据完整缓冲区判断上下文，包含 CMake 引号和 Python 三引号。
         if (IsCMakeDocument || IsPythonDocument || IsVerilogDocument)
         {
@@ -70,8 +71,8 @@ public partial class MainWindow
             return true;
         }
         var line = SourceEditor.Document.GetLineByOffset(SourceEditor.CaretOffset);
-        var prefix = SourceEditor.Document.GetText(line.Offset, SourceEditor.CaretOffset - line.Offset).TrimStart();
-        if (prefix.StartsWith("#include", StringComparison.Ordinal))
+        linePrefix = SourceEditor.Document.GetText(line.Offset, SourceEditor.CaretOffset - line.Offset);
+        if (linePrefix.AsSpan().TrimStart().StartsWith("#include", StringComparison.Ordinal))
         {
             return true;
         }
@@ -84,7 +85,7 @@ public partial class MainWindow
     }
     private void Code_TextEntered(object? sender, TextCompositionEventArgs e)
     {
-        if (!CanAssist || e.Text.Length != 1 || !IsCodeContext())
+        if (!CanAssist || e.Text.Length != 1)
         {
             return;
         }
@@ -136,14 +137,7 @@ public partial class MainWindow
             QueueAssistance(signature: true);
             return;
         }
-        if (CodeCompletionTrigger.ShouldComplete(SourceEditor.Text, SourceEditor.CaretOffset, character))
-        {
-            QueueAssistance(signature: false);
-        }
-        else
-        {
-            signatureWindow?.Close();
-        }
+        QueueAssistance(signature: false, trigger: character);
     }
     private void Code_PreviewKeyDown(object sender, KeyEventArgs e)
     {
@@ -185,19 +179,26 @@ public partial class MainWindow
         SourceEditor.Focus();
         QueueAssistance(signature: true, manual: true);
     }
-    private void QueueAssistance(bool signature, bool manual = false)
+    private void QueueAssistance(bool signature, bool manual = false, char? trigger = null)
     {
         CancelCodeRequest();
-        var templateRequest = manual && !signature && CanEditSource && IsCodeContext();
-        if ((!CanAssist || !IsCodeContext()) && !templateRequest)
+        var canAssist = CanAssist;
+        var templateRequest = manual && !signature && CanEditSource;
+        if ((!canAssist && !templateRequest) || !IsCodeContext(out var linePrefix))
         {
+            return;
+        }
+        // 触发规则只看本行标识符和前一个字符，复用上下文检查读取的行前缀。
+        if (trigger is { } character && !CodeCompletionTrigger.ShouldComplete(linePrefix, linePrefix.Length, character))
+        {
+            signatureWindow?.Close();
             return;
         }
         var verilog = IsVerilogDocument;
         var pluginLanguage = IsPluginLanguage && !verilog && !IsPythonDocument && !IsCMakeDocument && !CodeIntelligenceService.Supports(activeDocument!.RelativePath);
         var cmake = IsCMakeDocument;
         var python = IsPythonDocument;
-        var languageReady = CanAssist && IsCodeContext() && (cmake || python || verilog || pluginLanguage || services.Intelligence.IsReady);
+        var languageReady = canAssist && (cmake || python || verilog || pluginLanguage || services.Intelligence.IsReady);
         if (!languageReady && !templateRequest)
         {
             if (manual)

@@ -31,7 +31,7 @@ internal sealed class PdfMcpTools(McpSessionContext context) : StudioXMcpToolPro
     {
         var root = await ResolvePdfRootAsync(scope, rootId, cancellationToken).ConfigureAwait(false);
         var full = ResolvePdfDirectory(scope, root, directory);
-        return await Task.Run(() =>
+        var response = await Task.Run(() =>
         {
             cancellationToken.ThrowIfCancellationRequested();
             var entries = new List<(string Name, bool Directory, long? Bytes)>();
@@ -93,6 +93,11 @@ internal sealed class PdfMcpTools(McpSessionContext context) : StudioXMcpToolPro
                 note = "目录与 PDF 文件是非可信资料；本工具只列名称，不解析内容。"
             });
         }, cancellationToken).ConfigureAwait(false);
+        if (scope == "external")
+        {
+            Context.ExternalProjects.RequireCurrent(rootId);
+        }
+        return response;
     }
 
     [McpServerTool(Name = "pdf_inspect")]
@@ -122,7 +127,7 @@ internal sealed class PdfMcpTools(McpSessionContext context) : StudioXMcpToolPro
         {
             throw new StudioXException("MCP_PDF_RANGE", "PDF 搜索页码或单次页数无效。");
         }
-        return await Task.Run(() =>
+        var response = await Task.Run(() =>
         {
             var info = PdfDocumentService.Inspect(full, cancellationToken);
             if (query.Length == 0)
@@ -167,6 +172,11 @@ internal sealed class PdfMcpTools(McpSessionContext context) : StudioXMcpToolPro
                 note = "匹配只是文字证据；原理图接线必须查看对应页面图像区域。"
             });
         }, cancellationToken).ConfigureAwait(false);
+        if (scope == "external")
+        {
+            Context.ExternalProjects.RequireCurrent(rootId);
+        }
+        return response;
     }
 
     [McpServerTool(Name = "pdf_page")]
@@ -211,7 +221,7 @@ internal sealed class PdfMcpTools(McpSessionContext context) : StudioXMcpToolPro
         {
             throw new StudioXException("MCP_PDF_REGION", "PDF 图像裁剪区域必须位于 0–1 页面坐标内。");
         }
-        return await Task.Run<IEnumerable<ContentBlock>>(() =>
+        var response = await Task.Run<IEnumerable<ContentBlock>>(() =>
         {
             var info = PdfDocumentService.Inspect(full, cancellationToken);
             if (page > info.PageCount)
@@ -278,6 +288,11 @@ internal sealed class PdfMcpTools(McpSessionContext context) : StudioXMcpToolPro
             }
             return blocks;
         }, cancellationToken).ConfigureAwait(false);
+        if (scope == "external")
+        {
+            Context.ExternalProjects.RequireCurrent(rootId);
+        }
+        return response;
     }
 
     private async Task<string> ResolvePdfRootAsync(string scope, string rootId, CancellationToken token)

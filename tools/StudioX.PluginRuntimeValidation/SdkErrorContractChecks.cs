@@ -40,6 +40,14 @@ internal static class SdkErrorContractChecks
         var nuget = Path.Combine(source, "NuGet.Config");
         await File.WriteAllTextAsync(nuget, "<configuration><packageSources><clear /></packageSources></configuration>");
         var dotnet = FindDotnet();
+        // NuGet 即使传入空源的配置也要求机器配置根目录。仅给 SDK 子进程提供夹具私有目录。
+        var privateConfig = Directory.CreateDirectory(Path.Combine(scratch, "sdk-machine")).FullName;
+        var sdkEnvironment = new Dictionary<string, string>
+        {
+            ["ProgramData"] = privateConfig,
+            ["ProgramFiles"] = privateConfig,
+            ["ProgramFiles(x86)"] = privateConfig
+        };
         var runner = new ProcessRunner();
         foreach (var arguments in new[]
         {
@@ -47,7 +55,7 @@ internal static class SdkErrorContractChecks
             new[] { "build", project, "--no-restore", "--configuration", "Release", "--output", output, "--nologo" }
         })
         {
-            var build = await runner.RunAsync(new ProcessRequest(dotnet, arguments, repository, TimeSpan.FromMinutes(2)));
+            var build = await runner.RunAsync(new ProcessRequest(dotnet, arguments, repository, TimeSpan.FromMinutes(2), sdkEnvironment));
             var operation = arguments[0];
             await File.WriteAllTextAsync(Path.Combine(source, operation + ".log"), build.StandardOutput + build.StandardError);
             if (!build.Success || build.OutputTruncated)
@@ -158,11 +166,11 @@ internal static class SdkErrorContractChecks
         {
             return configured;
         }
-        return (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
-            .Where(directory => !string.IsNullOrWhiteSpace(directory))
-            .Select(directory => Path.Combine(directory.Trim('"'), "dotnet.exe"))
-            .Where(Path.IsPathFullyQualified).FirstOrDefault(File.Exists)
-            ?? throw new InvalidOperationException("SDK-only plugin validation requires an existing dotnet.exe; no SDK is downloaded.");
+        // 仅开发者验证需要 SDK。沿用启动验证程序的共享运行时，无需在 PATH 搜索其它安装。
+        var runtime = System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory();
+        var host = Path.GetFullPath(Path.Combine(runtime, "../../..", OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet"));
+        return File.Exists(host) ? host
+            : throw new InvalidOperationException("SDK-only plugin validation requires an explicit DOTNET_HOST_PATH.");
     }
 
     private const string PluginSource = """

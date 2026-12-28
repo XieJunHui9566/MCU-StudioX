@@ -40,6 +40,14 @@ public static class OpenOcdDownloadDiagnostics
         {
             return "DAP 与目标通信失败，请检查目标供电、SWD 接线，或降低下载速度";
         }
+        if (TargetFailure(log) is { } targetFailure)
+        {
+            return targetFailure + "。已在擦写前停止";
+        }
+        if (ContainsAny(log, "STUDIOX_DATA_FLASH"))
+        {
+            return "实板数据区与应用 Flash 重叠或边界无法确认，已在擦写前停止。请核对 Data Flash 配置";
+        }
         if (ContainsAny(log, "Assertion failed"))
         {
             return "OpenOCD 异常退出，写入状态未确认，请查看原始日志";
@@ -53,6 +61,36 @@ public static class OpenOcdDownloadDiagnostics
             return "目标型号、Flash 容量或逻辑区布局与工程不匹配";
         }
         return "请查看 OpenOCD 日志";
+    }
+
+    public static string? TargetFailure(string log)
+    {
+        if (ContainsAny(log, "STUDIOX_STM32_DBANK"))
+
+        {
+            return "固件的 Flash 布局与实板 DBANK 不符，请按实板配置检查链接脚本的第二段装载地址";
+        }
+        if (ContainsAny(log, "STUDIOX_STM32_TZEN"))
+
+        {
+            return "实板启用了 TrustZone，当前仅支持未启用 TrustZone 的普通单映像工程";
+        }
+        if (ContainsAny(log, "STUDIOX_STM32_RDP"))
+
+        {
+            return "实板读保护不符合 RDP 0 级要求，IDE 不会自动解锁或修改选项字节";
+        }
+        if (ContainsAny(log, "STUDIOX_TARGET_READ"))
+
+        {
+            return "无法读取目标身份、容量或选项，请检查供电、SWD、保护状态和接口速度";
+        }
+        if (ContainsAny(log, "STUDIOX_TARGET_MISMATCH", "Expected STM32"))
+
+        {
+            return "实板芯片身份、容量或 Flash 地址与工程不符，请核对芯片丝印、完整料号和烧录器序列号";
+        }
+        return null;
     }
 
     private static bool HasLine(string text, string marker) => text.Split('\n').Any(line => line.Trim() == marker);

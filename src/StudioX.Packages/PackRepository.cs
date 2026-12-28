@@ -2,19 +2,15 @@ namespace StudioX.Packages;
 
 using System.IO.Compression;
 using System.Security.Cryptography;
-using System.Text.Json;
 using StudioX.Foundation;
+using static StudioX.Packages.PackArchive;
 
 /// <summary>完整哈希验证后原子导入；不执行芯片包中的任何代码。</summary>
 public sealed partial class PackRepository(string rootDirectory)
 {
-    private const string HashIndex = "files.sha256.json";
-    private const long MaximumFileBytes = 64 * 1024 * 1024;
-    private const long MaximumPackBytes = 512 * 1024 * 1024;
     private readonly SemaphoreSlim importGate = new(1, 1);
     public string RootDirectory { get; } = Path.GetFullPath(rootDirectory);
 
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "CA5389", Justification = "Every entry is resolved by PathBoundary.Resolve, which rejects traversal, Win32 aliases and reparse points; covered by SecurityValidation PackChecks.")]
     public async Task<InstalledPack> ImportAsync(string archivePath, CancellationToken cancellationToken = default)
     {
         await importGate.WaitAsync(cancellationToken);
@@ -27,7 +23,7 @@ public sealed partial class PackRepository(string rootDirectory)
             var payload = Directory.CreateDirectory(Path.Combine(staging, "payload")).FullName;
             await using var file = new FileStream(archivePath, FileMode.Open, FileAccess.Read, FileShare.Read);
             using var zip = new ZipArchive(file, ZipArchiveMode.Read, leaveOpen: true);
-            if (zip.Entries.Count is < 2 or > 10000)
+            if (zip.Entries.Count is < 2 or > MaximumEntries)
             {
                 throw new StudioXException("PACK_LIMIT", "芯片包文件数量超出限制。");
             }
@@ -35,6 +31,7 @@ public sealed partial class PackRepository(string rootDirectory)
             long total = 0;
             foreach (var entry in zip.Entries)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 PathBoundary.Resolve(payload, entry.FullName);
                 if (!paths.Add(entry.FullName))
                 {
@@ -45,60 +42,23 @@ public sealed partial class PackRepository(string rootDirectory)
                 {
                     throw new StudioXException("PACK_LINK", "芯片包不接受符号链接。");
                 }
-                total = checked(total + entry.Length);
-                if (entry.Length > MaximumFileBytes || total > MaximumPackBytes)
+                if (entry.Length < 0 || entry.Length > MaximumFileBytes || entry.Length > MaximumPackBytes - total)
                 {
                     throw new StudioXException("PACK_LIMIT", "芯片包大小超出限制。");
                 }
+                total += entry.Length;
             }
             var indexEntry = zip.GetEntry(HashIndex) ?? throw new StudioXException("PACK_FORMAT", "缺少 StudioX 格式 1 哈希索引；旧芯片包不兼容。");
-            if (indexEntry.Length > 2 * 1024 * 1024)
-            {
-                throw new StudioXException("PACK_LIMIT", "哈希索引过大。");
-            }
-            Dictionary<string, string> hashes;
-            await using (var indexStream = indexEntry.Open())
-            {
-                hashes = await JsonSerializer.DeserializeAsync<Dictionary<string, string>>(indexStream, JsonStore.Options, cancellationToken)
-                ?? throw new StudioXException("PACK_INDEX", "哈希索引无效。");
-            }
+            var transfer = new ArchiveTransfer();
+            var hashes = await PackArchive.ReadIndexAsync(indexEntry, transfer, zephyr: false, cancellationToken);
             if (hashes.Count != zip.Entries.Count - 1 || !hashes.ContainsKey("manifest.json") || hashes.ContainsKey(HashIndex))
             {
                 throw new StudioXException("PACK_INDEX", "哈希索引与文件集合不一致。");
             }
-            foreach (var entry in zip.Entries.Where(e => e.FullName != HashIndex))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (!hashes.TryGetValue(entry.FullName, out var expected) || expected is null || expected.Length != 64 || !expected.All(Uri.IsHexDigit))
-                {
-                    throw new StudioXException("PACK_INDEX", $"缺少有效文件哈希：{entry.FullName}");
-                }
-                var target = PathBoundary.Resolve(payload, entry.FullName);
-                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                await using var source = entry.Open();
-                await using var destination = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-                using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                var buffer = new byte[65536];
-                long written = 0;
-                int count;
-                while ((count = await source.ReadAsync(buffer, cancellationToken)) > 0)
-                {
-                    written += count;
-                    if (written > entry.Length || written > MaximumFileBytes)
-                    {
-                        throw new StudioXException("PACK_LIMIT", "解压数据超过声明长度。");
-                    }
-                    hash.AppendData(buffer, 0, count);
-                    await destination.WriteAsync(buffer.AsMemory(0, count), cancellationToken);
-                }
-                if (written != entry.Length || !Convert.ToHexString(hash.GetHashAndReset()).Equals(expected, StringComparison.OrdinalIgnoreCase))
-                {
-                    throw new StudioXException("PACK_HASH", $"文件校验失败：{entry.FullName}");
-                }
-            }
+            await PackArchive.ExtractAsync(zip, payload, hashes, transfer, zephyr: false, cancellationToken).ConfigureAwait(false);
             var manifest = await JsonStore.ReadAsync<PackManifest>(Path.Combine(payload, "manifest.json"), cancellationToken);
             PackValidator.Validate(manifest, payload);
-            var contentHash = CalculateContentHash(hashes);
+            var contentHash = PackContentHash.Calculate(hashes, cancellationToken);
             var finalDirectory = PathBoundary.Resolve(RootDirectory, $"{manifest.Id}/{manifest.Version}");
             if (Directory.Exists(finalDirectory))
             {
@@ -175,10 +135,5 @@ public sealed partial class PackRepository(string rootDirectory)
         return pack;
     }
 
-    private static string CalculateContentHash(Dictionary<string, string> hashes)
-    {
-        var canonical = string.Join('\n', hashes.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => $"{p.Key}\t{p.Value.ToLowerInvariant()}"));
-        return Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
-    }
     private sealed record Installation(int FormatVersion, string ContentHash);
 }

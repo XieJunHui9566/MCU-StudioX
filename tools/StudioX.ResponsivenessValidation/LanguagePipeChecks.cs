@@ -11,7 +11,8 @@ internal static class LanguagePipeChecks
 
     public static Task<CheckResult[]> RunAsync(string output) => Task.WhenAll(
         RunAsync(output, "write-cancel"), RunAsync(output, "queue-cancel"),
-        RunAsync(output, "queue-timeout"), RunAsync(output, "response"));
+        RunAsync(output, "queue-timeout"), RunAsync(output, "response"),
+        RunAsync(output, "malformed"), RunAsync(output, "bad-header"));
 
     private static async Task<CheckResult> RunAsync(string output, string mode)
     {
@@ -27,15 +28,36 @@ internal static class LanguagePipeChecks
                     log.Add(message);
                 }
             }), null)!;
-        var process = (Process)Connection.GetField("process", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(instance)!;
+        var process = (ToolProtocolProcess)Connection.GetField("process", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(instance)!;
         var gate = (SemaphoreSlim)Connection.GetField("writer", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(instance)!;
         var acquired = false;
         try
         {
             using var ready = new CancellationTokenSource(TimeSpan.FromSeconds(4));
-            while (!File.Exists(Path.Combine(directory, "ready")))
+            while (!File.Exists(Path.Combine(directory, ".cache", "ready")))
             {
                 await Task.Delay(10, ready.Token);
+            }
+            if (mode is "malformed" or "bad-header")
+            {
+                var invalid = (Task<JsonElement>)Connection.GetMethod("RequestAsync")!.Invoke(instance, ["invalid", null, CancellationToken.None])!;
+                try
+                {
+                    await invalid.WaitAsync(TimeSpan.FromSeconds(2));
+                    throw new InvalidOperationException("Invalid message accepted");
+                }
+                catch (StudioXException error) when (mode == "malformed" && error.Code == "LANGUAGE_REQUEST")
+                {
+                    var next = (Task<JsonElement>)Connection.GetMethod("RequestAsync")!.Invoke(instance, ["echo", "next", CancellationToken.None])!;
+                    if ((await next.WaitAsync(TimeSpan.FromSeconds(2))).GetString() != "next")
+                    {
+                        throw new InvalidOperationException("Lost response after missing result");
+                    }
+                }
+                catch (IOException error) when (mode == "bad-header" && error.Message.Contains("重复", StringComparison.Ordinal))
+                {
+                }
+                return new("language-" + mode, true, watch.ElapsedMilliseconds, "invalid reply reaches pending request immediately");
             }
             if (mode == "response")
             {
@@ -108,8 +130,8 @@ internal static class LanguagePipeChecks
 
     public static void Child(string directory)
     {
-        File.WriteAllText(Path.Combine(directory, "ready"), "ready");
-        if (Path.GetFileName(directory) != "language-response")
+        File.WriteAllText(Path.Combine(directory, ".cache", "ready"), "ready");
+        if (Path.GetFileName(directory) is not ("language-response" or "language-burst" or "language-malformed" or "language-bad-header"))
         {
             Thread.Sleep(TimeSpan.FromSeconds(30));
             return;
@@ -134,6 +156,26 @@ internal static class LanguagePipeChecks
             using var message = JsonDocument.Parse(body);
             if (!message.RootElement.TryGetProperty("id", out var id))
             {
+                continue;
+            }
+            if (Path.GetFileName(directory) == "language-burst")
+            {
+                StreamChecks.WriteBurst(output);
+            }
+            if (message.RootElement.GetProperty("method").GetString() == "invalid")
+            {
+                var invalid = JsonSerializer.SerializeToUtf8Bytes(new
+                {
+                    jsonrpc = "2.0",
+                    id = id.GetInt32()
+                });
+                var prefix = Path.GetFileName(directory) == "language-bad-header" ? "content-length: 0\r\n" : "";
+                output.Write(Encoding.ASCII.GetBytes($"{prefix}Content-Length: {invalid.Length}\r\n\r"));
+                output.Flush();
+                Thread.Sleep(10);
+                output.WriteByte((byte)'\n');
+                output.Write(invalid);
+                output.Flush();
                 continue;
             }
             var reply = JsonSerializer.SerializeToUtf8Bytes(new

@@ -50,8 +50,9 @@ internal sealed class ExternalProjectCopyMcpTools(McpSessionContext context) : S
             throw new StudioXException("MCP_EXTERNAL_CHANGED", "审批期间外部文件发生变化，请重新检查后复制。");
         }
         destination = ResolveCopyDestination(destinationPath);
-        await StageExternalCopyAsync(root, sourcePath, destinationPath, destination, current, cancellationToken)
+        await StageExternalCopyAsync(rootId, root, sourcePath, destinationPath, destination, current, cancellationToken)
             .ConfigureAwait(false);
+        Context.AgentEditor?.InvalidateValidation();
         return JsonSerializer.Serialize(new
         {
             source = sourcePath,
@@ -179,7 +180,7 @@ internal sealed class ExternalProjectCopyMcpTools(McpSessionContext context) : S
     }
 
     /// <summary>同目录暂存完成后移动提交；失败只撤销本次创建的暂存文件与空父目录。</summary>
-    private async Task StageExternalCopyAsync(string root, string sourcePath, string destinationPath,
+    private async Task StageExternalCopyAsync(string rootId, string root, string sourcePath, string destinationPath,
         string destination, ExternalCopyPlan plan, CancellationToken token)
     {
         var parentRelative = ProjectFileService.ParentDirectory(destinationPath);
@@ -224,6 +225,10 @@ internal sealed class ExternalProjectCopyMcpTools(McpSessionContext context) : S
             {
                 await CopyExternalItemAsync(root, sourcePath, stage, plan.Files[0], token).ConfigureAwait(false);
             }
+            token.ThrowIfCancellationRequested();
+            await RequireSavedDocumentsAsync().ConfigureAwait(false);
+            using var lease = Context.BeginProjectWrite(token);
+            Context.ExternalProjects.RequireCurrent(rootId);
             token.ThrowIfCancellationRequested();
             _ = ResolveCopyDestination(destinationPath);
             if (File.Exists(destination) || Directory.Exists(destination))

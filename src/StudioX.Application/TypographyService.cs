@@ -23,9 +23,9 @@ public sealed class TypographyService(string dataDirectory)
     public static void Validate(TypographySettings settings)
     {
         ValidateFontFamily(settings.FontFamily);
-        if (settings.FormatVersion != 1 || !double.IsFinite(settings.FontSize) || settings.FontSize is < 11 or > 18)
+        if (settings.FormatVersion != 1 || !double.IsFinite(settings.FontSize) || settings.FontSize is < TypographySettings.MinimumSize or > TypographySettings.MaximumSize)
         {
-            throw new StudioXException("TYPOGRAPHY_SETTINGS", "界面字号应在 11 到 18 之间。");
+            throw new StudioXException("TYPOGRAPHY_SETTINGS", $"界面字号应在 {TypographySettings.MinimumSize} 到 {TypographySettings.MaximumSize} 之间。");
         }
     }
 

@@ -92,7 +92,18 @@ public sealed partial class BuildService(ToolsetCatalog catalog, string? ag32Map
         => Task.Run(() => ExecuteAsync(projectDirectory, true, progress, cancellationToken, output), cancellationToken);
     public Task<BuildReport> BuildPicDebugAsync(string projectDirectory, IProgress<string>? output = null, CancellationToken token = default)
         => Task.Run(() => ExecuteAsync(projectDirectory, false, null, token, output, "pickit3"), token);
-    private async Task<BuildReport> ExecuteAsync(string projectDirectory, bool configureOnly, IProgress<string>? progress, CancellationToken cancellationToken, IProgress<string>? output, string picDebugger = "none")
+    // 每次请求独立收集三布局报告，仍持有普通构建使用的同一把锁。
+    public async Task<(BuildReport Build, Hdl.Ag32LayoutResult[] Layouts)> VerifyAg32Async(string projectDirectory,
+        IProgress<string>? progress = null, CancellationToken cancellationToken = default, IProgress<string>? output = null)
+    {
+        var capture = new Hdl.Ag32LayoutVerification();
+        var report = await Task.Run(() => ExecuteAsync(projectDirectory, false, progress, cancellationToken,
+            output, verification: capture), cancellationToken).ConfigureAwait(false);
+        return (report, capture.Results());
+    }
+
+    private async Task<BuildReport> ExecuteAsync(string projectDirectory, bool configureOnly, IProgress<string>? progress, CancellationToken cancellationToken, IProgress<string>? output, string picDebugger = "none",
+        Hdl.Ag32LayoutVerification? verification = null)
     {
         if (!await gate.WaitAsync(0, cancellationToken))
         {
@@ -114,7 +125,12 @@ public sealed partial class BuildService(ToolsetCatalog catalog, string? ag32Map
             {
                 throw new StudioXException("PIC_DEBUG_PROJECT", "PIC 调试构建需要 PIC 工程。");
             }
-            return await backend.ExecuteAsync(new(root, project, configureOnly, progress, output, cancellationToken, picDebugger));
+            if (verification != null && (project.Logic == null || project.PinMapping == null))
+
+            {
+                throw new StudioXException("AG32_VERIFY", "三布局验证需要自定义逻辑工程。");
+            }
+            return await backend.ExecuteAsync(new(root, project, configureOnly, progress, output, cancellationToken, picDebugger, verification));
         }
         finally
         {
@@ -123,5 +139,5 @@ public sealed partial class BuildService(ToolsetCatalog catalog, string? ag32Map
     }
     private sealed record BuildCacheIdentity(string ProjectDirectory, string ToolsetDirectory, string Fingerprint,
         CubeMxProjectSettings? CubeMx = null, int ConfigurationVersion = 0, ProjectBuildSettings? BuildSettings = null,
-        string? StcClockConfiguration = null);
+        string? StcClockConfiguration = null, string? CubeMxConfiguration = null, DateTime? CubeMxGenerationUtc = null);
 }

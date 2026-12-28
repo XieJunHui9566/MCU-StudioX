@@ -25,6 +25,56 @@ public sealed class AgentEditorSession(WorkbenchService services, string project
         }
     }
     public event Action? Changed;
+    internal McpProjectBinding Binding { get; } = new(project);
+    private long externalAccessEpoch;
+    internal long ExternalAccessEpoch => Interlocked.Read(ref externalAccessEpoch);
+    public void RevokeExternalAccess() => Interlocked.Increment(ref externalAccessEpoch);
+    internal AgentDiskCheckpoints Checkpoints { get; } = new(services, project);
+    public IReadOnlyList<AgentEditPlan> ReviewPlans => Plans.Concat(Checkpoints.Entries.Select(e => e.Review()))
+        .OrderBy(p => p.CreatedUtc).ToArray();
+    public event Action? CheckpointsChanged
+    {
+        add => Checkpoints.Changed += value;
+        remove => Checkpoints.Changed -= value;
+    }
+    public IEnumerable<(string Path, string DiskHash)> RemovedCheckpointFiles(string id)
+    {
+        var restored = Checkpoints.Entries.FirstOrDefault(e => e.Id == id && e.Restored);
+        if (restored is null)
+        {
+            yield break;
+        }
+        foreach (var file in restored.Files)
+
+        {
+            if (file.Before is null && file.After != null)
+
+            {
+                yield return (file.Path, Convert.ToHexString(SHA256.HashData(file.After)));
+            }
+        }
+    }
+    public async Task RestoreCheckpointAsync(string id, CancellationToken token = default)
+    {
+        await gate.WaitAsync(token);
+        try
+        {
+            await Checkpoints.RestoreAsync(id, async () =>
+            {
+                var current = await editor.SnapshotAsync(token);
+                if (current.Documents.Any(d => d.Text != d.Source.Text || d.Source.IsMissing))
+
+                {
+                    throw new StudioXException("MCP_UNSAVED_FILES", "请先处理未保存的修改。");
+                }
+            }, token);
+            RecordVerification("已恢复磁盘检查点，请重新验证。");
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
     public void BeginTask(string title)
     {
         TaskId = Guid.NewGuid().ToString("N");
@@ -137,6 +187,7 @@ public sealed class AgentEditorSession(WorkbenchService services, string project
             }
             token.ThrowIfCancellationRequested();
             var selected = await editor.SelectedAsync(plan, token);
+            Binding.RequireCurrent();
             if (selected.Count == 0)
             {
                 plan.Status = "rejected";
@@ -203,6 +254,7 @@ public sealed class AgentEditorSession(WorkbenchService services, string project
             }
             if (reversals.Count > 0)
             {
+                Binding.RequireCurrent();
                 await editor.ApplyAsync(reversals, token);
             }
             foreach (var plan in undoPlans)
@@ -225,16 +277,60 @@ public sealed class AgentEditorSession(WorkbenchService services, string project
         {
             return;
         }
-        if (!await authorizer.ApproveAsync(new(project, "editor_save_for_build", $"保存当前 {dirty.Length} 个未保存文件以验证当前代码（包含用户编辑）：{string.Join(", ", dirty.Select(d => d.Source.RelativePath))}", StudioXMcpPermission.FileWrite), token))
+        // 仅当本任务的修改从磁盘基线连续衔接到当前正文时，才按普通工程写入处理。
+        var applied = Plans.Where(p => p.TaskId == TaskId && p.Status == "applied").SelectMany(p => p.Changes)
+            .ToLookup(c => c.Path, StringComparer.OrdinalIgnoreCase);
+        bool AgentOnly(WorkspaceBufferSnapshot document)
+        {
+            if (document.Source.IsMissing)
+            {
+                return false;
+            }
+            // 从最新一次应用反推到本次磁盘基线。上次验证前已保存的计划不属于当前待保存区间。
+            var text = document.Text;
+            foreach (var change in applied[document.Source.RelativePath].Reverse())
+            {
+                if (change.After != text)
+                {
+                    return false;
+                }
+                text = change.Before;
+                if (text == document.Source.Text)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+        var userChanges = dirty.Where(d => !AgentOnly(d)).ToArray();
+        var tool = userChanges.Length > 0 ? "editor_save_user_documents" : "editor_save_for_build";
+        var detail = userChanges.Length > 0 ? "，包含用户自己的未保存修改" : "";
+        if (!await authorizer.ApproveAsync(new(project, tool, $"为验证保存 {dirty.Length} 个文件{detail}：{string.Join(", ", dirty.Select(d => d.Source.RelativePath))}", StudioXMcpPermission.FileWrite), token))
         {
             throw new StudioXException("MCP_APPROVAL_DENIED", "未保存当前快照，未启动编译。");
         }
         token.ThrowIfCancellationRequested();
+        Binding.RequireCurrent();
         await editor.SaveAsync(dirty, token);
     }
     public void RecordValidation(bool success, bool stale)
     {
-        ValidationStatus = stale ? "编译期间编辑内容变化，验证结果已过期" : success ? "编译通过 · 尚未实板验证" : "编译失败 · 查看原始诊断";
+        RecordVerification(stale ? "编译期间编辑内容变化，验证结果已过期" : success ? "编译通过 · 尚未实板验证" : "编译失败 · 查看原始诊断");
+    }
+    internal void RecordVerification(string status)
+    {
+        ValidationStatus = status;
+        Changed?.Invoke();
+    }
+    internal void RecordLayoutValidation(bool built, bool stale, bool passed, bool verified)
+    {
+        if (!built || stale)
+        {
+            RecordValidation(built, stale);
+            return;
+        }
+        ValidationStatus = verified ? "编译通过 · 三布局达到目标余量 · 尚未实板验证" :
+            passed ? "编译通过 · 三布局时序通过，最低余量未达目标" : "编译通过 · 三布局未全部验证通过";
         Changed?.Invoke();
     }
     public void InvalidateValidation()

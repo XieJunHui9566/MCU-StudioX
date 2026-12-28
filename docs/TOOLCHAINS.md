@@ -106,7 +106,7 @@ F7 路由到 SDK `idf.py reconfigure/build`，实际 `sdkconfig`、组件依赖�
 - 手动检查始终绕过快照缓存；构建后立即下载可以复用同一服务已验证且未变化的开发环境组件。
 - 工具解析与构建/配置从后台入口执行；进度通过调用方传入的 `IProgress` 返回。目录枚举与缓存命中的同步解析也不会在 WPF 调度线程运行。完整校验以至少 250 毫秒间隔报告已检查文件数，取消仍使未完成的校验无法复用。
 
-OpenOCD 脚本通过 `resourceDirectories.openocdScripts` 定位，带下载配置的器件包与已知 STM32F1/F4 CubeMX 工程共用顶部烧录器选择，执行编译、检查目标、写入、校验、复位流程。下载检查当前成功构建凭据和产物哈希，详见 [下载说明](DOWNLOAD.md)。GDB 调试会话待接入。CubeMX 代码索引使用实际编译数据库；器件包工程按模板定义解析。
+OpenOCD 脚本通过 `resourceDirectories.openocdScripts` 定位，带下载配置的器件包与[目录内的 CubeMX 工程](CUBEMX_IMPORT.md#器件识别与硬件入口)共用顶部烧录器选择，执行编译、检查目标、写入、校验、复位流程。下载检查当前成功构建凭据和产物哈希，详见[下载说明](DOWNLOAD.md)。已适配的 STM32 可通过 ST-Link 或 CMSIS-DAP 使用[内置 GDB 源码调试](DEBUGGING.md)。CubeMX 代码索引使用实际编译数据库，器件包工程按模板定义解析。
 
 ## 验证范围
 

@@ -1,0 +1,37 @@
+{
+  "formatVersion": 3,
+  "id": "sync",
+  "version": "1.0.1",
+  "title": "单比特同步",
+  "binding": "Sync",
+  "parameters": [
+    {
+      "name": "STAGES",
+      "label": "同步级数",
+      "minimum": 2,
+      "maximum": 3,
+      "defaultValue": 2
+    }
+  ],
+  "inputs": [
+    {
+      "name": "din",
+      "width": 1
+    }
+  ],
+  "outputs": [
+    {
+      "name": "level",
+      "width": 1
+    }
+  ],
+  "windowBytes": 0,
+  "registers": [],
+  "resources": {
+    "lut": 2,
+    "m9k": 0,
+    "parameter": "STAGES",
+    "lutPerUnit": 1,
+    "m9kPerUnit": 0
+  }
+}

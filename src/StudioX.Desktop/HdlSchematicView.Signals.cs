@@ -205,8 +205,7 @@ public partial class HdlSchematicView
         var nets = new HashSet<string>(StringComparer.Ordinal);
         foreach (var wire in diagram.Wires)
         {
-            var connection = EndpointName(nodes[wire.SourceNode], wire.SourcePort) + " → " +
-                EndpointName(nodes[wire.TargetNode], wire.TargetPort);
+            string? connection = null;
             for (var index = 0; index < wire.Bits.Length; index++)
             {
                 var bit = wire.Bits[index];
@@ -214,6 +213,8 @@ public partial class HdlSchematicView
                 {
                     continue;
                 }
+                connection ??= EndpointName(nodes[wire.SourceNode], wire.SourcePort) + " → " +
+                    EndpointName(nodes[wire.TargetNode], wire.TargetPort);
                 nets.Add(wire.Net);
                 Add(wire.SourceNode, wire.SourcePort, true, bit.SourcePosition, connection, wire.BitMappings[index]);
                 Add(wire.TargetNode, wire.TargetPort, false, bit.TargetPosition, connection, wire.BitMappings[index]);
@@ -279,6 +280,7 @@ public partial class HdlSchematicView
     private void UpdateTraceDetails()
     {
         var endpoint = TraceEndpoints.SelectedItem as TraceEndpoint;
+        FocusButton.IsEnabled = FocusCell() is not null;
         EnterModuleButton.Visibility = ChildPort(endpoint) is not null ? Visibility.Visible : Visibility.Collapsed;
         UpdateSourceButton();
         if (Surface.Selection is SignalTrace trace)

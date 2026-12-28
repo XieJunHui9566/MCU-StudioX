@@ -32,7 +32,7 @@ public partial class MainWindow
         AutomationProperties.SetName(button, "插件：" + title);
         var body = new StackPanel { Margin = new Thickness(16, 6, 16, 16) };
         var scroll = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-        var tab = new TabItem { Content = scroll, Visibility = Visibility.Collapsed, Height = 34, Padding = new Thickness(12, 4, 8, 4) };
+        var tab = new TabItem { Content = scroll, Visibility = Visibility.Collapsed, MinHeight = 34, Padding = new Thickness(12, 4, 8, 4) };
         tab.Header = CreateTabHeader(tab, new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center });
         AutomationProperties.SetName(tab, title);
         AttachTabMouseActions(tab);

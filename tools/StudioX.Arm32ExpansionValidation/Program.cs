@@ -78,17 +78,22 @@ foreach (var archive in args.Skip(2))
 
                 var config = await downloads.ConfigurationAsync(project);
                 var debugPlans = 0;
-                if (device.OpenOcd is not null)
+                if (config is not null)
                 {
-                    Check(config is not null, "器件声明 OpenOCD，但 IDE 未产生下载配置。");
+                    var downloadOnly = device.OpenOcd is null;
+                    if (downloadOnly)
+                    {
+                        Check(config.TargetScriptText is not null && config.OpenOcd.Probes is [{ Id: "cmsis-dap", Transport: "swd" }] &&
+                            DebugTargetProfile.Find(device) is null, "补充目录只允许 CMSIS-DAP 下载。");
+                    }
                     var tools = await catalog.ResolveAsync(device.ToolsetId, device.ToolsetVersion, device.CompilerId);
-                    var checkedPlans = await CheckDebugPlansAsync(project, config!, tools);
+                    var checkedPlans = await CheckDebugPlansAsync(project, config, tools, downloadOnly);
                     totalParses += checkedPlans.Parsed;
                     totalDebugPlans += debugPlans = checkedPlans.DebugPlans;
                 }
                 else
                 {
-                    Check(config is null, "未声明 OpenOCD 的器件意外开放下载。");
+                    Check(device.OpenOcd is null, "器件声明 OpenOCD，但 IDE 未产生下载配置。");
                 }
 
                 long binaryBytes = 0;
@@ -293,9 +298,9 @@ static void ValidateImage(byte[] image, byte[] elf, DeviceDefinition device)
     }
 }
 
-static async Task<(int Parsed, int DebugPlans)> CheckDebugPlansAsync(string project, DownloadConfiguration config, ResolvedToolset tools)
+static async Task<(int Parsed, int DebugPlans)> CheckDebugPlansAsync(string project, DownloadConfiguration config, ResolvedToolset tools, bool downloadOnly)
 {
-    Check(DebugTargetProfile.Find(config.Device) is not null, "器件声明 OpenOCD，但调试器尚未支持其精确型号/内存布局。");
+    Check(downloadOnly || DebugTargetProfile.Find(config.Device) is not null, "器件声明 OpenOCD，但调试器尚未支持其精确型号/内存布局。");
     var runner = new ProcessRunner();
     var count = 0;
     var debugPlans = 0;
@@ -315,7 +320,7 @@ static async Task<(int Parsed, int DebugPlans)> CheckDebugPlansAsync(string proj
                 "调试计划未校验板上 ELF，或隐式下载。");
             debugPlans++;
         }
-        catch (StudioXException ex) when (ex.Code == "DEBUG_PROBE")
+        catch (StudioXException ex) when (ex.Code == "DEBUG_PROBE" || downloadOnly && ex.Code == "DEBUG_TARGET")
         {
             // 某些既有包含仅供下载的 J-Link；按实际能力统计，不宣称可调试。
         }
@@ -326,7 +331,10 @@ static async Task<(int Parsed, int DebugPlans)> CheckDebugPlansAsync(string proj
             .Concat(["-c", "if {[llength [info procs studiox_check_target]] != 1} {error MISSING_IDENTITY_GUARD}; echo STUDIOX_OFFLINE_OK; shutdown"])
             .ToArray();
         var result = await runner.RunAsync(new(tools.Tool("openocd"), command, project, TimeSpan.FromSeconds(20),
-            ToolsetEnvironment.Create(tools), RemoveEnvironment: ToolsetEnvironment.AmbientVariables));
+            ToolsetEnvironment.Create(tools), RemoveEnvironment: ToolsetEnvironment.AmbientVariables)
+        {
+            WriteDirectories = []
+        });
         var log = result.StandardOutput + result.StandardError;
         await File.WriteAllTextAsync(Path.Combine(project, $"openocd-{probe.Id}.log"), log);
         Check(result.Success && log.Contains("STUDIOX_OFFLINE_OK", StringComparison.Ordinal),

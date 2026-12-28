@@ -13,7 +13,10 @@ internal sealed record Ag32PinPlanCatalog(Ag32PackagePin[] Pins, Ag32PinFunction
         var result = await new ProcessRunner().RunAsync(new(tools.Tool("python"),
             ["-I", "-B", "-X", "utf8", tools.Tool("converter"), "-d", target, "-p", "-f"], workingDirectory,
             TimeSpan.FromSeconds(30), ToolsetEnvironment.Create(tools),
-            RemoveEnvironment: ToolsetEnvironment.AmbientVariables.Append("ALTA_HOME").ToArray()), token);
+            RemoveEnvironment: ToolsetEnvironment.AmbientVariables.Append("ALTA_HOME").ToArray())
+        {
+            WriteDirectories = []
+        }, token);
         if (!result.Success || result.OutputTruncated)
         {
             throw new StudioXException("AG32_PIN_PLAN_CATALOG", "无法读取厂商引脚目录：\n" + result.StandardOutput + result.StandardError);

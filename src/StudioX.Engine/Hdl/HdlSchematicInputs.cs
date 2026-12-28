@@ -11,6 +11,20 @@ internal static class HdlSchematicInputs
     internal const string SettingsPath = ".studiox/hdl-schematic.json";
     private static readonly string[] InputExtensions = [".v", ".sv", ".vh", ".svh", ".mem", ".hex", ".mif", ".dat"];
 
+    internal static string CreateRunDirectory(string root, string category)
+    {
+        // 每次运行的波形、网表、报告及输入快照都要独立留存。只压缩本次目录，不触碰已有记录。
+        var relative = ".build/" + category + "/" + Guid.NewGuid().ToString("N");
+        var path = PathBoundary.Resolve(root, relative);
+        if (Directory.Exists(path))
+        {
+            throw new StudioXException("HDL_RUN", "本次运行目录已存在。");
+        }
+        Directory.CreateDirectory(path);
+        PrivateDirectoryCompression.Enable(root, relative);
+        return path;
+    }
+
     internal static async Task<ProjectManifest> RequireProjectAsync(string root, CancellationToken token)
     {
         var project = await ProjectService.ReadAsync(root, token);
@@ -131,13 +145,20 @@ internal static class HdlSchematicInputs
     }
 
     internal static IReadOnlyDictionary<string, string> PrepareIncludes(string sourceDirectory,
-        HdlSchematicSettings settings, IEnumerable<string> paths, CancellationToken token)
+        HdlSchematicSettings settings, IEnumerable<string> paths, CancellationToken token, bool useSourcePaths = false)
     {
         var map = new Dictionary<string, string>(StringComparer.Ordinal);
         for (var index = 0; index < settings.IncludeDirectories.Length; index++)
         {
             var directory = settings.IncludeDirectories[index];
             var prefix = directory == "." ? "" : directory + "/";
+            // 预览以 source 快照为工作目录，普通 -I 路径无需再次复制整个子树。
+            // 空格、非 ASCII 或脚本保留字符仍走原别名。原生综合的固定编号路径保持不变。
+            if (useSourcePaths && directory.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '/' or '.' or '-'))
+            {
+                map.TryAdd(directory, prefix);
+                continue;
+            }
             var alias = "../includes/" + index;
             var targetDirectory = Path.GetFullPath(Path.Combine(sourceDirectory, alias));
             Directory.CreateDirectory(targetDirectory);

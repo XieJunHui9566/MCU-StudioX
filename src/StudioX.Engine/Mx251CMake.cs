@@ -40,7 +40,11 @@ internal static class Mx251CMake
             // 工程可显式 set/option 开启；删除工程设置后不能悄悄继承旧缓存的 ON。
             arguments.Add("-UMX251_LEAF_CALL_FEEDBACK");
         }
+        arguments.AddRange(ToolsetEnvironment.CMakeRegistryOptions);
         return new(buildTools.Tool("cmake"), arguments, root, TimeSpan.FromMinutes(2), environment,
-            RemoveEnvironment: ToolsetEnvironment.AmbientVariables, Output: output, ContainProcessTree: qualified);
+            RemoveEnvironment: ToolsetEnvironment.AmbientVariables, Output: output, ContainProcessTree: qualified)
+        {
+            WriteDirectories = [PathBoundary.Resolve(root, ".build")]
+        };
     }
 }

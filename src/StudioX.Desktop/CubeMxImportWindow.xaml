@@ -12,12 +12,14 @@
   <StackPanel
     Margin="28">
     <TextBlock
+      x:Name="Heading"
       Text="导入 CubeMX CMake 工程"
       FontSize="23"
       FontWeight="SemiBold"
       Margin="0,0,0,10" />
     <TextBlock
       x:Name="ProjectInfo"
+      TextWrapping="Wrap"
       FontWeight="SemiBold"
       FontSize="15" />
     <TextBlock
@@ -38,7 +40,16 @@
       CornerRadius="4">
       <StackPanel>
         <TextBlock
-          Text="使用内置 ARM GCC、CMake 和 Ninja" />
+          Text="使用内置 ARM GCC、CMake 和 Ninja"
+          TextWrapping="Wrap" />
+        <TextBlock
+          x:Name="TargetInfo"
+          Margin="0,8,0,0"
+          TextWrapping="Wrap" />
+        <TextBlock
+          x:Name="RegenerationInfo"
+          Margin="0,8,0,0"
+          TextWrapping="Wrap" />
       </StackPanel>
     </Border>
     <StackPanel
@@ -50,6 +61,7 @@
         MinWidth="84"
         Margin="0,0,10,0" />
       <Button
+        x:Name="ApplyButton"
         Content="导入并打开"
         Style="{StaticResource PrimaryButton}"
         IsDefault="True"

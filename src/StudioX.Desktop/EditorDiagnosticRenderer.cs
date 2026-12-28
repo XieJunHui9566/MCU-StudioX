@@ -17,9 +17,19 @@ internal sealed class EditorDiagnosticRenderer(TextView view) : IBackgroundRende
     private static readonly Pen WarningPen = CreatePen("#E8B85B");
     public KnownLayer Layer => KnownLayer.Selection;
     public IReadOnlyList<EditorDiagnostic> Markers { get; private set; } = [];
-    public void Set(IReadOnlyList<EditorDiagnostic> markers)
+    private (string? Path, ITextSourceVersion? Version, EditorProblemRow[]? Rows) rendered;
+    public void Set(EditorDocumentSession? editor, EditorProblemRow[] rows)
     {
-        Markers = markers;
+        // 同一问题列表切换到另一份文档时必须重新定位，暂停调试分析时必须清空。
+        var next = editor is null || rows.Length == 0 ? default : (editor.Source.RelativePath, editor.Buffer.Version, rows);
+        if (rendered == next)
+        {
+            return;
+        }
+        Markers = editor is null ? [] : rows.Where(r => r.File.Equals(editor.Source.RelativePath, StringComparison.OrdinalIgnoreCase))
+            .Select(r => r.Offset is { } offset ? new EditorDiagnostic(r.Diagnostic, offset, Math.Min(r.Length, Math.Max(0, editor.Buffer.TextLength - offset))) : Locate(editor.Buffer, r.Diagnostic))
+            .OfType<EditorDiagnostic>().ToArray();
+        rendered = next;
         view.InvalidateLayer(Layer);
     }
     private static Pen CreatePen(string color)

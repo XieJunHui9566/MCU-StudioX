@@ -12,6 +12,7 @@ public sealed class PluginWorkspaceBroker : IAsyncDisposable
 {
     private readonly WorkbenchService services;
     private readonly string project;
+    private readonly McpProjectBinding binding;
     private readonly IStudioXMcpAuthorizer authorizer;
     private readonly Func<Task<bool>>? hasUnsavedDocuments;
     private readonly IPluginEditorAccess? editor;
@@ -26,6 +27,7 @@ public sealed class PluginWorkspaceBroker : IAsyncDisposable
     {
         this.services = services;
         this.project = Path.TrimEndingDirectorySeparator(Path.GetFullPath(project));
+        binding = new McpProjectBinding(this.project);
         if (!Path.IsPathFullyQualified(project) || !Directory.Exists(this.project) ||
             (File.GetAttributes(this.project) & FileAttributes.ReparsePoint) != 0)
         {
@@ -42,6 +44,7 @@ public sealed class PluginWorkspaceBroker : IAsyncDisposable
         CancellationToken token = default)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
+        binding.RequireCurrent();
         PackValidator.Token(pluginId);
         PluginContributionValidator.ValidateJson(arguments);
         if (arguments.ValueKind != JsonValueKind.Object || tool.StartsWith("plugin_", StringComparison.Ordinal))

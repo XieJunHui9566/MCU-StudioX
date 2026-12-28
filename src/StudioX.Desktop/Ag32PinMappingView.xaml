@@ -17,6 +17,13 @@
       Grid.Row="0"
       Margin="0,0,0,4">
       <Button
+        x:Name="InterconnectButton"
+        Content="片内互联"
+        Visibility="Collapsed"
+        Margin="0,0,6,4"
+        Padding="8,3"
+        ToolTip="连接 MCU GPIO 与 user_logic 端口，预览并生成两端接口" />
+      <Button
         x:Name="SchematicButton"
         Content="Verilog 电路图"
         Click="Schematic_Click"

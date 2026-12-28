@@ -1,0 +1,188 @@
+{
+  "formatVersion": 3,
+  "id": "atomic_outputs",
+  "version": "2.0.0",
+  "title": "八路同步更新",
+  "parameters": [
+    {
+      "name": "WIDTH",
+      "label": "通道位宽",
+      "minimum": 1,
+      "maximum": 8,
+      "defaultValue": 8
+    }
+  ],
+  "inputs": [],
+  "outputs": [
+    {
+      "name": "out0",
+      "width": "WIDTH"
+    },
+    {
+      "name": "out1",
+      "width": "WIDTH"
+    },
+    {
+      "name": "out2",
+      "width": "WIDTH"
+    },
+    {
+      "name": "out3",
+      "width": "WIDTH"
+    },
+    {
+      "name": "out4",
+      "width": "WIDTH"
+    },
+    {
+      "name": "out5",
+      "width": "WIDTH"
+    },
+    {
+      "name": "out6",
+      "width": "WIDTH"
+    },
+    {
+      "name": "out7",
+      "width": "WIDTH"
+    }
+  ],
+  "registers": [
+    {
+      "name": "stage0",
+      "width": "WIDTH",
+      "access": "WO",
+      "offset": 0,
+      "reset": 0,
+      "fields": []
+    },
+    {
+      "name": "stage1",
+      "width": "WIDTH",
+      "access": "WO",
+      "offset": 4,
+      "reset": 0,
+      "fields": []
+    },
+    {
+      "name": "stage2",
+      "width": "WIDTH",
+      "access": "WO",
+      "offset": 8,
+      "reset": 0,
+      "fields": []
+    },
+    {
+      "name": "stage3",
+      "width": "WIDTH",
+      "access": "WO",
+      "offset": 12,
+      "reset": 0,
+      "fields": []
+    },
+    {
+      "name": "stage4",
+      "width": "WIDTH",
+      "access": "WO",
+      "offset": 16,
+      "reset": 0,
+      "fields": []
+    },
+    {
+      "name": "stage5",
+      "width": "WIDTH",
+      "access": "WO",
+      "offset": 20,
+      "reset": 0,
+      "fields": []
+    },
+    {
+      "name": "stage6",
+      "width": "WIDTH",
+      "access": "WO",
+      "offset": 24,
+      "reset": 0,
+      "fields": []
+    },
+    {
+      "name": "stage7",
+      "width": "WIDTH",
+      "access": "WO",
+      "offset": 28,
+      "reset": 0,
+      "fields": []
+    },
+    {
+      "name": "live0",
+      "width": "WIDTH",
+      "access": "RO",
+      "offset": 32,
+      "reset": 0,
+      "fields": []
+    },
+    {
+      "name": "live1",
+      "width": "WIDTH",
+      "access": "RO",
+      "offset": 36,
+      "reset": 0,
+      "fields": []
+    },
+    {
+      "name": "live2",
+      "width": "WIDTH",
+      "access": "RO",
+      "offset": 40,
+      "reset": 0,
+      "fields": []
+    },
+    {
+      "name": "live3",
+      "width": "WIDTH",
+      "access": "RO",
+      "offset": 44,
+      "reset": 0,
+      "fields": []
+    },
+    {
+      "name": "live4",
+      "width": "WIDTH",
+      "access": "RO",
+      "offset": 48,
+      "reset": 0,
+      "fields": []
+    },
+    {
+      "name": "live5",
+      "width": "WIDTH",
+      "access": "RO",
+      "offset": 52,
+      "reset": 0,
+      "fields": []
+    },
+    {
+      "name": "live6",
+      "width": "WIDTH",
+      "access": "RO",
+      "offset": 56,
+      "reset": 0,
+      "fields": []
+    },
+    {
+      "name": "live7",
+      "width": "WIDTH",
+      "access": "RO",
+      "offset": 60,
+      "reset": 0,
+      "fields": []
+    }
+  ],
+  "resources": {
+    "lut": 24,
+    "m9k": 0,
+    "parameter": "WIDTH",
+    "lutPerUnit": 6,
+    "m9kPerUnit": 0
+  },
+  "windowBytes": 64
+}

@@ -1,0 +1,2 @@
+static inline int {{ip}}_Start(uint32_t value) { return {{write:length}}(value); }
+static inline int {{ip}}_Stop(void) { return {{write:length}}(0u); }

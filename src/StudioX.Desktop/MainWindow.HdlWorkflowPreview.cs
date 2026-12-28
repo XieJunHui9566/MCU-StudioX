@@ -235,6 +235,18 @@ public partial class MainWindow
         HdlWorkflow.WaveformButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Check(HdlWaveformTab.IsSelected && start == surface.StartTick && page.DeltaText.Text == "Δt " + delta,
             "关闭波形后从配置页重开并保留时间窗口与测量");
+        page.NextEdge.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(cursorB.Position?.Tick == next, "下一边沿使用原始信号跳变");
+        page.PreviousEdge.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(cursorB.Position?.Tick == tick, "上一边沿返回原位置");
+        page.ZoomInterval.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(surface.StartTick == Math.Min(tick, before) && surface.SpanTicks == Math.Abs(tick - before),
+            "光标区间精确贴合时间窗口");
+        page.TargetTime.Text = "0 ns";
+        page.GoToTime.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(cursorB.Position?.Tick == 0 && surface.StartTick == 0, "输入时刻定位并滚入视野");
+        page.Radix.SelectedIndex = 1;
+        Check(surface.Radix == Engine.Hdl.HdlWaveValues.Radix.Hex, "波形和读数使用同一进制");
         ShowDocument(HdlWorkflowTab);
         HdlWorkflow.Duration.Text += "0";
         Check(HdlWorkflow.Summary.Text.Contains("上次仿真快照") && page.StaleText.Visibility == Visibility.Visible, "修改参数后两页均标记历史波形");

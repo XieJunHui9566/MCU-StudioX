@@ -72,8 +72,8 @@ public partial class MainWindow
         buildHistoryTab = AddToolTab("构建历史与对比", buildHistoryView);
         ShowDocument(buildHistoryTab);
         var snapshots = await JsonStore.ReadAsync<BuildHistorySnapshot[]>(snapshotsFile);
-        buildHistoryView.SetSnapshots(snapshots);
-        buildHistoryView.Compare();
+        buildHistoryView.SetSnapshots(snapshots.Select(BuildHistorySummary.From).ToArray());
+        await buildHistoryView.CompareAsync(snapshots[^2], snapshots[^1], CancellationToken.None);
         Check(buildHistoryView.ComparisonCount > 0 && buildHistoryView.DescriptionText.Contains("开发环境组件版本"), "实际两次编译快照在界面呈现比较与配置限制");
         await Settle();
         Render(this, Path.Combine(directory, "build-comparison.png"));
@@ -87,7 +87,7 @@ public partial class MainWindow
         { /* 缺少工程是界面验证输入；原始错误由应用服务保留。 */
         }
         var connection = new DebugConnectionWindow(services.DebugLaunch, "离线连接记录示例：本地准备失败，未访问探针", false,
-            (_, _) => throw new InvalidOperationException("预览禁止连接"), review: true)
+            (_, _, _) => throw new InvalidOperationException("预览禁止连接"), review: true)
         {
             Owner = this,
             ShowActivated = false,

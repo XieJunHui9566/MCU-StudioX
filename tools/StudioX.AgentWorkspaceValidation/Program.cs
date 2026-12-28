@@ -42,7 +42,8 @@ async Task Reject(Func<Task> action, string name)
 foreach (var permission in Enum.GetValues<StudioXMcpPermission>())
 {
     Check(!AgentAccessService.Allows(AgentAccessMode.Review, permission), "review asks for " + permission);
-    Check(AgentAccessService.Allows(AgentAccessMode.FullAccess, permission), "full access automatically allows " + permission);
+    Check(AgentAccessService.Allows(AgentAccessMode.FullAccess, permission) == (permission != StudioXMcpPermission.CheckpointRestore),
+        "full access reserves checkpoint approval: " + permission);
     Check(AgentAccessService.Allows(AgentAccessMode.FullAuthorization, permission) == (permission is StudioXMcpPermission.FileWrite or StudioXMcpPermission.Build or StudioXMcpPermission.GitWrite), "project authorization classification: " + permission);
 }
 Check(!AgentAccessService.Allows(AgentAccessMode.FullAccess, (StudioXMcpPermission)999), "unknown permissions are not silently authorized");

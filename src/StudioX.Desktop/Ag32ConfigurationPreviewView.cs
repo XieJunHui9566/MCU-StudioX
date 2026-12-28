@@ -7,7 +7,7 @@ using System.Windows.Controls;
 using StudioX.Engine;
 using StudioX.Foundation;
 
-internal sealed class Ag32ConfigurationPreviewWindow : Window
+internal sealed class Ag32ConfigurationPreviewView : UserControl
 {
     private sealed record Change(string Title, string? Before, string? After)
     {
@@ -15,7 +15,7 @@ internal sealed class Ag32ConfigurationPreviewWindow : Window
     }
 
     private static readonly JsonSerializerOptions DisplayOptions = new(JsonStore.Options) { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
-    private readonly Button apply = new() { Content = "应用并生成", IsDefault = true };
+    private readonly Button apply = new() { Content = "应用并生成" };
     private readonly ListBox changes = new() { DisplayMemberPath = nameof(Change.Label), MinWidth = 198, Margin = new(0, 0, 12, 0) };
     private readonly TextBox before = Readout();
     private readonly TextBox after = Readout();
@@ -29,20 +29,14 @@ internal sealed class Ag32ConfigurationPreviewWindow : Window
         ToolTip = "勾选后用源配置替换目标的 Verilog 绑定，目标顶层端口、方向和位范围须匹配。",
         Margin = new(0, 10, 0, 10)
     };
-    internal Ag32PinPlanValues? Plan
-    {
-        get; private set;
-    }
+    private Ag32PinPlanValues? preview;
+    internal event Action? CancelRequested;
+    internal event Action<Ag32PinPlanValues>? ApplyRequested;
 
-    internal Ag32ConfigurationPreviewWindow(string targetName, Ag32PinPlanSnapshot target, Ag32ConfigurationFile source)
+    internal Ag32ConfigurationPreviewView(string targetName, Ag32PinPlanSnapshot target, Ag32ConfigurationFile source)
     {
-        Title = "预览 AG32 配置导入";
-        Width = 980;
-        Height = 580;
-        MinWidth = 700;
-        MinHeight = 450;
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        SetResourceReference(StyleProperty, typeof(Window));
+        SetResourceReference(FontFamilyProperty, "WorkbenchFontFamily");
+        SetResourceReference(FontSizeProperty, "WorkbenchFontSize");
         SetResourceReference(BackgroundProperty, "Surface");
         SetResourceReference(ForegroundProperty, "Text");
         changes.SetResourceReference(BackgroundProperty, "ToolSurface");
@@ -59,7 +53,7 @@ internal sealed class Ag32ConfigurationPreviewWindow : Window
         var heading = new StackPanel();
         heading.Children.Add(new TextBlock
         {
-            Text = $"{source.ProjectName} → {targetName}   ·   {source.DeviceId} / {source.Package}",
+            Text = $"预览 AG32 配置导入 · {source.ProjectName} → {targetName}   ·   {source.DeviceId} / {source.Package}",
             TextWrapping = TextWrapping.Wrap,
             FontWeight = FontWeights.SemiBold
         });
@@ -85,7 +79,9 @@ internal sealed class Ag32ConfigurationPreviewWindow : Window
         var footer = new StackPanel();
         footer.Children.Add(status);
         var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
-        actions.Children.Add(new Button { Content = "取消", IsCancel = true, Margin = new(0, 0, 8, 0) });
+        var cancel = new Button { Content = "返回引脚分配", Margin = new(0, 0, 8, 0) };
+        cancel.Click += (_, _) => CancelRequested?.Invoke();
+        actions.Children.Add(cancel);
         actions.Children.Add(apply);
         footer.Children.Add(actions);
         DockPanel.SetDock(footer, Dock.Bottom);
@@ -116,7 +112,13 @@ internal sealed class Ag32ConfigurationPreviewWindow : Window
             before.Text = item?.Before ?? "—";
             after.Text = item?.After ?? "—";
         };
-        apply.Click += (_, _) => DialogResult = true;
+        apply.Click += (_, _) =>
+        {
+            if (preview != null)
+            {
+                ApplyRequested?.Invoke(preview);
+            }
+        };
         IncludeVerilog.Checked += (_, _) => Refresh(source, target);
         IncludeVerilog.Unchecked += (_, _) => Refresh(source, target);
         Refresh(source, target);
@@ -126,8 +128,8 @@ internal sealed class Ag32ConfigurationPreviewWindow : Window
     {
         try
         {
-            Plan = source.PlanFor(target, IncludeVerilog.Visibility == Visibility.Visible && IncludeVerilog.IsChecked == true);
-            var diff = Compare(Ag32PinPlanValues.FromSnapshot(target), Plan);
+            preview = source.PlanFor(target, IncludeVerilog.Visibility == Visibility.Visible && IncludeVerilog.IsChecked == true);
+            var diff = Compare(Ag32PinPlanValues.FromSnapshot(target), preview);
             changes.ItemsSource = diff;
             changes.SelectedIndex = diff.Count > 0 ? 0 : -1;
             status.Text = diff.Count == 0 ? "配置值一致，可重新生成初始化代码。" :
@@ -137,7 +139,7 @@ internal sealed class Ag32ConfigurationPreviewWindow : Window
         }
         catch (StudioXException error)
         {
-            Plan = null;
+            preview = null;
             changes.ItemsSource = null;
             status.Text = error.Message;
             status.SetResourceReference(TextBlock.ForegroundProperty, "DiagnosticError");
@@ -223,7 +225,7 @@ internal sealed class Ag32ConfigurationPreviewWindow : Window
     private static DockPanel Pane(string title, TextBox box)
     {
         var pane = new DockPanel();
-        var label = new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, Margin = new(0, 0, 0, 6) };
+        var label = new TextBlock { Text = title, TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold, Margin = new(0, 0, 0, 6) };
         DockPanel.SetDock(label, Dock.Top);
         pane.Children.Add(label);
         pane.Children.Add(box);

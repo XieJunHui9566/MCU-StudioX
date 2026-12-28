@@ -9,6 +9,7 @@ public sealed class ProjectTerminalService(GitRepositoryService git) : IAsyncDis
     private readonly object sync = new();
     private ConsoleScreen screen = new();
     private PseudoConsoleProcess? shell;
+    private ToolWorkspace? workspace;
     private string? directory;
     private bool running;
     private string status = "打开工程后启动终端。";
@@ -52,23 +53,23 @@ public sealed class ProjectTerminalService(GitRepositoryService git) : IAsyncDis
                     status = ex.ToString();
                 }
             };
-            var environment = System.Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
-                .Where(p => !((string)p.Key).StartsWith("GIT_", StringComparison.OrdinalIgnoreCase))
-                .ToDictionary(p => (string)p.Key, p => (string)p.Value!, StringComparer.OrdinalIgnoreCase);
-            foreach (var (k, v) in git.Environment())
-            {
-                environment[k] = v;
-            }
-            environment["PROMPT"] = "$P$G";
+            var session = new ToolWorkspace();
             try
             {
-                await Task.Run(() => source.Start(Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.System), "cmd.exe"), "/d /q /k \"chcp 65001 >nul\"", directory, environment, 120, 20));
+                var command = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe");
+                var environment = ToolProcessEnvironment.Create(session, command, git.Environment());
+                // 交互终端保留 Windows 自带的命令解释器，不能将用户 PATH 附加给 Git 或构建任务。
+                environment["PATH"] += Path.PathSeparator + Path.Combine(Path.GetDirectoryName(command)!, "WindowsPowerShell", "v1.0");
+                environment["PROMPT"] = "$P$G";
+                await Task.Run(() => source.Start(command, "/d /q /k \"chcp 65001 >nul\"", directory, environment, 120, 20));
             }
             catch
             {
+                session.Dispose();
                 await source.DisposeAsync();
                 throw;
             }
+            workspace = session;
             shell = source;
             lock (sync)
             {
@@ -145,9 +146,16 @@ public sealed class ProjectTerminalService(GitRepositoryService git) : IAsyncDis
         {
             // Stop 杀掉 Job 后等待 monitor 完成，再允许新会话接管状态。
             var stop = source.DisposeAsync().AsTask();
-            await monitor;
-            await stop;
-            shell = null;
+            try
+            {
+                await Task.WhenAll(monitor, stop);
+            }
+            finally
+            {
+                shell = null;
+                workspace?.Dispose();
+                workspace = null;
+            }
         }
         lock (sync)
         {

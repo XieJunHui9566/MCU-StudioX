@@ -155,29 +155,8 @@ public static class ProjectDevelopmentComponents
         }
     }
 
-    internal static async Task<T> ReadMetadataAsync<T>(string path, long limit, CancellationToken token)
-    {
-        await using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 131072, true);
-        if (input.Length > limit)
-        {
-            throw new StudioXException("DEVELOPMENT_COMPONENT_METADATA", "开发环境组件配置文件过大：" + path);
-        }
-        using var output = new MemoryStream();
-        var buffer = new byte[131072];
-        int count;
-        while ((count = await input.ReadAsync(buffer, token)) > 0)
-        {
-            if (output.Length + count > limit)
-            {
-                throw new StudioXException("DEVELOPMENT_COMPONENT_METADATA", "开发环境组件配置读取期间超过大小限制：" + path);
-            }
-            output.Write(buffer, 0, count);
-        }
-        var bytes = output.ToArray();
-        var offset = bytes is [0xef, 0xbb, 0xbf, ..] ? 3 : 0;
-        return System.Text.Json.JsonSerializer.Deserialize<T>(bytes.AsSpan(offset), JsonStore.Options)
-            ?? throw new StudioXException("DEVELOPMENT_COMPONENT_METADATA", "开发环境组件配置为空：" + path);
-    }
+    internal static Task<T> ReadMetadataAsync<T>(string path, long limit, CancellationToken token)
+        => JsonStore.ReadBoundedAsync<T>(path, limit, "DEVELOPMENT_COMPONENT_METADATA", token);
 
     private static DevelopmentComponentRequirement Primary(ProjectManifest project)
         => DevelopmentComponentRequirements.Primary(project.ToolsetId, project.ToolsetVersion, project.CompilerId, project.DevelopmentComponents);

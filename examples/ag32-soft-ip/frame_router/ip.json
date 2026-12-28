@@ -1,0 +1,29 @@
+{
+  "formatVersion": 3,
+  "id": "frame_router",
+  "version": "1.0.0",
+  "title": "多路片选与串行发送路由",
+  "parameters": [
+    { "name": "CHANNELS", "label": "通道数", "minimum": 2, "maximum": 8, "defaultValue": 4 },
+    { "name": "ACTIVE_HIGH", "label": "选通高有效", "minimum": 0, "maximum": 1, "defaultValue": 0 },
+    { "name": "CPOL", "label": "时钟空闲高", "minimum": 0, "maximum": 1, "defaultValue": 0 }
+  ],
+  "inputs": [
+    { "name": "channel", "width": 3 },
+    { "name": "enable", "width": 1 },
+    { "name": "inhibit", "width": 1 },
+    { "name": "frame", "width": 1 },
+    { "name": "data_in", "width": 1 },
+    { "name": "sck_in", "width": 1 }
+  ],
+  "outputs": [
+    { "name": "selects", "width": "CHANNELS" },
+    { "name": "tx", "width": "CHANNELS" },
+    { "name": "data_out", "width": 1 },
+    { "name": "sck_out", "width": 1 },
+    { "name": "blocked", "width": 1 }
+  ],
+  "registers": [],
+  "windowBytes": 0,
+  "resources": { "lut": 12, "m9k": 0, "parameter": "CHANNELS", "lutPerUnit": 5, "m9kPerUnit": 0 }
+}

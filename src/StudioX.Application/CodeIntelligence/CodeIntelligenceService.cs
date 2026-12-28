@@ -21,6 +21,7 @@ public sealed partial class CodeIntelligenceService(string runtimeDirectory, str
     private readonly Dictionary<string, string> synchronizedDocuments = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> documentsNeedingReparse = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> documentsAwaitingAst = new(StringComparer.OrdinalIgnoreCase);
+    private long cubeMxCompletionStarted;
     private int version;
     private bool supportsAst;
     private bool espressifAnalysis;
@@ -59,6 +60,8 @@ public sealed partial class CodeIntelligenceService(string runtimeDirectory, str
         analysisDirectory = Path.GetFullPath(directory);
         analysisInputs = null;
         analysisProject = null;
+        navigationInputs = null;
+        cubeMxCompletionStarted = 0;
         {
             var generation = ResetDiagnosticSession();
             if (connection is { } previous)
@@ -215,22 +218,47 @@ public sealed partial class CodeIntelligenceService(string runtimeDirectory, str
             }
             var cache = Path.Combine(dataDirectory, "language-cache", Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(projectRoot)))[..16]);
             Directory.CreateDirectory(cache);
-            IReadOnlyList<string> configuredResponses = [];
+            string[] configuredResponses = [];
             string? configuredResponseStamp = null;
+            var hasDatabase = false;
             if (espressifProfile is not null || nativeDatabase)
             {
-                var environment = await AnalysisEnvironmentInspector.InspectAsync(projectRoot, project, espressifProfile?.Tools, token).ConfigureAwait(false);
-                configuredResponses = environment.ResponseFiles;
-                configuredResponseStamp = AnalysisInputStamp.Capture(runtimeDirectory, analysisDirectory, project, configuredResponses);
+                var responses = new CompilationResponseFiles();
+                var environment = await AnalysisEnvironmentInspector.InspectAsync(projectRoot, project, espressifProfile?.Tools, responses,
+                    (working, path, args) => AddImportedCommand(working, path, args, espressifProfile), token).ConfigureAwait(false);
                 if (environment.Issues.FirstOrDefault() is { } issue)
                 {
+                    importedCommands.Clear();
                     StatusDescription = environment.Summary;
                     throw new StudioXException(issue.Code, issue.Detail + "\n" + issue.RawDiagnostic);
                 }
+                hasDatabase = environment.HasDatabase;
+                if (!hasDatabase && espressifProfile is null)
+
+                {
+                    throw new StudioXException("LANGUAGE_DATABASE_MISSING", "请先配置或编译 CMake 工程，以生成准确的代码提示参数。");
+                }
+                if (espressifProfile != null)
+                {
+                    StatusDescription = (hasDatabase ? "SDK 代码提示已就绪；" : "通用提示已就绪；请先配置或编译，生成 SDK 头文件与宏配置。")
+                        + espressifProfile.Description;
+                    log.Enqueue(StatusDescription);
+                }
+                configuredResponses = environment.ResponseFiles.Concat(espressifProfile?.ResponsePaths ?? [])
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                if (configuredResponses.Length > 0)
+
+                {
+                    configuredResponseStamp = AnalysisInputStamp.Capture(runtimeDirectory, analysisDirectory, project, configuredResponses);
+                }
+                // 先记录签名再核对解析时的原文，避免把刚刚替换的响应文件误认为已加载。
+                if (!responses.Unchanged)
+
+                {
+                    throw new StudioXException("LANGUAGE_INPUTS_CHANGED", "CMake 响应文件在加载期间变化，请稍后重试；未发布旧配置的诊断。");
+                }
             }
-            var analysisCommands = espressifProfile is not null
-                ? await CreateEspressifDatabaseAsync(cache, espressifProfile, token).ConfigureAwait(false)
-                : nativeDatabase
+            var analysisCommands = hasDatabase
                 ? await CreateImportedDatabaseAsync(cache, token).ConfigureAwait(false)
                 : await CreateNavigationDatabaseAsync(cache, token).ConfigureAwait(false);
             var diagnosticRoot = projectRoot;
@@ -343,14 +371,15 @@ public sealed partial class CodeIntelligenceService(string runtimeDirectory, str
                     }
                 }, token).ConfigureAwait(false);
                 var after = AnalysisInputStamp.Capture(runtimeDirectory, analysisDirectory, project);
-                if (before != after || espressifProfile?.ResponseInputsUnchanged == false || configuredResponseStamp is not null &&
+                if (before != after || espressifProfile?.InputsUnchanged(token) == false || configuredResponseStamp is not null &&
                     configuredResponseStamp != AnalysisInputStamp.Capture(runtimeDirectory, analysisDirectory, project, configuredResponses))
                 {
                     throw new StudioXException("LANGUAGE_INPUTS_CHANGED", "分析配置在加载期间发生变化，稍后将重新加载；未发布旧配置的诊断。");
                 }
                 connection = server;
-                analysisResponseFiles = configuredResponses.Concat(espressifProfile?.ResponsePaths ?? []).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-                analysisInputs = AnalysisInputStamp.Capture(runtimeDirectory, analysisDirectory, project, analysisResponseFiles);
+                analysisResponseFiles = configuredResponses;
+                // 直接发布刚刚比对通过的签名。再次读取既重复访问磁盘，又可能把下一次变更误记为已装载。
+                analysisInputs = configuredResponseStamp ?? after;
                 analysisProject = project;
             }
             catch
@@ -450,6 +479,10 @@ public sealed partial class CodeIntelligenceService(string runtimeDirectory, str
                     compilationDatabaseChanges = changes
                 }
             }, token).ConfigureAwait(false);
+            if (cubeMxCompletionStarted == 0 && analysisProject?.Kind == ProjectKind.CubeMx)
+            {
+                cubeMxCompletionStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+            }
             await server.NotifyAsync("textDocument/didOpen", new
             {
                 textDocument = new
@@ -524,11 +557,18 @@ public sealed partial class CodeIntelligenceService(string runtimeDirectory, str
             var response = await connection!.RequestAsync("textDocument/completion", parameters, token).ConfigureAwait(false);
             JsonElement Items(JsonElement value) => value.ValueKind == JsonValueKind.Array ? value : value.ValueKind == JsonValueKind.Object && value.TryGetProperty("items", out var values) ? values : default;
             var items = Items(response);
-            // 仅冷启动补查一次；普通空结果不再阻塞后续输入 250ms。
-            if (cold && items.ValueKind == JsonValueKind.Array && items.GetArrayLength() == 0)
+            // CubeMX 的 HAL 头文件可能在首次悬停、导航之后才进入补全索引。仅第一次请求在启动窗口内短暂补查。
+            var firstCubeRequest = cubeMxCompletionStarted > 0 &&
+                System.Diagnostics.Stopwatch.GetElapsedTime(cubeMxCompletionStarted) < TimeSpan.FromMilliseconds(650);
+            var retries = firstCubeRequest ? 4 : cold ? 1 : 0;
+            for (var attempt = 0; attempt < retries && items.ValueKind == JsonValueKind.Array && items.GetArrayLength() == 0; attempt++)
             {
-                await Task.Delay(40, token).ConfigureAwait(false);
+                await Task.Delay(40 * (attempt + 1), token).ConfigureAwait(false);
                 items = Items(await connection.RequestAsync("textDocument/completion", parameters, token).ConfigureAwait(false));
+            }
+            if (cubeMxCompletionStarted > 0)
+            {
+                cubeMxCompletionStarted = -1;
             }
             if (items.ValueKind != JsonValueKind.Array)
             {
@@ -637,6 +677,7 @@ public sealed partial class CodeIntelligenceService(string runtimeDirectory, str
             analysisDirectory = "";
             analysisInputs = null;
             analysisProject = null;
+            navigationInputs = null;
             lastEnvironmentFailure = null;
             retryDisconnectedServer = false;
             analysisResponseFiles = [];
@@ -646,6 +687,7 @@ public sealed partial class CodeIntelligenceService(string runtimeDirectory, str
             StatusDescription = "代码提示尚未就绪";
             version = 0;
             importedCommands.Clear();
+            inferredCommands.Clear();
             synchronizedDocuments.Clear();
             documentsNeedingReparse.Clear();
             documentsAwaitingAst.Clear();

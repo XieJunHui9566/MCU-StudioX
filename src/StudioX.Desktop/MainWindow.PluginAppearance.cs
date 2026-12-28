@@ -3,7 +3,7 @@ namespace StudioX.Desktop;
 using System.IO;
 using System.Text.Json;
 using System.Windows;
-using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using StudioX.Application;
 using StudioX.Application.Plugins;
 using StudioX.Extensions.Abstractions;
@@ -11,23 +11,14 @@ using StudioX.Foundation;
 
 public partial class MainWindow
 {
-    private TypographySettings typographySettings = new();
-
-    private void ApplyTypography(TypographySettings settings)
-    {
-        TypographyService.Validate(settings);
-        settings = TextFontCatalog.Recover(settings);
-        typographySettings = settings;
-        System.Windows.Application.Current.Resources["WorkbenchFontFamily"] = new FontFamily(settings.FontFamily);
-        System.Windows.Application.Current.Resources["WorkbenchFontSize"] = settings.FontSize;
-    }
-
     private FrameworkElement CreatePluginAppearanceView(string pluginId, PluginWorkspaceSession? owner, JsonElement value)
     {
         var catalog = PluginAppearanceCatalog.Parse(value);
-        return new PluginAppearanceView(catalog, () => new(currentTheme, typographySettings, editorSettings),
+        var view = new PluginAppearanceView(catalog, () => new(currentTheme, typographySettings, editorSettings),
             draft => ApplyPluginAppearanceAsync(pluginId, owner, draft, catalog), PluginManager.Log,
             theme => LoadPluginThemeArtworkAsync(pluginId, catalog, theme, CancellationToken.None));
+        LogFontDiagnostics();
+        return view;
     }
 
     private async Task<byte[]?> LoadPluginThemeArtworkAsync(string pluginId, PluginAppearanceDefinition? catalog,
@@ -94,19 +85,25 @@ public partial class MainWindow
             try
             {
                 var artwork = await LoadPluginThemeArtworkAsync(pluginId, catalog, style.Theme, cancellation.Token);
+                BitmapImage? prepared = null;
                 if (artwork is not null)
                 {
                     // 实际解码成功后才发布偏好；插件仅提供 PNG 数据，不能执行 XAML。
-                    _ = DecodeThemeArtwork(artwork);
-                    await services.Themes.Artwork.ImportAsync(style.Theme.Artwork!, artwork, cancellation.Token);
+                    prepared = await Task.Run(async () =>
+                    {
+                        var image = DecodeThemeArtwork(artwork);
+                        await services.Themes.Artwork.ImportAsync(style.Theme.Artwork!, artwork, cancellation.Token);
+                        return image;
+                    }, cancellation.Token);
                 }
+                cancellation.Token.ThrowIfCancellationRequested();
                 await services.WorkbenchStyle.SaveAsync(style, cancellation.Token);
                 if (closing || closed)
                 {
                     return;
                 }
                 // 外观操作不调用 ApplyBackground，避免重新打开视频或重置播放位置。
-                ApplyTheme(style.Theme);
+                ApplyTheme(style.Theme, prepared);
                 ApplyTypography(style.Typography);
                 ApplyEditorSettings(style.Editor);
                 Status.Text = "配色与字体已保存，动态壁纸继续使用原设置。";

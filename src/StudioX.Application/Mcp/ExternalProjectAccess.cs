@@ -5,56 +5,89 @@ using System.Text.Json;
 using StudioX.Foundation;
 using static ExternalProjectPathPolicy;
 
-/// <summary>拥有本次会话的外部只读授权；所有工具组共用目录标识，结束会话即失效。</summary>
+/// <summary>外部授权只在本会话、本次授权代次和原来的物理目录内有效。替换同名目录不继承授权。</summary>
 internal sealed class ExternalProjectAccess(McpSessionContext context)
 {
-    private string Project => context.Project;
-    private readonly ConcurrentDictionary<string, string> externalRoots = new(StringComparer.Ordinal);
+    private sealed record Grant(string Directory, WindowsFileIdentity Identity, long Epoch);
+    private readonly ConcurrentDictionary<string, Grant> externalRoots = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim externalOpenGate = new(1, 1);
-    /// <summary>审批前后都校验目录，防止用户确认期间路径被替换。</summary>
-    internal async Task<string> OpenAsync(
-        string directory, CancellationToken cancellationToken = default)
+    private long Epoch => context.AgentEditor?.ExternalAccessEpoch ?? 0;
+    private static StudioXException Expired() => new("MCP_EXTERNAL_GRANT",
+        "外部目录未授权、已撤销或已被替换。请重新核对目录并使用 external_project_open。");
+
+    private static WindowsFileIdentity DirectoryIdentity(string root)
+    {
+        try
+        {
+            return WindowsFileIdentity.Read(root) ?? throw Expired();
+        }
+        catch (System.ComponentModel.Win32Exception error)
+        {
+            throw new StudioXException("MCP_EXTERNAL_GRANT", "无法核对外部目录身份，已停止访问。", error);
+        }
+    }
+
+    internal async Task<string> OpenAsync(string directory, CancellationToken cancellationToken = default)
     {
         await context.Workspace.RequireWorkspaceProjectAsync(cancellationToken).ConfigureAwait(false);
-        var root = await Task.Run(() => ValidateExternalRoot(directory), cancellationToken).ConfigureAwait(false);
-        if (root.Equals(Project, StringComparison.OrdinalIgnoreCase))
+        var epoch = Epoch;
+        var requested = await Task.Run(() =>
         {
-            throw new StudioXException("MCP_EXTERNAL_ROOT", "当前工程请使用 project_* 工具。");
-        }
+            var root = ValidateExternalRoot(directory);
+            if (root.Equals(context.Project, StringComparison.OrdinalIgnoreCase))
+
+            {
+                throw new StudioXException("MCP_EXTERNAL_ROOT", "当前工程请使用 project_* 工具。");
+            }
+            return new Grant(root, DirectoryIdentity(root), epoch);
+        }, cancellationToken).ConfigureAwait(false);
+
         await externalOpenGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            // 同一会话中再次打开同一目录时复用已授权标识，避免重复询问和耗尽目录槽位。
-            var existing = externalRoots.FirstOrDefault(item =>
-                item.Value.Equals(root, StringComparison.OrdinalIgnoreCase));
-            if (existing.Key is not null)
+            if (epoch != Epoch)
             {
-                return JsonSerializer.Serialize(new
+                throw Expired();
+            }
+            foreach (var (id, grant) in externalRoots)
+            {
+                if (grant.Epoch != Epoch)
                 {
-                    rootId = existing.Key,
-                    directory = root,
-                    readOnly = true,
-                    alreadyApproved = true
-                });
+                    Close(id);
+                    continue;
+                }
+                if (!grant.Directory.Equals(requested.Directory, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                if (requested.Identity != grant.Identity)
+                {
+                    Close(id);
+                    continue;
+                }
+                return Receipt(id, await RequireExternalRootAsync(id, cancellationToken).ConfigureAwait(false), true);
             }
             if (externalRoots.Count >= 8)
             {
-                throw new StudioXException("MCP_EXTERNAL_ROOTS", "本次会话最多同时读取 8 个外部目录。");
+                Prune();
+                if (externalRoots.Count >= 8)
+
+                {
+                    throw new StudioXException("MCP_EXTERNAL_ROOTS", "本次会话最多同时读取 8 个外部目录。可用 external_project_close 撤销不用的目录。");
+                }
             }
             await context.RequireApprovalAsync("external_project_open",
-                $"允许本次工程 MCP 会话只读浏览、搜索和读取外部目录：{root}。仅此目录内的安全文件可见；复制到当前工程仍会逐次请求写入授权。",
+                $"允许本次工程 MCP 会话只读浏览、搜索和读取外部目录：{requested.Directory}。复制进工程另需写入权限。",
                 StudioXMcpPermission.ExternalRead, cancellationToken).ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
-            _ = await Task.Run(() => ValidateExternalRoot(root), cancellationToken).ConfigureAwait(false);
-            var rootId = Guid.NewGuid().ToString("N");
-            externalRoots[rootId] = root;
-            return JsonSerializer.Serialize(new
+            if (epoch != Epoch || DirectoryIdentity(ValidateExternalRoot(requested.Directory)) != requested.Identity)
+
             {
-                rootId,
-                directory = root,
-                readOnly = true,
-                alreadyApproved = false
-            });
+                throw Expired();
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            var rootId = Guid.NewGuid().ToString("N");
+            externalRoots[rootId] = requested;
+            return Receipt(rootId, requested.Directory, false);
         }
         finally
         {
@@ -62,31 +95,72 @@ internal sealed class ExternalProjectAccess(McpSessionContext context)
         }
     }
 
+    private static string Receipt(string rootId, string directory, bool alreadyApproved) =>
+        JsonSerializer.Serialize(new
+        {
+            rootId,
+            directory,
+            readOnly = true,
+            alreadyApproved
+        });
+
     internal async Task<string> ListRootsAsync(CancellationToken cancellationToken = default)
     {
         await context.Workspace.RequireWorkspaceProjectAsync(cancellationToken).ConfigureAwait(false);
+        Prune();
         return JsonSerializer.Serialize(new
         {
-            roots = externalRoots.OrderBy(item => item.Value, StringComparer.OrdinalIgnoreCase)
-            .Select(item => new { rootId = item.Key, directory = item.Value, readOnly = true }).ToArray()
+            roots = externalRoots.OrderBy(item => item.Value.Directory, StringComparer.OrdinalIgnoreCase)
+                .Select(item => new { rootId = item.Key, directory = item.Value.Directory, readOnly = true }).ToArray()
         });
     }
 
-    internal async Task<string> RequireExternalRootAsync(string rootId, CancellationToken token)
+    private void Prune()
     {
-        if (string.IsNullOrWhiteSpace(rootId) || !externalRoots.TryGetValue(rootId, out var root))
+        foreach (var id in externalRoots.Keys)
         {
-            throw new StudioXException("MCP_EXTERNAL_GRANT", "外部目录未获得本次 MCP 会话授权，请先调用 external_project_open。");
+            try
+            {
+                RequireCurrent(id);
+            }
+            catch (StudioXException)
+            {
+                Close(id);
+            }
         }
-        return await Task.Run(() => ValidateExternalRoot(root), token).ConfigureAwait(false);
     }
 
+    internal Task<string> RequireExternalRootAsync(string rootId, CancellationToken token) =>
+        Task.Run(() => RequireCurrent(rootId), token);
 
-    internal bool ContainsGrantedPath(string path) => externalRoots.Values.Any(root =>
-        path.Equals(root, StringComparison.OrdinalIgnoreCase) ||
-        path.StartsWith(Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar,
-            StringComparison.OrdinalIgnoreCase));
+    internal string RequireCurrent(string rootId)
+    {
+        if (string.IsNullOrWhiteSpace(rootId) || !externalRoots.TryGetValue(rootId, out var grant))
 
+        {
+            throw Expired();
+        }
+        try
+        {
+            var root = ValidateExternalRoot(grant.Directory);
+            if (grant.Epoch != Epoch || DirectoryIdentity(root) != grant.Identity || !externalRoots.ContainsKey(rootId))
+
+            {
+                throw Expired();
+            }
+            return root;
+        }
+        catch (Exception error) when (error is StudioXException or IOException or UnauthorizedAccessException)
+        {
+            Close(rootId);
+            if (error is StudioXException)
+            {
+                throw;
+            }
+            throw new StudioXException("MCP_EXTERNAL_GRANT", "外部目录已不可访问，授权已撤销。", error);
+        }
+    }
+
+    internal bool Close(string rootId) => !string.IsNullOrWhiteSpace(rootId) && externalRoots.TryRemove(rootId, out _);
     internal void ClearGrants() => externalRoots.Clear();
-
 }

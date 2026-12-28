@@ -6,7 +6,8 @@ using StudioX.Foundation;
 public sealed partial class ProjectFileService
 {
     private static readonly string[] ReservedProjectPaths = [".studiox", ".git", "device/manifest.json", "device/CMakeLists.txt", "device/platform.cmake"];
-    public static bool ContainsPath(string parent, string path) => path.Equals(parent, StringComparison.OrdinalIgnoreCase) || path.StartsWith(parent + "/", StringComparison.OrdinalIgnoreCase);
+    public static bool ContainsPath(string parent, string path) => path.StartsWith(parent, StringComparison.OrdinalIgnoreCase) &&
+        (path.Length == parent.Length || path[parent.Length] == '/');
     public static bool CanRenameEntry(string relative) => relative.Length > 0 && !ReservedProjectPaths.Any(path => ContainsPath(path, relative) || ContainsPath(relative, path));
     public static bool CanCreateIn(string relative) => !ReservedProjectPaths.Any(path => ContainsPath(path, relative));
     public static string ParentDirectory(string relative) => relative.LastIndexOf('/') is var slash && slash >= 0 ? relative[..slash] : "";

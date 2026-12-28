@@ -59,7 +59,10 @@ public sealed partial class FirmwareFaultService(ToolsetCatalog tools)
             {
                 args.AddRange(["-ex", $"info line *0x{address:x8}", "-ex", $"info symbol 0x{address:x8}"]);
             }
-            var result = await runner.RunAsync(new(symbols.Tools.Tool("gdb"), args, project, TimeSpan.FromSeconds(30), ToolsetEnvironment.Create(symbols.Tools), RemoveEnvironment: ToolsetEnvironment.AmbientVariables), token);
+            var result = await runner.RunAsync(new(symbols.Tools.Tool("gdb"), args, project, TimeSpan.FromSeconds(30), ToolsetEnvironment.Create(symbols.Tools), RemoveEnvironment: ToolsetEnvironment.AmbientVariables)
+            {
+                WriteDirectories = []
+            }, token);
             var text = result.StandardOutput + "\n" + result.StandardError;
             if (result.ExitCode != 0 || result.TimedOut || result.OutputTruncated)
             {

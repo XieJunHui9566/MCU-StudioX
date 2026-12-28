@@ -7,6 +7,24 @@ using StudioX.Application.Mcp;
 using StudioX.Engine;
 using StudioX.Foundation;
 
+if (args is ["--packages-only", var localTools, var localPack, var localOutput, var example])
+{
+    await PackageMcpChecks.RunAsync(localTools, localPack, localOutput, example);
+    return;
+}
+
+if (args is ["--packages", var toolsPath, var packPath, var isolated])
+{
+    await PackageMcpChecks.RunAsync(toolsPath, packPath, isolated);
+    return;
+}
+
+if (args is ["--interconnect", var runtimePath, var archive, var directory])
+{
+    await InterconnectMcpChecks.RunAsync(runtimePath, archive, directory);
+    return;
+}
+
 // 所有真实烧录请求由拒绝授权器拦截；只有隔离旧工程的基础映射启用得到允许。
 if (args.Length is < 3 or > 4)
 {

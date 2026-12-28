@@ -19,12 +19,7 @@ public partial class MainWindow
         {
             return;
         }
-        DeviceLog.AppendText($"#{frame.Sequence:D6}   " + frame.Text);
-        if (DeviceLog.Text.Length > 12000)
-        {
-            DeviceLog.Text = DeviceLog.Text[^8000..];
-        }
-        DeviceLog.ScrollToEnd();
+        DeviceLog.AppendDeviceFrame($"#{frame.Sequence:D6}   " + frame.Text);
     });
 
     private void SimulationPlotReceived(SimulationPlotFrame frame) => Dispatcher.BeginInvoke(() =>

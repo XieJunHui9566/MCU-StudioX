@@ -21,7 +21,7 @@ public sealed class ArduinoBuildService(ToolsetCatalog catalog, string dataDirec
         Directory.CreateDirectory(build);
         var nativeBuild = project.Arduino!.Platform.Id == "esp32" ? EspressifNativePath.For(build) : build;
         var result = await execution.RunAsync(["compile", "--fqbn", ArduinoBoard.Require(project.Arduino!.BoardId).Fqbn,
-            "--only-compilation-database", "--build-path", nativeBuild, sketch.Directory], sketch.Directory, null, token);
+            "--only-compilation-database", "--build-path", nativeBuild, sketch.Directory], sketch.Directory, null, token, build);
         RequireSuccess(result);
         await RequireSameProjectAsync(root, project, token);
         using var database = JsonDocument.Parse(await File.ReadAllTextAsync(PathBoundary.Resolve(build, "compile_commands.json"), token));
@@ -58,7 +58,7 @@ public sealed class ArduinoBuildService(ToolsetCatalog catalog, string dataDirec
         }
         arguments.Add(sketch.Directory);
         var mappedOutput = output is null ? null : new SketchOutput(text => output.Report(sketch.Display(text)));
-        var result = await execution.RunAsync(arguments, sketch.Directory, mappedOutput, token);
+        var result = await execution.RunAsync(arguments, sketch.Directory, mappedOutput, token, workspace.NativeDirectory, workspace.NativeArtifactsDirectory!);
         var log = sketch.Display(result.StandardOutput + "\n" + result.StandardError);
         var logPath = PathBoundary.Resolve(root, run + "/build.log");
         Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
@@ -382,8 +382,7 @@ public sealed class ArduinoBuildService(ToolsetCatalog catalog, string dataDirec
         var receipt = await JsonStore.ReadAsync<ArduinoBuildReceipt>(path, token);
         var dependencies = await CheckDependenciesAsync(root, execution, token);
         var hex = PathBoundary.Resolve(root, receipt.HexRelativePath);
-        if (receipt.FormatVersion != 1 || !receipt.HexRelativePath.StartsWith(".build/arduino/", StringComparison.Ordinal) ||
-            !receipt.HexRelativePath.EndsWith("/output/" + ArduinoProjectSettings.SketchIdentifier(project.Name) + ArduinoBoard.Require(project.Arduino!.BoardId).FirmwareSuffix, StringComparison.Ordinal) ||
+        if (!MatchesOutput(project, receipt) ||
             receipt.SourceSha256 != await ArduinoSourceSnapshot.HashAsync(root, true, token) ||
             receipt.ToolFingerprint != execution.Tools.Fingerprint || receipt.LibrariesSha256 != dependencies.LibrariesSha256 ||
             !File.Exists(hex) || receipt.HexSha256 != await FileHashAsync(hex, token) || project != await RequireAsync(root, token))
@@ -392,13 +391,13 @@ public sealed class ArduinoBuildService(ToolsetCatalog catalog, string dataDirec
         }
         if (project.Arduino!.Platform.Id == "esp32")
         {
-            if (receipt.UploadFiles is not { Count: > 0 and <= 32 } || !RequiredEspImages(ArduinoProjectSettings.SketchIdentifier(project.Name)).All(receipt.UploadFiles.ContainsKey))
+            if (receipt.UploadFiles is not { } files || !HasRequiredEspImages(project, files))
             {
                 throw new StudioXException("ARDUINO_BUILD_STALE", "ESP32 构建的多镜像记录不完整，请重新编译。");
             }
-            foreach (var (name, hash) in receipt.UploadFiles)
+            foreach (var (name, hash) in files)
             {
-                if (Path.GetFileName(name) != name || !name.EndsWith(".bin", StringComparison.Ordinal) ||
+                if (!IsEspImageName(name) ||
                     !File.Exists(PathBoundary.Resolve(Path.GetDirectoryName(hex)!, name)) ||
                     await FileHashAsync(PathBoundary.Resolve(Path.GetDirectoryName(hex)!, name), token) != hash)
                 {
@@ -409,6 +408,17 @@ public sealed class ArduinoBuildService(ToolsetCatalog catalog, string dataDirec
         var approval = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(receipt))));
         return new(ArduinoBoard.Require(project.Arduino!.BoardId), hex, receipt.HexSha256, new FileInfo(hex).Length, approval);
     }
+
+    // 硬件上下文仅复用结构检查。上传仍逐项校验依赖、工具、源码和全部镜像的内容。
+    internal static bool MatchesOutput(ProjectManifest project, ArduinoBuildReceipt receipt) =>
+        receipt.FormatVersion == 1 && receipt.HexRelativePath?.StartsWith(".build/arduino/", StringComparison.Ordinal) == true &&
+        receipt.HexRelativePath.EndsWith("/output/" + ArduinoProjectSettings.SketchIdentifier(project.Name) +
+            ArduinoBoard.Require(project.Arduino!.BoardId).FirmwareSuffix, StringComparison.Ordinal);
+
+    internal static bool HasRequiredEspImages(ProjectManifest project, IReadOnlyDictionary<string, string> files) =>
+        files.Count is > 0 and <= 32 && RequiredEspImages(ArduinoProjectSettings.SketchIdentifier(project.Name)).All(files.ContainsKey);
+
+    internal static bool IsEspImageName(string name) => Path.GetFileName(name) == name && name.EndsWith(".bin", StringComparison.Ordinal);
 
     private static string[] RequiredEspImages(string name) => [name + ".ino.bin", name + ".ino.bootloader.bin", name + ".ino.partitions.bin"];
 

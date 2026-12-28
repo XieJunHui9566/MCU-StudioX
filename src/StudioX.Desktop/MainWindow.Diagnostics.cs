@@ -35,7 +35,7 @@ public partial class MainWindow
     private async Task PublishBuildDiagnosticsAsync(string directory, string log, long revision, CancellationToken token,
         IReadOnlyDictionary<string, string>? expectedHashes = null, string origin = "构建")
     {
-        var parsed = await Task.Run(() => BuildDiagnostics.Parse(directory, log), token);
+        var parsed = await Task.Run(() => BuildDiagnostics.Parse(directory, log, token), token);
         foreach (var group in parsed.GroupBy(item => item.RelativePath, StringComparer.OrdinalIgnoreCase))
         {
             if (revision != diagnosticRevision || !string.Equals(projectDirectory, directory, StringComparison.OrdinalIgnoreCase))
@@ -71,13 +71,13 @@ public partial class MainWindow
     }
     private void RefreshDiagnosticMarkers()
     {
-        var current = CurrentProblems();
-        if (!problemRows.SequenceEqual(current))
+        var batches = services.Intelligence.GetDiagnostics();
+        var current = CurrentProblems(batches);
+        if (current != problemRows && !problemRows.SequenceEqual(current))
         {
             problemRows = current;
             ProblemsGrid.ItemsSource = current;
         }
-        var batches = services.Intelligence.GetDiagnostics();
         var state = projectDirectory is not null && currentProjectManifest?.Kind != StudioX.Engine.ProjectKind.MicroPython
             ? services.Debugger.IsActive || diagnosticsPausedForDebug ? " · 实时分析已暂停"
             : !services.Intelligence.IsReady ? " · 实时分析未就绪"
@@ -94,9 +94,7 @@ public partial class MainWindow
                 : verilogDiagnosticStatus.Length > 0 ? " · " + verilogDiagnosticStatus : "";
         }
         ProblemsTab.Header = $"问题 ({current.Length})" + state;
-        diagnosticRenderer?.Set(!services.Debugger.IsActive && !diagnosticsPausedForDebug && activeEditor is { } editor ? current.Where(r => r.File.Equals(editor.Source.RelativePath, StringComparison.OrdinalIgnoreCase))
-            .Select(r => r.Offset is { } offset ? new EditorDiagnostic(r.Diagnostic, offset, Math.Min(r.Length, Math.Max(0, editor.Buffer.TextLength - offset))) : EditorDiagnosticRenderer.Locate(editor.Buffer, r.Diagnostic))
-            .OfType<EditorDiagnostic>().ToArray() : []);
+        diagnosticRenderer?.Set(services.Debugger.IsActive || diagnosticsPausedForDebug ? null : activeEditor, problemRows);
         RefreshInactiveCode();
     }
     private void RefreshInactiveCode()

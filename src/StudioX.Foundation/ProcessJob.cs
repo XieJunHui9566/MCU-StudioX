@@ -5,11 +5,13 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
-/// <summary>为明确请求的 Windows 构建建立内核进程组；不能仅等待根进程退出就清理固件。</summary>
-internal sealed class ProcessJob : IDisposable
+/// <summary>为 Windows 工具建立内核进程组，避免根进程退出后仍有工具写入。</summary>
+public sealed class ProcessJob : IDisposable
 {
     private readonly SafeFileHandle handle;
-    internal ProcessJob()
+    internal SafeFileHandle Handle => handle;
+
+    public ProcessJob()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -33,11 +35,11 @@ internal sealed class ProcessJob : IDisposable
         if (!AssignProcessToJobObject(handle, process.Handle))
         {
             var error = Marshal.GetLastWin32Error();
+            // 快速完成的版本探测可能已在分配进程组前正常退出。
             if (!process.HasExited)
             {
-                process.Kill(entireProcessTree: true);
+                throw new Win32Exception(error);
             }
-            throw new Win32Exception(error);
         }
     }
     internal async Task StopAsync()

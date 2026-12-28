@@ -38,7 +38,10 @@ internal sealed class AiApprovalPresenter(
         {
             StudioXMcpPermission.CustomMcp => "自定义 MCP 服务",
             StudioXMcpPermission.ExternalRead => "读取外部示例目录",
+            StudioXMcpPermission.IpLibraryRead => "读取个人软 IP 库",
+            StudioXMcpPermission.IpLibraryWrite => "收录到个人软 IP 库",
             StudioXMcpPermission.FileWrite => "修改工程文件",
+            StudioXMcpPermission.CheckpointRestore => "恢复工程文件检查点",
             StudioXMcpPermission.Build => "编译或配置工程",
             StudioXMcpPermission.FirmwareDownload => "烧录固件",
             StudioXMcpPermission.GitWrite => "Git 本地操作",
@@ -50,9 +53,11 @@ internal sealed class AiApprovalPresenter(
             StudioXMcpPermission.PlotConnect => "开始串口绘图",
             _ => "执行工程工具"
         };
-        var detailsTooLong = request.Summary.Length > 1_600 ||
+        // 画布可能同时调整多个核。滚动区保留完整增量及各包指纹，核对前不可截断。
+        var summaryLimit = request is { Tool: "ag32_interconnect_apply", Permission: StudioXMcpPermission.FileWrite } ? 40_960 : 1_600;
+        var detailsTooLong = request.Summary.Length > summaryLimit ||
             request.Project.Length > 350 || request.Tool.Length > 100;
-        var summary = BoundAiApprovalText(request.Summary, 1_600);
+        var summary = BoundAiApprovalText(request.Summary, summaryLimit);
         var card = new Border
         {
             CornerRadius = new CornerRadius(10),
@@ -113,13 +118,7 @@ internal sealed class AiApprovalPresenter(
         AutomationProperties.SetName(allow, externalRead
             ? $"允许本 MCP 会话通过 {request.Tool} 读取所列外部目录"
             : $"仅允许本次 {request.Tool} 操作");
-        allow.Click += (_, _) =>
-        {
-            if (!token.IsCancellationRequested && isCurrentProject(request.Project, generation))
-            {
-                choice.TrySetResult(true);
-            }
-        };
+        allow.Click += (_, _) => choice.TrySetResult(!detailsTooLong);
         actions.Children.Add(allow);
         body.Children.Add(actions);
         card.Child = body;
@@ -133,7 +132,8 @@ internal sealed class AiApprovalPresenter(
         using var cancellation = token.Register(static state =>
             ((TaskCompletionSource<bool>)state!).TrySetResult(false), choice);
         var requestedAllow = await choice.Task;
-        var approved = requestedAllow && !token.IsCancellationRequested && isCurrentProject(request.Project, generation);
+        var approved = requestedAllow && !isClosing() && !token.IsCancellationRequested &&
+            isCurrentProject(request.Project, generation);
         var outcomeText = isClosing() ? "已拒绝 · 窗口正在关闭" :
             !isCurrentProject(request.Project, generation)
                 ? "已拒绝 · 工程已切换" :

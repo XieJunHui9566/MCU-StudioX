@@ -6,6 +6,10 @@ using StudioX.Foundation;
 
 public sealed class ToolInventoryService(ToolsetCatalog catalog)
 {
+    // 展示字段可能位于 sha256 之后。流式读取整份 JSON，跳过逐文件索引，不创建可用于执行的工具清单。
+    private sealed record InventoryMetadata(string Id, string Version, string CompilerId, string? DisplayName,
+        Dictionary<string, string>? ComponentVersions);
+
     // 启动和列表刷新只读清单；校验只能来自明确的工程需求或所选组件操作。
     public Task<string> DescribeAsync(CancellationToken token = default) => Task.Run(async () =>
     {
@@ -15,7 +19,7 @@ public sealed class ToolInventoryService(ToolsetCatalog catalog)
             token.ThrowIfCancellationRequested();
             try
             {
-                var manifest = await JsonStore.ReadAsync<ToolsetManifest>(path, token);
+                var manifest = await JsonStore.ReadAsync<InventoryMetadata>(path, token).ConfigureAwait(false);
                 text.AppendLine($"{manifest.DisplayName ?? manifest.Id}  ·  {manifest.Id} / {manifest.Version}");
                 if (manifest.ComponentVersions is not null)
                 {
@@ -66,9 +70,7 @@ public sealed class ToolInventoryService(ToolsetCatalog catalog)
                     {
                         continue;
                     }
-                    var arguments = role == "gdb" ? new[] { "--nx", "--nh", "--version" } : ["--version"];
-                    var result = await new ProcessRunner().RunAsync(new(resolved.Tool(role), arguments, resolved.RootDirectory, TimeSpan.FromSeconds(20),
-                        ToolsetEnvironment.Create(resolved), RemoveEnvironment: ToolsetEnvironment.AmbientVariables), token);
+                    var result = await ToolVersionProbe.RunAsync(resolved, role, TimeSpan.FromSeconds(20), token);
                     if (!result.Success)
                     {
                         throw new StudioXException("TOOL_EXECUTE", $"{need.Id} / {need.Version} · {role} 无法启动：\n{result.StandardOutput}\n{result.StandardError}");

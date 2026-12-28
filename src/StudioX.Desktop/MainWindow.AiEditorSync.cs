@@ -20,6 +20,8 @@ public partial class MainWindow
         SourceEditor.ScrollToHorizontalOffset(session.HorizontalOffset);
         RefreshActiveEditorMetadata();
         UpdateEditorPosition();
+        // 应用磁盘快照时暂时解绑了文档修改事件，主动安排新版本分析。
+        RestartDiagnosticDebounce();
         RefreshDiagnosticMarkers();
         RefreshDebugMarkers();
         QueueOutlineRefresh(clear: true);
@@ -28,8 +30,13 @@ public partial class MainWindow
     /// <summary>工具写入成功就更新编辑器；后续模型请求失败或取消也不撤回已落盘的改动。</summary>
     private void OnAiToolCompletedForEditor(AiAgentProgress progress)
     {
+        if (progress.ToolName == "project_checkpoint_restore" && progress.Text != null && projectDirectory is { } directory)
+        {
+            aiEditorSyncTask = RefreshAg32AfterAiUpdateAsync(aiEditorSyncTask, directory, aiProjectGeneration, true, progress.Text);
+            return;
+        }
         if (progress.ToolName is not ("project_edit_file" or "project_patch_file" or
-            "project_create_file" or "project_create_directory" or "external_project_copy" or "ag32_pin_mapping_enable" or "ag32_pin_plan_apply") ||
+            "project_create_file" or "project_create_directory" or "external_project_copy" or "ag32_pin_mapping_enable" or "ag32_pin_plan_apply" or "ag32_interconnect_apply" or "ag32_ip_publish") ||
             string.IsNullOrWhiteSpace(progress.Text) || projectDirectory is not { } project)
         {
             return;
@@ -38,17 +45,40 @@ public partial class MainWindow
         var generation = aiProjectGeneration;
         var path = progress.Text;
         var created = progress.ToolName is "project_create_file" or "ag32_pin_mapping_enable";
-        var directoryCreated = progress.ToolName == "project_create_directory";
+        var directoryCreated = progress.ToolName is "project_create_directory" or "ag32_ip_publish";
         var copied = progress.ToolName == "external_project_copy";
-        aiEditorSyncTask = SyncAiEditorAfterPreviousAsync(aiEditorSyncTask, project, generation,
-            path, created, directoryCreated, copied);
-        if (progress.ToolName is "ag32_pin_mapping_enable" or "ag32_pin_plan_apply")
+        var canvas = progress.ToolName == "ag32_interconnect_apply";
+        if (!canvas)
+
         {
-            aiEditorSyncTask = RefreshAg32AfterAiEnableAsync(aiEditorSyncTask, project, generation);
+            aiEditorSyncTask = SyncAiEditorAfterPreviousAsync(aiEditorSyncTask, project, generation,
+                            path, created, directoryCreated, copied);
+        }
+        if (canvas || progress.ToolName is "ag32_pin_mapping_enable" or "ag32_pin_plan_apply")
+        {
+            aiEditorSyncTask = RefreshAg32AfterAiUpdateAsync(aiEditorSyncTask, project, generation, canvas);
         }
     }
 
-    private async Task RefreshAg32AfterAiEnableAsync(Task previous, string project, int generation)
+    private void CloseRestoredAgentFiles(string id)
+    {
+        if (agentEditorSession is not { } session || projectDirectory is not { } project)
+        {
+            return;
+        }
+        // 仅关闭已确认被本次恢复移除、且仍与工具写入版本一致的标签。并发编辑保留给常规同步处理。
+        foreach (var (path, hash) in session.RemovedCheckpointFiles(id))
+        {
+            if (FindEditor(path) is { IsDirty: false, DiskConflict: null } document &&
+                document.Source.DiskHash == hash && !File.Exists(Path.Combine(project, path)))
+
+            {
+                RemoveEditor(document);
+            }
+        }
+    }
+
+    private async Task RefreshAg32AfterAiUpdateAsync(Task previous, string project, int generation, bool canvas, string? restoredId = null)
     {
         await previous;
         if (!IsCurrentAiEditorProject(project, generation))
@@ -57,11 +87,24 @@ public partial class MainWindow
         }
         try
         {
-            await RefreshAg32PinMappingStatusAsync(CancellationToken.None);
+            // 连连看会一起更新 VE、顶层 Verilog 和系统层。即使随后模型请求失败，也要立即同步所有打开的缓冲区。
+            if (restoredId != null)
+            {
+                CloseRestoredAgentFiles(restoredId);
+            }
+            if (canvas)
+            {
+                await ResynchronizeProjectFilesAsync();
+            }
+            if (IsCurrentAiEditorProject(project, generation) && (restoredId is null || currentProjectManifest?.PinMapping != null))
+
+            {
+                await RefreshAg32PinMappingStatusAsync(CancellationToken.None);
+            }
         }
         catch (Exception error)
         {
-            Log("AI 启用 AG32 映射后刷新状态失败：" + error);
+            Log("AI 更新 AG32 映射后刷新状态失败：" + error);
         }
     }
 

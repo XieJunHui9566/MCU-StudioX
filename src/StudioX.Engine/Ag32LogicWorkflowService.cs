@@ -101,7 +101,7 @@ public sealed class Ag32LogicWorkflowService
     private static string? FindTool(string environmentVariable, params string[] names)
     {
         var configured = Environment.GetEnvironmentVariable(environmentVariable)?.Trim().Trim('"');
-        if (!string.IsNullOrWhiteSpace(configured))
+        if (!string.IsNullOrWhiteSpace(configured) && Path.IsPathFullyQualified(configured))
         {
             if (File.Exists(configured) && names.Contains(Path.GetFileName(configured), StringComparer.OrdinalIgnoreCase))
             {
@@ -121,22 +121,6 @@ public sealed class Ag32LogicWorkflowService
                     {
                         return Path.GetFullPath(path);
                     }
-                }
-            }
-        }
-        foreach (var entry in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
-        {
-            var directory = entry.Trim().Trim('"');
-            if (directory.Length == 0)
-            {
-                continue;
-            }
-            foreach (var name in names)
-            {
-                var path = Path.Combine(directory, name);
-                if (File.Exists(path))
-                {
-                    return Path.GetFullPath(path);
                 }
             }
         }

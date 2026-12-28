@@ -1,12 +1,20 @@
 namespace StudioX.Engine;
 
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using StudioX.Foundation;
 
 public sealed partial class BuildService
 {
+    internal bool CompareAllAg32Layouts
+    {
+        get; init;
+    }
+
     private async Task<BuildReport> ExecuteNativeAsync(string root, ProjectManifest project, bool configureOnly,
-        IProgress<string>? progress, CancellationToken cancellationToken, IProgress<string>? output)
+        IProgress<string>? progress, CancellationToken cancellationToken, IProgress<string>? output,
+        Hdl.Ag32LayoutVerification? verification)
     {
         if (!configureOnly)
         {
@@ -38,20 +46,32 @@ public sealed partial class BuildService
                 await new Ag32PinMappingBuildService(catalog, ag32MappingLicenseDirectory)
                     .ValidateBuildInputsAsync(root, project, cancellationToken);
             }
-            catch (StudioXException error)
+            catch (Exception cause) when (cause is StudioXException or IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
             {
-                // 预检失败也覆盖旧日志，防止 MCP 或日志窗口仍显示上一次成功构建。
+                // 缺失或损坏的输入也必须覆盖旧日志。保留底层诊断，不把取消当成输入错误。
+                var error = cause as StudioXException ??
+                    new StudioXException("AG32_BUILD_INPUT", "读取 AG32 构建输入失败：" + cause.Message, cause);
                 var failedLog = PathBoundary.Resolve(root, ".build/studiox-build.log");
                 Directory.CreateDirectory(Path.GetDirectoryName(failedLog)!);
                 await File.WriteAllTextAsync(failedLog, "[AG32 构建前检查] " + error.Code + ": " + error.Message + Environment.NewLine,
                     CancellationToken.None);
+                if (cause is not StudioXException)
+                {
+                    throw error;
+                }
                 throw;
             }
         }
         using var components = await PrepareComponentsAsync(root, project, progress, cancellationToken);
         var tools = components.Tools.Single(t => t.Manifest.Id == project.ToolsetId);
         await new Ag32SystemGenerationService(catalog).PrepareAsync(root, project, cancellationToken);
-        var sourceStamp = await Debugging.DebugSourceStamp.ComputeAsync(root, cancellationToken);
+        var cubeMx = project.Kind == ProjectKind.CubeMx;
+        using var configuration = cubeMx ? IncrementalHash.CreateHash(HashAlgorithmName.SHA256) : null;
+        var sourceStamp = await Debugging.DebugSourceStamp.ComputeAsync(root, cancellationToken, configuration);
+        if (cubeMx)
+        {
+            await CubeMxImportService.EnsureCurrentAsync(root, project, cancellationToken);
+        }
         var settings = await ProjectBuildSettings.ReadAsync(root, cancellationToken);
         settings.ValidateFor(project);
         var sdcc = project.ToolsetId == "stc.sdcc";
@@ -73,21 +93,35 @@ public sealed partial class BuildService
             return await new EspressifBuildBackend(userDataDirectory).ExecuteAsync(root, project, tools, settings, configureOnly,
                 progress, output, cancellationToken);
         }
-        var build = Path.Combine(root, ".build");
+        using var workspace = cubeMx && CubeMxBuildWorkspace.RequiresMirror(root)
+            ? await CubeMxBuildWorkspace.CreateAsync(userDataDirectory, root, sourceStamp, progress, cancellationToken)
+            : null;
+        var executionRoot = workspace?.DirectoryPath ?? root;
+        var build = Path.Combine(executionRoot, ".build");
         Directory.CreateDirectory(build);
+        if (workspace is not null && output is not null)
+        {
+            output = workspace.MapOutput(output);
+        }
         var log = new StringBuilder();
         log.AppendLine("工程编译参数：" + settings.SummaryFor(project));
         if (sdcc)
         {
             log.AppendLine("STC 编译时钟宏：" + (stcClockHz is { } compiledHz ? $"STUDIOX_CLOCK_HZ={compiledHz}UL" : "未指定"));
         }
-        var logPath = Path.Combine(build, "studiox-build.log");
+        var logPath = Path.Combine(root, ".build", "studiox-build.log");
+        var cacheIdentityPath = Path.Combine(build, "studiox-runtime.json");
         string[] cubeExecutables = [];
         async Task<BuildReport> CompleteAsync(ProcessResult result, string[] artifacts)
         {
             if (result.Success && !configureOnly && project.Logic is not null)
             {
-                var logic = await new Hdl.Ag32NativeBuildService(catalog, ag32MappingLicenseDirectory).BuildAsync(root, progress, cancellationToken, output);
+                var native = new Hdl.Ag32NativeBuildService(catalog, ag32MappingLicenseDirectory)
+                {
+                    CompareAllLayouts = CompareAllAg32Layouts || verification != null,
+                    Verification = verification
+                };
+                var logic = await native.BuildAsync(root, progress, cancellationToken, output);
                 log.AppendLine(logic.Log);
                 if (!logic.Success)
                 {
@@ -111,14 +145,49 @@ public sealed partial class BuildService
                 }
                 artifacts = artifacts.Concat(mapping.Artifacts).ToArray();
             }
+            var published = true;
+            if (workspace is not null)
+            {
+                log = new StringBuilder(workspace.Display(log.ToString()));
+                if (result.Success)
+                {
+                    try
+                    {
+                        published = await workspace.TryPublishAsync(artifacts, sourceStamp, project, cancellationToken);
+                        artifacts = artifacts.Select(workspace.OriginalArtifact).ToArray();
+                        cubeExecutables = cubeExecutables.Select(workspace.OriginalArtifact).ToArray();
+                    }
+                    catch (Exception error)
+                    {
+                        File.Delete(cacheIdentityPath);
+                        log.AppendLine("CubeMX 构建结果发布失败：" + workspace.Display(error.ToString()));
+                        await File.WriteAllTextAsync(logPath, log.ToString(), CancellationToken.None);
+                        throw;
+                    }
+                }
+            }
+            var checkInputs = result.Success && (!configureOnly || cubeMx);
+            var unchanged = !checkInputs || published && sourceStamp == await Debugging.DebugSourceStamp.ComputeAsync(root, cancellationToken);
+            if (result.Success && cubeMx && (!unchanged || project != await ProjectService.ReadAsync(root, cancellationToken)))
+            {
+                File.Delete(cacheIdentityPath);
+                log.AppendLine("CubeMX 配置或编译期间工程输入发生变化，已撤销本次结果。请等待代码生成结束后重新编译。");
+                await File.WriteAllTextAsync(logPath, log.ToString(), cancellationToken);
+                return new(false, log.ToString(), [], logPath);
+            }
             var report = new BuildReport(result.Success, "", artifacts, logPath, result.ExitCode, result.TimedOut);
             log.AppendLine(configureOnly ? $"CMake 配置{(result.Success ? "成功" : "失败")}，退出代码：{result.ExitCode}" : report.Summary);
             await File.WriteAllTextAsync(logPath, log.ToString(), cancellationToken);
             if (result.Success && !configureOnly)
             {
+                if (verification != null && !unchanged)
+
+                {
+                    throw new StudioXException("AG32_VERIFY_STALE", "联合编译期间工程输入发生变化，请重新验证。");
+                }
                 await BuildReceipt.WriteAsync(root, project, tools.Fingerprint,
                 project.Kind == ProjectKind.CubeMx ? cubeExecutables : [Path.Combine(build, sdcc ? "firmware.hex" : "firmware.bin")], cancellationToken,
-                sourceStamp == await Debugging.DebugSourceStamp.ComputeAsync(root, cancellationToken) ? sourceStamp : null);
+                unchanged ? sourceStamp : null);
             }
             return report with
             {
@@ -128,7 +197,7 @@ public sealed partial class BuildService
         // 不使用用户 PATH 发现工具；只为编译器的子程序提供本开发环境组件和系统目录。
         var environment = ToolsetEnvironment.Create(tools);
         string CmakePath(string path) => path.Replace('\\', '/');
-        List<string> configure = ["-S", root, "-B", build, "-G", "Ninja", "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
+        List<string> configure = [.. ToolsetEnvironment.CMakeRegistryOptions, "-S", executionRoot, "-B", build, "-G", "Ninja", "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
             "-DCMAKE_MAKE_PROGRAM=" + CmakePath(tools.Tool("ninja"))];
         if (!sdcc)
         {
@@ -144,7 +213,7 @@ public sealed partial class BuildService
             {
                 configure.Add("-DCMAKE_BUILD_TYPE=" + cube.BuildType);
             }
-            configure.Add("-DCMAKE_TOOLCHAIN_FILE=" + CmakePath(PathBoundary.Resolve(root, cube.ToolchainFile)));
+            configure.Add("-DCMAKE_TOOLCHAIN_FILE=" + CmakePath(PathBoundary.Resolve(executionRoot, cube.ToolchainFile)));
             // CubeMX 开发环境组件通过隔离 PATH 选择编译器，File API 再核对其归属。
             // 重复 -D 编译器路径会因 Windows 路径大小写不同触发 CMake 清缓存，丢失交叉编译配置。
             await CMakeFileApi.QueryAsync(build, cancellationToken);
@@ -159,21 +228,34 @@ public sealed partial class BuildService
             configure.AddRange(["-DCMAKE_BUILD_TYPE=Debug", "-DCMAKE_C_COMPILER=" + CmakePath(tools.Tool("gcc")),
             "-DCMAKE_CXX_COMPILER=" + CmakePath(tools.Tool("gxx")), "-DCMAKE_ASM_COMPILER=" + CmakePath(tools.Tool("gcc"))]);
         }
-        // IDE 或工程移动之后，清除 CMake 的机器相关缓存，源码和已有固件不受影响。
-        var cacheIdentityPath = Path.Combine(build, "studiox-runtime.json");
-        var identity = new BuildCacheIdentity(root, tools.RootDirectory, tools.Fingerprint, project.CubeMx,
+        // 预设删去的缓存变量不会随普通 CMake 配置消失。只在生成配置变化时重建，普通源码编辑仍走增量编译。
+        var previous = File.Exists(cacheIdentityPath) ? await JsonStore.ReadAsync<BuildCacheIdentity>(cacheIdentityPath, cancellationToken) : null;
+        var identity = new BuildCacheIdentity(executionRoot, tools.RootDirectory, tools.Fingerprint, project.CubeMx,
             ConfigurationVersion: sdcc ? 3 : project.Kind == ProjectKind.CubeMx ? 1 : 0, BuildSettings: settings,
             StcClockConfiguration: graphicalClock is { Managed: true } ? $"graphical:{graphicalClock.ConfigurationSha256}" : stcIsp is null || stcIsp.ClockMode == StcClockMode.Preserve
-                ? null : $"{stcIsp.ClockMode}:{stcIsp.ClockFrequencyHz}");
-        if (!File.Exists(cacheIdentityPath) || await JsonStore.ReadAsync<BuildCacheIdentity>(cacheIdentityPath, cancellationToken) != identity)
+                ? null : $"{stcIsp.ClockMode}:{stcIsp.ClockFrequencyHz}",
+            CubeMxConfiguration: configuration is null ? null : Convert.ToHexString(configuration.GetHashAndReset()),
+            CubeMxGenerationUtc: cubeMx ? previous?.CubeMxGenerationUtc : null);
+        var hasCache = File.Exists(Path.Combine(build, "CMakeCache.txt"));
+        if (previous != identity || cubeMx && (identity.CubeMxGenerationUtc is null || !hasCache))
         {
-            if (File.Exists(Path.Combine(build, "CMakeCache.txt")))
+            if (hasCache)
             {
                 const string message = "构建配置已变化或上次配置未完成，正在重建 CMake 缓存…";
                 progress?.Report(message);
                 log.AppendLine(message);
             }
             configure.Add("--fresh");
+            if (cubeMx)
+            {
+                // --fresh 不清理子目录的 HAL 对象。丢弃 Ninja 依赖缓存可让它重新编译保留旧日期的库文件，
+                // 不执行会连带删除用户自定义输出的 clean 目标。
+                File.Delete(PathBoundary.Resolve(executionRoot, ".build/.ninja_deps"));
+                identity = identity with
+                {
+                    CubeMxGenerationUtc = DateTime.UtcNow
+                };
+            }
         }
         foreach (var role in new[] { "ar", "ranlib" })
         {
@@ -182,10 +264,10 @@ public sealed partial class BuildService
                 configure.Add("-DCMAKE_" + role.ToUpperInvariant() + "=" + CmakePath(tools.Tool(role)));
             }
         }
-        if (settings.HasOverrides || stcClockHz is not null)
+        if (settings.HasOverrides || stcClockHz is not null || workspace is not null)
         {
             configure.AddRange(["-C", await settings.PrepareCMakeAsync(build, project, cancellationToken, stcClockHz,
-                graphicalClock is { Managed: true } ? graphicalClock.SystemDivider : null)]);
+                graphicalClock is { Managed: true } ? graphicalClock.SystemDivider : null, mapDebugPaths: workspace is not null)]);
         }
         ProcessResult? buildResult = null;
         foreach (var (phase, arguments) in new[] { ("配置 CMake", configure.ToArray()), ("编译固件", new[] { "--build", build, "--parallel", Math.Clamp(System.Environment.ProcessorCount / 2, 1, 8).ToString() }) })
@@ -196,8 +278,11 @@ public sealed partial class BuildService
             {
                 File.Delete(cacheIdentityPath);
             }
-            var result = await new ProcessRunner().RunAsync(new ProcessRequest(tools.Tool("cmake"), arguments, root, TimeSpan.FromMinutes(5), environment,
-                RemoveEnvironment: ToolsetEnvironment.AmbientVariables, Output: output), cancellationToken);
+            var result = await new ProcessRunner().RunAsync(new ProcessRequest(tools.Tool("cmake"), arguments, executionRoot, TimeSpan.FromMinutes(5), environment,
+                RemoveEnvironment: ToolsetEnvironment.AmbientVariables, Output: output)
+            {
+                WriteDirectories = [build]
+            }, cancellationToken);
             log.AppendLine($"[{phase}] exit={result.ExitCode}, timeout={result.TimedOut}, truncated={result.OutputTruncated}");
             log.AppendLine(result.StandardOutput).AppendLine(result.StandardError);
             if (!result.Success)
@@ -218,16 +303,17 @@ public sealed partial class BuildService
                     {
                         await SdccBuildOptions.VerifyCommandsAsync(build, settings, stcRam!, tools, environment, cancellationToken);
                     }
+                    if (cubeMx)
+                    {
+                        cubeExecutables = await CMakeFileApi.ExecutablesAsync(build, tools, cancellationToken,
+                            Stm32DownloadCatalog.FindProfile(project.DeviceId));
+                    }
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     log.AppendLine(ex.Message);
                     await File.WriteAllTextAsync(logPath, log.ToString(), cancellationToken);
                     throw;
-                }
-                if (project.Kind == ProjectKind.CubeMx)
-                {
-                    cubeExecutables = await CMakeFileApi.ExecutablesAsync(build, tools, cancellationToken);
                 }
                 await JsonStore.WriteAsync(cacheIdentityPath, identity, cancellationToken);
                 if (configureOnly)
@@ -236,14 +322,22 @@ public sealed partial class BuildService
                 }
             }
         }
-        if (project.Kind == ProjectKind.CubeMx)
+        if (cubeMx)
         {
+            // --fresh 不删除目标目录中的旧 ELF 或自定义 POST_BUILD 输出。保留其文件，但不将旧配置的映像交给下载器。
+            bool Current(string path) => File.Exists(path) && File.GetLastWriteTimeUtc(path) >= identity.CubeMxGenerationUtc;
+            // Win32 版 Binutils 的命令行使用本机代码页。只传构建目录内的相对路径，
+            // 也不让以 - 或 @ 开头的目标名被当成选项或响应文件。
+            string Relative(string path) => "./" + Path.GetRelativePath(build, path).Replace('\\', '/');
             var importedArtifacts = new List<string>();
             foreach (var elf in cubeExecutables)
             {
-                if (!File.Exists(elf))
+                if (!Current(elf))
                 {
-                    throw new StudioXException("BUILD_ARTIFACT", "工具报告成功，但固件文件缺失：" + elf);
+                    var error = new StudioXException("BUILD_ARTIFACT", "当前 CubeMX 配置未生成固件，请检查 CMake 默认构建目标：" + elf);
+                    log.AppendLine(error.Message);
+                    await File.WriteAllTextAsync(logPath, log.ToString(), cancellationToken);
+                    throw error;
                 }
                 importedArtifacts.Add(elf);
                 foreach (var (format, extension) in new[] { ("binary", ".bin"), ("ihex", ".hex") })
@@ -254,15 +348,18 @@ public sealed partial class BuildService
                         throw new StudioXException("BUILD_ARTIFACT", "固件目标扩展名与转换产物冲突。");
                     }
                     // 用户的 POST_BUILD 可能对映像做填充或签名，已有输出必须保留。
-                    if (File.Exists(artifact))
+                    if (Current(artifact))
                     {
                         importedArtifacts.Add(artifact);
                         continue;
                     }
                     artifact = PathBoundary.Resolve(build, "studiox-artifacts/" + Path.GetRelativePath(build, artifact).Replace('\\', '/'));
                     Directory.CreateDirectory(Path.GetDirectoryName(artifact)!);
-                    var conversion = await new ProcessRunner().RunAsync(new(tools.Tool("objcopy"), ["-O", format, elf, artifact], root,
-                        TimeSpan.FromSeconds(30), environment, RemoveEnvironment: ToolsetEnvironment.AmbientVariables, Output: output), cancellationToken);
+                    var conversion = await new ProcessRunner().RunAsync(new(tools.Tool("objcopy"), ["-O", format, Relative(elf), Relative(artifact)], build,
+                        TimeSpan.FromSeconds(30), environment, RemoveEnvironment: ToolsetEnvironment.AmbientVariables, Output: output)
+                    {
+                        WriteDirectories = [build]
+                    }, cancellationToken);
                     log.AppendLine("[转换固件] " + artifact).AppendLine(conversion.StandardOutput).AppendLine(conversion.StandardError);
                     if (!conversion.Success)
                     {
@@ -271,13 +368,16 @@ public sealed partial class BuildService
                     importedArtifacts.Add(artifact);
                 }
                 var map = Path.ChangeExtension(elf, ".map");
-                if (File.Exists(map))
+                if (Current(map))
                 {
                     importedArtifacts.Add(map);
                 }
             }
-            var importedSize = await new ProcessRunner().RunAsync(new(tools.Tool("size"), cubeExecutables, root,
-                TimeSpan.FromSeconds(20), environment, RemoveEnvironment: ToolsetEnvironment.AmbientVariables, Output: output), cancellationToken);
+            var importedSize = await new ProcessRunner().RunAsync(new(tools.Tool("size"), cubeExecutables.Select(Relative).ToArray(), build,
+                TimeSpan.FromSeconds(20), environment, RemoveEnvironment: ToolsetEnvironment.AmbientVariables, Output: output)
+            {
+                WriteDirectories = []
+            }, cancellationToken);
             log.AppendLine("[固件大小]").AppendLine(importedSize.StandardOutput).AppendLine(importedSize.StandardError);
             return await CompleteAsync(importedSize, importedArtifacts.ToArray());
         }
@@ -303,7 +403,10 @@ public sealed partial class BuildService
             throw new StudioXException("BUILD_ARTIFACT", "工具报告成功，但部分固件文件缺失。");
         }
         var size = await new ProcessRunner().RunAsync(new ProcessRequest(tools.Tool("size"), [artifacts[0]], root, TimeSpan.FromSeconds(20), environment,
-            RemoveEnvironment: ToolsetEnvironment.AmbientVariables, Output: output), cancellationToken);
+            RemoveEnvironment: ToolsetEnvironment.AmbientVariables, Output: output)
+        {
+            WriteDirectories = []
+        }, cancellationToken);
         log.AppendLine("[固件大小]").AppendLine(size.StandardOutput).AppendLine(size.StandardError);
         return await CompleteAsync(size, artifacts);
     }

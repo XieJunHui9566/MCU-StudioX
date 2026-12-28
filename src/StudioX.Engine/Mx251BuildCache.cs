@@ -13,7 +13,7 @@ internal static class Mx251BuildCache
     private static readonly ConcurrentDictionary<string, Entry> entries = new(StringComparer.OrdinalIgnoreCase);
 
     internal static async Task<string> InputsAsync(string root, ProjectManifest project, string sourceStamp,
-        ResolvedToolset tools, ResolvedToolset buildTools, CancellationToken token)
+        ResolvedToolset tools, ResolvedToolset buildTools, IReadOnlyDictionary<string, string> environment, CancellationToken token)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         void Text(string value) => hash.AppendData(Encoding.UTF8.GetBytes(value + "\0"));
@@ -48,11 +48,15 @@ internal static class Mx251BuildCache
             await using var stream = File.OpenRead(path);
             hash.AppendData(await SHA256.HashDataAsync(stream, token));
         }
-        // 自定义 CMake/工具读取的宿主环境发生变化时，不沿用上次输出。
-        foreach (var key in Environment.GetEnvironmentVariables().Keys.Cast<string>().Order(StringComparer.Ordinal))
+        // 只绑定实际传给工具的稳定配置。运行租约与临时目录仅管理本次执行的生命周期。
+        foreach (var (key, value) in environment.OrderBy(pair => pair.Key, StringComparer.Ordinal))
         {
+            if (key == Mx251OutputLease.EnvironmentKey || key == Mx251VerifiedTools.EnvironmentKey)
+            {
+                continue;
+            }
             Text(key);
-            Text(Environment.GetEnvironmentVariable(key) ?? "");
+            Text(value);
         }
         return Convert.ToHexString(hash.GetHashAndReset());
     }

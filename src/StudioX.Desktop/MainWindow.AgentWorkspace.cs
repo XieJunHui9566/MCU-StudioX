@@ -14,7 +14,7 @@ public partial class MainWindow
     private TabItem? agentChangesTab;
     private AgentAccessMode agentAccessMode;
     private bool changingAgentAccess;
-    private string? agentAccessProject;
+    private string? agentAccessBinding;
     private Task agentAccessSaveTask = Task.CompletedTask;
     private int agentAccessChoice;
     private AgentAccessService AgentAccess => new(services.DataDirectory);
@@ -22,14 +22,19 @@ public partial class MainWindow
     private async Task LoadAgentAccessAsync(string project, int generation)
     {
         agentAccessMode = AgentAccessMode.Review;
-        agentAccessProject = null;
+        agentAccessBinding = null;
         var choice = agentAccessChoice;
+        var binding = AgentAccessService.ProjectBinding(project);
         var mode = await AgentAccess.LoadAsync(project);
         if (!IsCurrentAiEditorProject(project, generation) || choice != agentAccessChoice)
         {
             return;
         }
-        agentAccessProject = project;
+        agentAccessBinding = binding;
+        if (binding == null || binding != AgentAccessService.ProjectBinding(project))
+        {
+            mode = AgentAccessMode.Review;
+        }
         agentAccessMode = mode;
         changingAgentAccess = true;
         AgentAccessPicker.SelectedIndex = (int)mode;
@@ -45,9 +50,13 @@ public partial class MainWindow
         var generation = aiProjectGeneration;
         var mode = (AgentAccessMode)AgentAccessPicker.SelectedIndex;
         var choice = ++agentAccessChoice;
-        var previous = agentAccessMode;
-        agentAccessMode = mode;
-        agentAccessProject = project;
+        var binding = AgentAccessService.ProjectBinding(project);
+        agentAccessBinding = binding;
+        if (mode < agentAccessMode || binding == null)
+        {
+            agentEditorSession?.RevokeExternalAccess();
+        }
+        agentAccessMode = binding == null ? AgentAccessMode.Review : mode;
         UpdateAgentAccessHint();
         try
         {
@@ -62,7 +71,11 @@ public partial class MainWindow
                 catch
                 { /* 前一次失败已显示，后一次选择仍可重试保存。 */
                 }
-                await AgentAccess.SaveAsync(project, mode);
+                if (binding == null)
+                {
+                    throw new StudioXException("AGENT_PROJECT_CHANGED", "无法确认工程目录身份。");
+                }
+                await AgentAccess.SaveAsync(project, mode, expectedBinding: binding);
             }
             agentAccessSaveTask = SaveChoiceAsync();
             await agentAccessSaveTask;
@@ -72,19 +85,20 @@ public partial class MainWindow
             Log(ex.ToString());
             if (choice == agentAccessChoice && IsCurrentAiEditorProject(project, generation))
             {
-                agentAccessMode = previous;
+                agentEditorSession?.RevokeExternalAccess();
+                agentAccessMode = AgentAccessMode.Review;
                 changingAgentAccess = true;
-                AgentAccessPicker.SelectedIndex = (int)previous;
+                AgentAccessPicker.SelectedIndex = (int)AgentAccessMode.Review;
                 changingAgentAccess = false;
                 UpdateAgentAccessHint();
-                AiStatus.Text = "保存授权模式失败：" + ex.Message;
+                AiStatus.Text = "本次会话已改为逐次确认。保存失败，重开工程前请核对授权设置。" + ex.Message;
             }
         }
     }
     private void UpdateAgentAccessHint() => AgentAccessHint.Text = agentAccessMode switch
     {
-        AgentAccessMode.FullAuthorization => "工程内编辑、保存、构建和本地 Git 自动执行；设备、外部目录和远端操作仍询问。",
-        AgentAccessMode.FullAccess => "现有全部 Agent 工具自动批准，含设备、外部目录和 Git 远端；仍检查目标、路径和文件冲突。",
+        AgentAccessMode.FullAuthorization => "自动执行工程编辑、构建和本地 Git。保存用户草稿、恢复检查点及外部操作仍询问。",
+        AgentAccessMode.FullAccess => "含设备、外部目录及 Git 远端。保存用户草稿和恢复检查点仍询问。",
         _ => "修改和有副作用的操作逐次确认；可在 AI 修改页勾选修改块。"
     };
     private AgentEditorSession CreateAgentEditorSession(string project, int generation, IStudioXMcpAuthorizer authorizer)
@@ -182,13 +196,15 @@ public partial class MainWindow
                 QueueEditorCheckpoint();
             }).Task.Unwrap());
         var session = new AgentEditorSession(services, project, access, authorizer);
-        session.Changed += () => Dispatcher.BeginInvoke(() =>
+        void Refresh() => Dispatcher.BeginInvoke(() =>
         {
             if (agentEditorSession == session && IsCurrentAiEditorProject(project, generation))
             {
                 agentChangesView?.Refresh(session);
             }
         });
+        session.Changed += Refresh;
+        session.CheckpointsChanged += Refresh;
         return session;
     }
     private void ShowAgentChanges(AgentEditPlan? plan = null)
@@ -217,6 +233,31 @@ public partial class MainWindow
                         await session.UndoAsync(id, token);
                     }
                 }),
+                RestoreRequested = id => RunAsync(async token =>
+                {
+                    if (agentEditorSession is not { } session || aiCancellation != null)
+                    {
+                        return;
+                    }
+                    if (HasUnsavedAiProjectChanges())
+
+                    {
+                        throw new StudioXException("MCP_UNSAVED_FILES", "请先处理未保存的编辑和图形配置。");
+                    }
+                    await session.RestoreCheckpointAsync(id, token);
+                    if (agentEditorSession != session)
+                    {
+                        return;
+                    }
+                    CloseRestoredAgentFiles(id);
+                    await ResynchronizeProjectFilesAsync(token);
+                    if (agentEditorSession == session && currentProjectManifest?.PinMapping != null)
+
+                    {
+                        await RefreshAg32PinMappingStatusAsync(token);
+                    }
+                    Status.Text = "已恢复检查点，请重新编译验证。";
+                }),
                 UndoTaskRequested = id => RunAsync(async token =>
                 {
                     if (agentEditorSession is { } session)
@@ -237,7 +278,7 @@ public partial class MainWindow
     {
         agentEditorSession = null;
         agentAccessMode = AgentAccessMode.Review;
-        agentAccessProject = null;
+        agentAccessBinding = null;
         changingAgentAccess = true;
         AgentAccessPicker.SelectedIndex = 0;
         changingAgentAccess = false;

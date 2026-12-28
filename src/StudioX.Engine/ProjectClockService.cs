@@ -1,7 +1,6 @@
 namespace StudioX.Engine;
 
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using StudioX.Foundation;
@@ -101,8 +100,7 @@ public sealed class ProjectClockService
                 throw Invalid("器件包索引容量异常。");
             }
             var index = await JsonStore.ReadAsync<Dictionary<string, string>>(indexPath, token);
-            var indexIdentity = string.Join('\n', index.OrderBy(item => item.Key, StringComparer.Ordinal).Select(item => $"{item.Key}\t{item.Value.ToLowerInvariant()}"));
-            if (Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(indexIdentity))) != project.PackContentHash ||
+            if (PackContentHash.Calculate(index, token) != project.PackContentHash ||
                 origin["templateFile"]!.GetValue<string>() != templateFile || !index.TryGetValue(templateFile, out var indexedTemplate) ||
                 indexedTemplate != origin["templateSha256"]!.GetValue<string>() ||
                 Convert.ToHexStringLower(SHA256.HashData(templateBytes)) != origin["templateSha256"]!.GetValue<string>() ||

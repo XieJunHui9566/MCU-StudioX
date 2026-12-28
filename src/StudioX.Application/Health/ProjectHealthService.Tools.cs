@@ -91,13 +91,7 @@ public sealed partial class ProjectHealthService
                 {
                     token.ThrowIfCancellationRequested();
                     progress?.Report("启动检查：" + role + "…");
-                    var environment = ToolsetEnvironment.Create(resolved);
-                    if (role == "python" && manifest.ResourceDirectories?.ContainsKey("python-env") == true)
-                    {
-                        environment["PYTHONHOME"] = resolved.ResourceDirectory("python-env");
-                    }
-                    var result = await new ProcessRunner().RunAsync(new(resolved.Tool(role), ["--version"], root, TimeSpan.FromSeconds(15),
-                        environment, RemoveEnvironment: ToolsetEnvironment.AmbientVariables), token);
+                    var result = await ToolVersionProbe.RunAsync(resolved, role, TimeSpan.FromSeconds(15), token);
                     var raw = result.StandardOutput + result.StandardError;
                     checks.Add(new(result.Success ? "HEALTH_TOOL_START" : "TOOL_EXECUTE", "启动：" + role, result.Success ? HealthState.Passed : HealthState.Error,
                         result.Success ? "--version 启动成功。" : $"启动失败：exit={result.ExitCode}, timeout={result.TimedOut}, truncated={result.OutputTruncated}。",

@@ -22,8 +22,14 @@ public static class EspressifPathIdentity
         {
             return full;
         }
-        var buffer = new StringBuilder(32768);
+        // 分析一个 SDK 可能解析数万个路径。普通路径用小缓冲区，短文件名展开或联接后的长路径仍按系统返回值重试。
+        var buffer = new StringBuilder(Math.Clamp(full.Length + 8, 260, 32768));
         var count = GetFinalPathNameByHandle(handle, buffer, (uint)buffer.Capacity, 0);
+        if (count >= buffer.Capacity && count <= 32768)
+        {
+            buffer = new StringBuilder((int)count);
+            count = GetFinalPathNameByHandle(handle, buffer, (uint)buffer.Capacity, 0);
+        }
         if (count == 0 || count >= buffer.Capacity)
         {
             return full;

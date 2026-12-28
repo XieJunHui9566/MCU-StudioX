@@ -56,6 +56,13 @@
         Click="Fit_Click"
         Margin="0,0,8,0" />
       <Button
+        x:Name="FocusButton"
+        Content="查看局部"
+        IsEnabled="False"
+        Click="Focus_Click"
+        Margin="0,0,8,0"
+        ToolTip="选择元件或信号端点后，单独查看该元件与直接相连的上下游。点击返回恢复原图" />
+      <Button
         x:Name="ExportButton"
         Content="导出 SVG"
         Click="Export_Click"
@@ -89,6 +96,12 @@
             AcceptsReturn="True"
             Height="85"
             VerticalScrollBarVisibility="Auto" />
+          <Button
+            Content="采用联合构建输入"
+            Click="UseDesign_Click"
+            Margin="0,6,0,0"
+            HorizontalAlignment="Left"
+            ToolTip="将已保存的联合构建源文件、包含目录、宏和顶层填入本页，生成时保存预览配置" />
         </StackPanel>
         <StackPanel
           Grid.Column="1"
@@ -112,6 +125,12 @@
             Margin="0,6,0,0" />
           <TextBox
             x:Name="Defines" />
+          <CheckBox
+            x:Name="PreserveLogic"
+            Content="保留优化前逻辑"
+            Margin="0,6,0,0"
+            ToolTip="在进程转换后查看 RTL，跳过可选逻辑优化和未使用单元清理，图可能变大"
+            Foreground="{DynamicResource Text}" />
           <CheckBox
             x:Name="Flatten"
             Content="展开子模块"

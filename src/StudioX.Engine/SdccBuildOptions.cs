@@ -77,7 +77,10 @@ internal static class SdccBuildOptions
         // Ninja 展开的是最终规则，覆盖自定义链接模板、全局 flags 与目标 link options。
         // 仅看 compile_commands 不能证明链接时选中了相同模型的 SDCC 运行库。
         var result = await new ProcessRunner().RunAsync(new(tools.Tool("ninja"), ["-C", build, "-t", "commands", "firmware.ihx"],
-            build, TimeSpan.FromSeconds(30), environment, RemoveEnvironment: ToolsetEnvironment.AmbientVariables), token);
+            build, TimeSpan.FromSeconds(30), environment, RemoveEnvironment: ToolsetEnvironment.AmbientVariables)
+        {
+            WriteDirectories = []
+        }, token);
         await File.WriteAllTextAsync(Path.Combine(build, "studiox-sdcc-commands.txt"), result.StandardOutput + result.StandardError, token);
         if (!result.Success || result.OutputTruncated)
         {

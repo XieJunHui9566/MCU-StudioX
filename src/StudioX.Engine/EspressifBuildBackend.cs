@@ -11,7 +11,8 @@ internal sealed class EspressifBuildBackend(string? dataDirectory = null)
         ProjectBuildSettings settings, bool configureOnly, IProgress<string>? progress, IProgress<string>? output,
         CancellationToken token)
     {
-        if (OperatingSystem.IsWindows() && root.Any(c => c > 127 || char.IsWhiteSpace(c)))
+        // IDF 会在源码树生成 sdkconfig、组件锁和依赖。在 Windows 始终使用私有快照，只回传既有白名单中的文件。
+        if (OperatingSystem.IsWindows())
         {
             return await EspressifProjectWorkspace.ExecuteAsync(dataDirectory ?? Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MCUStudioX"), root, project, tools, settings, configureOnly,
@@ -58,6 +59,10 @@ internal sealed class EspressifBuildBackend(string? dataDirectory = null)
             var configure = new List<string> { frontend, "-C", nativeRoot, "-B", nativeBuild, "-G", "Ninja", "-D", "IDF_TARGET=" + sdk.Target,
                 "-D", "CMAKE_EXPORT_COMPILE_COMMANDS=ON", "-D", "CMAKE_MAKE_PROGRAM=" + CmakePath(EspressifNativePath.For(tools.Tool("ninja"))),
                 "-D", "PYTHON=" + CmakePath(python) };
+            foreach (var option in ToolsetEnvironment.CMakeRegistryOptions)
+            {
+                configure.AddRange(["-D", option[2..]]);
+            }
             configure.AddRange(await EspressifNativeTools.PrepareAsync(build, tools, sdk, token));
             if (module.Settings.HasOverrides)
             {
@@ -188,7 +193,10 @@ internal sealed class EspressifBuildBackend(string? dataDirectory = null)
             log.AppendLine("[" + phase + "]");
         }
         var result = await new ProcessRunner().RunAsync(new(python, arguments, root, TimeSpan.FromMinutes(20),
-            environment, RemoveEnvironment: ToolsetEnvironment.AmbientVariables, Output: output), token);
+            environment, RemoveEnvironment: ToolsetEnvironment.AmbientVariables, Output: output)
+        {
+            WriteDirectories = [root]
+        }, token);
         lock (logGate)
         {
             log.AppendLine($"[{phase}] exit={result.ExitCode}, timeout={result.TimedOut}, truncated={result.OutputTruncated}");

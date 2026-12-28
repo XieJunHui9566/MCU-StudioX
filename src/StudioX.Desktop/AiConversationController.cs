@@ -6,6 +6,7 @@ using StudioX.Application;
 internal sealed class AiConversationController(AiConversationStore store)
 {
     private readonly Dictionary<string, string> drafts = new(StringComparer.Ordinal);
+    private readonly HashSet<string> failedSaves = new(StringComparer.Ordinal);
 
     public string? Project
     {
@@ -21,10 +22,8 @@ internal sealed class AiConversationController(AiConversationStore store)
         get; private set;
     }
     public IReadOnlyList<AiAgentTurn> History => Active?.Turns ?? [];
-    public bool SaveFailed
-    {
-        get; private set;
-    }
+    public bool SaveFailed => Active is { } active && failedSaves.Contains(active.Id);
+    public bool HasUnboundDraft => drafts.ContainsKey(DraftKey(null));
 
     public int BindProject(string? project)
     {
@@ -32,7 +31,7 @@ internal sealed class AiConversationController(AiConversationStore store)
         Generation++;
         Conversations = [];
         Active = null;
-        SaveFailed = false;
+        failedSaves.Clear();
         drafts.Clear();
         return Generation;
     }
@@ -40,7 +39,7 @@ internal sealed class AiConversationController(AiConversationStore store)
     public bool IsCurrent(string project, int generation) =>
         generation == Generation && string.Equals(Project, project, StringComparison.OrdinalIgnoreCase);
 
-    public string Select(AiConversation? conversation, string currentDraft, bool projectChanged = false)
+    public string Select(AiConversation? conversation, string currentDraft, bool projectChanged = false, bool creating = false)
     {
         var selectedDraft = currentDraft;
         if (projectChanged)
@@ -50,12 +49,15 @@ internal sealed class AiConversationController(AiConversationStore store)
         }
         else if (Active?.Id != conversation?.Id)
         {
-            drafts[DraftKey(Active)] = currentDraft;
-            selectedDraft = drafts.GetValueOrDefault(DraftKey(conversation), "");
+            // 删除的对话不再保留输入。尚未绑定任何会话的文字在第一次新建时随新会话带走。
+            if (currentDraft.Length > 0 && (Active is null || Conversations.Any(item => item.Id == Active.Id)))
+            {
+                drafts[DraftKey(Active)] = currentDraft;
+            }
+            selectedDraft = drafts.Remove(DraftKey(creating ? null : conversation), out var draft) ? draft : "";
         }
 
         Active = conversation;
-        SaveFailed = false;
         return selectedDraft;
     }
 
@@ -71,9 +73,9 @@ internal sealed class AiConversationController(AiConversationStore store)
         return true;
     }
 
-    public async Task<AiConversation> CreateAsync(string project, int generation)
+    public async Task<AiConversation> CreateAsync(string project, int generation, CancellationToken token = default)
     {
-        var created = await store.CreateAsync(project);
+        var created = await store.CreateAsync(project, token);
         if (IsCurrent(project, generation))
         {
             Replace(created);
@@ -89,10 +91,9 @@ internal sealed class AiConversationController(AiConversationStore store)
         {
             Conversations = Conversations.Where(item => item.Id != conversation.Id).ToArray();
             drafts.Remove(DraftKey(conversation));
+            failedSaves.Remove(conversation.Id);
         }
     }
-
-    public void ForgetNewConversationDraft() => drafts.Remove(DraftKey(null));
 
     public async Task<AiConversationSaveResult> SaveReplyAsync(
         string project,
@@ -116,23 +117,25 @@ internal sealed class AiConversationController(AiConversationStore store)
         try
         {
             updated = await store.SaveAsync(project, updated);
-            if (IsCurrent(project, generation))
-            {
-                Replace(updated);
-            }
         }
         catch (Exception error)
         {
             // 持久化失败仍保留完整本轮答复供复制，同时阻止继续发送使未保存历史被覆盖。
             saveError = error;
-            if (IsCurrent(project, generation))
-            {
-                SaveFailed = true;
-            }
         }
 
         if (IsCurrent(project, generation))
         {
+            // 历史列表也应包含保存失败的内存答复。切换会话不得用旧磁盘版本解除这条会话的保护。
+            if (saveError is null)
+            {
+                failedSaves.Remove(updated.Id);
+            }
+            else
+            {
+                failedSaves.Add(updated.Id);
+            }
+            Replace(updated);
             Active = updated;
         }
 

@@ -1,0 +1,46 @@
+module tb_ip;
+    reg clk=0, resetn=0;
+    always #2.5 clk = ~clk;
+    localparam W={{WIDTH}};
+    reg [W-1:0] stage0_control=1;
+    reg stage0_post=0;
+    wire [W-1:0] out0, live0_result;
+    reg [W-1:0] stage1_control=2;
+    reg stage1_post=0;
+    wire [W-1:0] out1, live1_result;
+    reg [W-1:0] stage2_control=3;
+    reg stage2_post=0;
+    wire [W-1:0] out2, live2_result;
+    reg [W-1:0] stage3_control=4;
+    reg stage3_post=0;
+    wire [W-1:0] out3, live3_result;
+    reg [W-1:0] stage4_control=5;
+    reg stage4_post=0;
+    wire [W-1:0] out4, live4_result;
+    reg [W-1:0] stage5_control=6;
+    reg stage5_post=0;
+    wire [W-1:0] out5, live5_result;
+    reg [W-1:0] stage6_control=7;
+    reg stage6_post=0;
+    wire [W-1:0] out6, live6_result;
+    reg [W-1:0] stage7_control=8;
+    reg stage7_post=0;
+    wire [W-1:0] out7, live7_result;
+    sx_open_atomic_outputs #(.WIDTH(W)) dut(.*);
+    initial begin
+        repeat (5) @(negedge clk); resetn=1; repeat (6) @(negedge clk);
+        stage0_post=1; @(negedge clk); stage0_post=0;
+        if (out0 !== 0) $fatal(1,"early update");
+        stage7_post=1; @(negedge clk); stage7_post=0;
+        if (out0 !== stage0_control || live0_result !== out0) $fatal(1,"channel 0");
+        if (out1 !== stage1_control || live1_result !== out1) $fatal(1,"channel 1");
+        if (out2 !== stage2_control || live2_result !== out2) $fatal(1,"channel 2");
+        if (out3 !== stage3_control || live3_result !== out3) $fatal(1,"channel 3");
+        if (out4 !== stage4_control || live4_result !== out4) $fatal(1,"channel 4");
+        if (out5 !== stage5_control || live5_result !== out5) $fatal(1,"channel 5");
+        if (out6 !== stage6_control || live6_result !== out6) $fatal(1,"channel 6");
+        if (out7 !== stage7_control || live7_result !== out7) $fatal(1,"channel 7");
+        $display("STUDIOX_IP_PASS");
+        $finish;
+    end
+endmodule

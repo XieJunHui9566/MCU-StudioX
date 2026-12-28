@@ -31,5 +31,5 @@ public static class ProjectChangePolicy
         Path.GetExtension(path).Length == 0;
 
     public static bool IsBuildInput(string path) => IsAnalysisInput(path) || Path.GetExtension(path).ToLowerInvariant() is
-        ".asm" or ".inc" or ".ld" or ".lds" or ".sct" or ".a" or ".lib" or ".py" or ".v" or ".sv" or ".vh" or ".svh" or ".ve" or ".sdc" or ".cst" or ".pcf" or ".cfg" or ".json";
+        ".asm" or ".inc" or ".ld" or ".lds" or ".sct" or ".a" or ".lib" or ".py" or ".v" or ".sv" or ".vh" or ".svh" or ".ve" or ".sdc" or ".cst" or ".pcf" or ".cfg" or ".json" or ".ioc";
 }

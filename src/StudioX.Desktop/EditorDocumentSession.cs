@@ -14,8 +14,16 @@ internal sealed class EditorDocumentSession(SourceDocument source)
     }
     public TextDocument Buffer { get; } = new(source.Text);
     public List<(TextAnchor Start, TextAnchor End)> CollapsedFoldings { get; } = [];
-    public TabItem Tab { get; } = new() { Padding = new(10, 4, 8, 4), Height = 34 };
+    public TabItem Tab { get; } = new() { Padding = new(10, 4, 8, 4), MinHeight = 34 };
     public TextBlock Label { get; } = new() { VerticalAlignment = System.Windows.VerticalAlignment.Center, MaxWidth = 240, TextTrimming = System.Windows.TextTrimming.CharacterEllipsis };
+    public bool HasDuplicateName
+    {
+        get; set;
+    }
+    public (string Path, bool Duplicate, bool Dirty, bool Missing, bool ReadOnly, string? Conflict, string? Reason)? DisplayedHeader
+    {
+        get; set;
+    }
     public EventHandler? Changed
     {
         get; set;
@@ -44,5 +52,7 @@ internal sealed class EditorDocumentSession(SourceDocument source)
     {
         get; set;
     }
-    public bool IsDirty => Source.IsMissing || DiskConflict is not null || !string.Equals(Buffer.Text, Source.Text, StringComparison.Ordinal);
+    // 插入和删除通常只需看长度。等长替换或撤销回原长度时仍按正文精确判断。
+    public bool IsDirty => Source.IsMissing || DiskConflict is not null ||
+        Buffer.TextLength != Source.Text.Length || !string.Equals(Buffer.Text, Source.Text, StringComparison.Ordinal);
 }

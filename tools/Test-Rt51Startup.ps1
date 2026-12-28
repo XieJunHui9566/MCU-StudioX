@@ -1,5 +1,6 @@
 param([string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Invoke-StudioXPrivateTool.ps1')
 $repo = Split-Path -Parent $PSScriptRoot
 if (!$OutputDirectory)
 {
@@ -8,13 +9,11 @@ if (!$OutputDirectory)
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 New-Item -ItemType Directory -Force -Path $output | Out-Null
 $bin = Join-Path $repo 'artifacts/tool-runtime/toolsets/stc.sdcc/1.0.0/sdcc/bin'
-$env:PATH = $bin + ';' + [Environment]::GetFolderPath('System')
 $common = @('-mmcs51', '--model-large', '--stack-auto', '--debug')
 function Compile([string[]]$arguments, [string]$log)
 {
-    $text = (& (Join-Path $bin 'sdcc.exe') @arguments 2>&1 | Out-String)
-    [IO.File]::WriteAllText($log, $text)
-    if ($LASTEXITCODE -ne 0 -or $text -match '(?i)(warning|error|undefined global)')
+    $text = Invoke-StudioXPrivateTool -Program (Join-Path $bin 'sdcc.exe') -ToolArguments $arguments -Log $log
+    if ($text -match '(?i)(warning|error|undefined global)')
     {
         throw $text
     }
@@ -33,9 +32,9 @@ foreach ($case in 0..3)
     }
     $commands = @('fill xram 0x400 0x6ff 0xa5', 'step 50000', "expression /d xram[$address]", 'dump xram 0x400 0x6ff 16', 'quit')
     $commands | Set-Content -LiteralPath (Join-Path $output "case-$case.commands") -Encoding ascii
-    $trace = ($commands | & (Join-Path $bin 's51.exe') -q -t C52 -X 12M -c - $image 2>&1 | Out-String)
-    [IO.File]::WriteAllText((Join-Path $output "case-$case-simulation.log"), $trace)
-    if ($LASTEXITCODE -ne 0 -or $trace -notmatch '(?m)^90\s*$')
+    $inputText = ($commands -join [Environment]::NewLine) + [Environment]::NewLine
+    $trace = Invoke-StudioXPrivateTool -Program (Join-Path $bin 's51.exe') -ToolArguments @('-q', '-t', 'C52', '-X', '12M', '-c', '-', $image) -InputText $inputText -Log (Join-Path $output "case-$case-simulation.log") -TimeoutMilliseconds 15000
+    if ($trace -notmatch '(?m)^90\s*$')
     {
         throw "Startup case $case failed: $trace"
     }

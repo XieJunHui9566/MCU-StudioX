@@ -1,0 +1,70 @@
+<UserControl
+  x:Class="StudioX.Desktop.Ag32IpReviewView"
+  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+  Foreground="{DynamicResource Text}"
+  Background="{DynamicResource EditorSurface}"
+  FontFamily="{DynamicResource WorkbenchFontFamily}"
+  FontSize="{DynamicResource WorkbenchFontSize}">
+  <DockPanel
+    Margin="18,14">
+    <WrapPanel
+      DockPanel.Dock="Bottom"
+      HorizontalAlignment="Right"
+      Margin="0,10,0,0">
+      <Button
+        x:Name="Accept"
+        Style="{StaticResource PrimaryButton}"
+        Margin="0,0,0,4" />
+    </WrapPanel>
+    <TabControl>
+      <TabItem
+        Header="导入说明">
+        <TextBox
+          x:Name="Summary"
+          IsReadOnly="True"
+          TextWrapping="Wrap"
+          VerticalScrollBarVisibility="Auto"
+          Padding="10,8" />
+      </TabItem>
+      <TabItem
+        Header="ip.json"
+        ToolTip="按格式 3 规范化的包清单">
+        <TextBox
+          x:Name="Manifest"
+          IsReadOnly="True"
+          TextWrapping="Wrap"
+          VerticalScrollBarVisibility="Auto"
+          Padding="10,8" />
+      </TabItem>
+      <TabItem
+        Header="core.v">
+        <TextBox
+          x:Name="Core"
+          IsReadOnly="True"
+          TextWrapping="Wrap"
+          VerticalScrollBarVisibility="Auto"
+          Padding="10,8" />
+      </TabItem>
+      <TabItem
+        Header="tb.v">
+        <TextBox
+          x:Name="Bench"
+          IsReadOnly="True"
+          TextWrapping="Wrap"
+          VerticalScrollBarVisibility="Auto"
+          Padding="10,8" />
+      </TabItem>
+      <TabItem
+        x:Name="DriverTab"
+        Header="driver.h.in">
+        <TextBox
+          x:Name="Driver"
+          IsReadOnly="True"
+          TextWrapping="Wrap"
+          VerticalScrollBarVisibility="Auto"
+          Padding="10,8" />
+      </TabItem>
+    </TabControl>
+  </DockPanel>
+</UserControl>

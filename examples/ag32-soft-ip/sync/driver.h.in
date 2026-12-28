@@ -1,0 +1,6 @@
+// @section input
+static inline void @BUS@_Drive(uint8_t level) { FPGA_@IN@_Write(level != 0u); }
+// @section status
+#define @BUS@_MASK (1u << @BIT@)
+// @section read
+static inline uint8_t @BUS@_Read(void) { return (uint8_t)(@READ@); }

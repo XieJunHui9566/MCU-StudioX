@@ -3,14 +3,13 @@ namespace StudioX.Engine.Pic;
 using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
-using StudioX.Engine.Debugging;
 using StudioX.Foundation;
 
 /// <summary>MDB 独占进程与有界命令通道；用唯一 echo 屏障区分命令结束和异步停止通知。</summary>
 public sealed class MdbProcess : IAsyncDisposable
 {
-    private readonly Process process;
-    private readonly DebugProcessJob job;
+    private readonly ToolProtocolProcess process;
+    private readonly ProcessJob job;
     private readonly SemaphoreSlim commands = new(1, 1);
     private readonly CancellationTokenSource lifetime = new();
     private readonly object disposalSync = new();
@@ -52,32 +51,19 @@ public sealed class MdbProcess : IAsyncDisposable
             StandardErrorEncoding = Encoding.UTF8,
             StandardInputEncoding = new UTF8Encoding(false)
         };
-        foreach (var variable in PicJavaRuntime.AmbientVariables)
-        {
-            start.Environment.Remove(variable);
-        }
-        foreach (var (name, value) in ToolsetEnvironment.Create(tools))
-        {
-            start.Environment[name] = value;
-        }
         foreach (var argument in PicJavaRuntime.Options(userDirectory).Concat(["-jar", tools.Tool("mdb")]))
         {
             start.ArgumentList.Add(argument);
         }
-        process = new()
-        {
-            StartInfo = start
-        };
         try
         {
-            process.Start();
-            job.Add(process);
+            process = ToolProtocolProcess.Launch(start, ToolsetEnvironment.Create(tools), deviceJob: job);
             stdout = ReadAsync(process.StandardOutput, false);
             stderr = ReadAsync(process.StandardError, true);
         }
         catch
         {
-            process.Dispose();
+            process?.Dispose();
             job.Dispose();
             log.Dispose();
             throw;

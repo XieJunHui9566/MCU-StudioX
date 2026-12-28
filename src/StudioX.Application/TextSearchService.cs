@@ -11,11 +11,15 @@ public static class TextSearchService
         => Find(text, options, replacement, CancellationToken.None);
 
     public static IReadOnlyList<TextSearchMatch> Find(string text, TextSearchOptions options, string? replacement, CancellationToken token)
+        => Prepare(options, replacement, token).Find(text, token);
+
+    // 搜索计划只属于一次请求。工程内各文件复用表达式，超时、结果数量和替换长度仍按文件计算。
+    internal static SearchPlan Prepare(TextSearchOptions options, string? replacement, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if (options.Pattern.Length == 0)
         {
-            return [];
+            return new(null, false, null);
         }
         var pattern = options.RegularExpression ? options.Pattern : Regex.Escape(options.Pattern);
         if (options.WholeWord)
@@ -32,29 +36,56 @@ public static class TextSearchService
             // 先验证原表达式，避免全词边界中的 ] 意外补全用户尚未闭合的字符组。
             _ = new Regex(options.Pattern, flags, TimeSpan.FromMilliseconds(150));
         }
-        var expression = new Regex(pattern, flags, TimeSpan.FromMilliseconds(150));
-        var clock = Stopwatch.StartNew();
-        var result = new List<TextSearchMatch>();
-        long outputLength = text.Length;
-        for (var match = expression.Match(text); match.Success; match = match.NextMatch())
+        return new(new Regex(pattern, flags, TimeSpan.FromMilliseconds(150)), options.RegularExpression, replacement);
+    }
+
+    internal sealed class SearchPlan(Regex? expression, bool regularExpression, string? replacement)
+    {
+        internal IReadOnlyList<TextSearchMatch> Find(string text, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
-            if (clock.ElapsedMilliseconds > 1000 || result.Count >= 50000)
+            if (expression is null)
             {
-                throw new StudioXException("SEARCH_LIMIT", "匹配结果超过 50,000 处或搜索耗时过长，请缩小查找范围。");
+                return [];
             }
-            var value = replacement is null ? "" : options.RegularExpression ? match.Result(replacement) : replacement;
-            if (replacement is not null)
+            var start = Stopwatch.GetTimestamp();
+            var result = new List<TextSearchMatch>();
+            long outputLength = text.Length;
+            if (regularExpression && replacement is not null)
             {
-                outputLength += value.Length - match.Length;
-                if (outputLength > 4 * 1024 * 1024)
+                for (var match = expression.Match(text); match.Success; match = match.NextMatch())
                 {
-                    throw new StudioXException("REPLACE_LIMIT", "替换后文本超过编辑器的 4 MiB 限制，未修改文件。");
+                    Add(match.Index, match.Length, match);
                 }
             }
-            result.Add(new(match.Index, match.Length, value));
+            else
+            {
+                foreach (var match in expression.EnumerateMatches(text))
+                {
+                    Add(match.Index, match.Length, null);
+                }
+            }
+            token.ThrowIfCancellationRequested();
+            return result;
+
+            void Add(int index, int length, Match? capture)
+            {
+                token.ThrowIfCancellationRequested();
+                if (Stopwatch.GetElapsedTime(start).TotalMilliseconds > 1000 || result.Count >= 50000)
+                {
+                    throw new StudioXException("SEARCH_LIMIT", "匹配结果超过 50,000 处或搜索耗时过长，请缩小查找范围。");
+                }
+                var value = capture is null ? replacement ?? "" : capture.Result(replacement!);
+                if (replacement is not null)
+                {
+                    outputLength += value.Length - length;
+                    if (outputLength > 4 * 1024 * 1024)
+                    {
+                        throw new StudioXException("REPLACE_LIMIT", "替换后文本超过编辑器的 4 MiB 限制，未修改文件。");
+                    }
+                }
+                result.Add(new(index, length, value));
+            }
         }
-        token.ThrowIfCancellationRequested();
-        return result;
     }
 }

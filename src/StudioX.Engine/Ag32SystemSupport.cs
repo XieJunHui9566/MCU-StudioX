@@ -137,6 +137,13 @@ public static class Ag32SystemSupport
         var pins = new StringBuilder();
         var objects = new StringBuilder();
         var init = new StringBuilder();
+        if (Ag32Interconnect.HasLinks(ve))
+        {
+            var plan = Ag32Interconnect.Inspect(ve, functions);
+            Ag32Interconnect.Validate(plan, plan.Links, functions, document.Assignments, null);
+            Ag32InterconnectGenerator.SystemCode(plan.Links, pins, init);
+            pins.Append(Ag32SoftIpGenerator.Header(plan.Ips));
+        }
         var gpioInit = new StringBuilder();
         var uartInit = new StringBuilder();
         var uartModules = Ag32UartInitialization.Read(ve).Select(settings => settings.Module).ToHashSet(StringComparer.Ordinal);
@@ -306,13 +313,14 @@ public static class Ag32SystemSupport
     }
 
     internal static async Task<(string[] Updated, Dictionary<string, string> Moved)> WriteAsync(string root, Dictionary<string, byte[]> generated, string vePath, byte[] expectedVe,
-        byte[]? newVe, CancellationToken token)
+        byte[]? newVe, CancellationToken token, (byte[] Before, byte[] After)? logicEdit = null,
+        Action<IReadOnlyList<ProjectFileDelta>>? onWritten = null)
     {
         var gate = GenerationLocks.GetOrAdd(Path.GetFullPath(root), _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync(token);
         try
         {
-            return await WriteCoreAsync(root, generated, vePath, expectedVe, newVe, token);
+            return await WriteCoreAsync(root, generated, vePath, expectedVe, newVe, token, logicEdit, onWritten);
         }
         finally
         {
@@ -321,7 +329,8 @@ public static class Ag32SystemSupport
     }
 
     private static async Task<(string[] Updated, Dictionary<string, string> Moved)> WriteCoreAsync(string root, Dictionary<string, byte[]> generated, string vePath,
-        byte[] expectedVe, byte[]? newVe, CancellationToken token)
+        byte[] expectedVe, byte[]? newVe, CancellationToken token, (byte[] Before, byte[] After)? logicEdit,
+        Action<IReadOnlyList<ProjectFileDelta>>? onWritten)
     {
         // 在任何写入之前检查所有受管文件；外部编辑不能被下一次图形保存静默覆盖。
         Ag32PeripheralSupport.VerifySdk(root);
@@ -434,6 +443,11 @@ public static class Ag32SystemSupport
         }
         updates[StatePath] = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(generated.ToDictionary(item => item.Key, item => Hash(item.Value)), JsonStore.Options);
         before[StatePath] = File.Exists(statePath) ? await File.ReadAllBytesAsync(statePath, token) : null;
+        if (logicEdit is { } edit)
+        {
+            before["logic/user_logic.v"] = edit.Before;
+            updates["logic/user_logic.v"] = edit.After;
+        }
         if (newVe is not null)
         {
             updates[vePath] = newVe;
@@ -477,6 +491,22 @@ public static class Ag32SystemSupport
                 }
                 await ReplaceAsync(path, bytes, token);
                 written.Add(relative);
+            }
+            if (onWritten is not null)
+            {
+                // 复用事务实际核对过的原件。头文件迁移在磁盘上对应旧路径删除和新路径创建。
+                var changes = new List<ProjectFileDelta>();
+                foreach (var (from, to) in moved)
+                {
+                    changes.Add(new(from, before[to], null));
+                    changes.Add(new(to, null, updates[to]));
+                }
+                foreach (var path in written.Where(p => !moved.ContainsValue(p)))
+
+                {
+                    changes.Add(new(path, before[path], updates[path]));
+                }
+                onWritten(changes);
             }
         }
         catch
@@ -543,7 +573,7 @@ public static class Ag32SystemSupport
         await JsonStore.WriteAsync(path, target, token);
     }
 
-    private static async Task ReplaceAsync(string path, byte[] bytes, CancellationToken token)
+    internal static async Task ReplaceAsync(string path, byte[] bytes, CancellationToken token)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temporary = path + ".tmp-" + Guid.NewGuid().ToString("N");

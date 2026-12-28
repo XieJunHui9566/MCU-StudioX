@@ -308,6 +308,12 @@
         Content="导出…"
         Click="Export_Click"
         Padding="8,4" />
+      <Button
+        x:Name="AiStatistics"
+        Content="AI 分析统计"
+        Margin="8,0,0,0"
+        Padding="8,4"
+        ToolTip="仅将收发字节数、丢帧和历史淘汰计数写入草稿。不会附带端口名或收发原文。" />
     </WrapPanel>
     <TabControl
       x:Name="ReceiveTabs"

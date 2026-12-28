@@ -7,6 +7,36 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args is ["--history", var history])
+        {
+            BuildStorageChecks.RunAsync(Path.GetFullPath(history)).GetAwaiter().GetResult();
+            return 0;
+        }
+        if (args is ["--storage-boundaries", var boundaries])
+        {
+            StorageBoundaryChecks.RunAsync(Path.GetFullPath(boundaries)).GetAwaiter().GetResult();
+            return 0;
+        }
+        if (args is ["--storage", var storage])
+        {
+            StorageChecks.RunAsync(Path.GetFullPath(storage)).GetAwaiter().GetResult();
+            return 0;
+        }
+        if (args is ["--batch", var batch])
+        {
+            BatchChecks.RunAsync(Path.GetFullPath(batch)).GetAwaiter().GetResult();
+            return 0;
+        }
+        if (args is ["--streams", var streams])
+        {
+            StreamChecks.RunAsync(Path.GetFullPath(streams)).GetAwaiter().GetResult();
+            return 0;
+        }
+        if (args is ["--framework", var directory])
+        {
+            FrameworkChecks.RunAsync(Path.GetFullPath(directory)).GetAwaiter().GetResult();
+            return 0;
+        }
         if (args.FirstOrDefault(value => value.StartsWith("--compile-commands-dir=", StringComparison.Ordinal)) is { } cache)
         {
             LanguagePipeChecks.Child(cache["--compile-commands-dir=".Length..]);

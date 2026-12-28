@@ -7,26 +7,23 @@ using System.Text.Json;
 using StudioX.Extensions;
 using StudioX.Foundation;
 
-/// <summary>仅从本机已有 Python 构造隔离发行夹具，验证真实语言进程的双向协议。</summary>
+/// <summary>从随包解释器或显式指定的 Python 构造隔离发行夹具，验证真实语言进程的双向协议。</summary>
 internal static class PythonRuntimeChecks
 {
     public static async Task<string> RunAsync(string repository, string scratch, string hostExecutable)
     {
         var configured = Environment.GetEnvironmentVariable("STUDIOX_PLUGIN_TEST_PYTHON");
-        var executable = !string.IsNullOrWhiteSpace(configured) ? Path.GetFullPath(configured) :
-            (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
-                .Where(directory => !directory.Contains("WindowsApps", StringComparison.OrdinalIgnoreCase))
-                .Select(directory => Path.Combine(directory.Trim('"'), "python.exe")).FirstOrDefault(File.Exists);
-        if (executable is null || !File.Exists(executable))
+        if (string.IsNullOrWhiteSpace(configured))
         {
-            throw new InvalidOperationException("真实 Python 验证需要本机已有 python.exe；可通过 STUDIOX_PLUGIN_TEST_PYTHON 显式指定，不下载运行时。");
+            configured = Path.Combine(repository, "artifacts/tool-runtime/stc-isp-portable-3.14.7/python.exe");
         }
+        if (!Path.IsPathFullyQualified(configured) || !File.Exists(configured))
+        {
+            throw new InvalidOperationException("请通过 STUDIOX_PLUGIN_TEST_PYTHON 指定独立 Python 发行目录中的 python.exe 完整路径。");
+        }
+        var executable = Path.GetFullPath(configured);
         var home = Path.GetDirectoryName(executable)!;
         var library = Path.Combine(home, "Lib");
-        if (!Directory.Exists(library))
-        {
-            throw new InvalidOperationException("Python 验证需要包含标准库 Lib 的本机发行目录。");
-        }
         var directory = Path.Combine(scratch, "python");
         Directory.CreateDirectory(directory);
         File.Copy(executable, Path.Combine(directory, "python.exe"));
@@ -36,8 +33,19 @@ internal static class PythonRuntimeChecks
         }
         var runtimeDll = Directory.GetFiles(home, "python*.dll")
             .Select(Path.GetFileNameWithoutExtension).First(name => name is not null && name.Length > "python3".Length)!;
-        await using (var zipStream = File.Create(Path.Combine(directory, runtimeDll + ".zip")))
+        var archivePath = Path.Combine(directory, runtimeDll + ".zip");
+        var bundled = Path.Combine(home, runtimeDll + ".zip");
+        if (File.Exists(bundled))
         {
+            File.Copy(bundled, archivePath);
+        }
+        else if (!File.Exists(Path.Combine(library, "encodings", "__init__.py")))
+        {
+            throw new InvalidOperationException("Python 验证需要嵌入式标准库 ZIP 或含 encodings 源码的完整 Lib 目录。");
+        }
+        else
+        {
+            await using var zipStream = File.Create(archivePath);
             using (var archive = new ZipArchive(zipStream, ZipArchiveMode.Create))
             {
                 foreach (var source in Directory.EnumerateFiles(library, "*.py", SearchOption.AllDirectories))
@@ -61,7 +69,7 @@ internal static class PythonRuntimeChecks
             hashes[Path.GetFileName(sourcePath)] = Convert.ToHexString(await SHA256.HashDataAsync(source));
         }
         var manifest = new PluginManifest(1, 2, "validation.python", "1.0.0", "Python Validation", "", "",
-            ["commands", "panels", "agentTools"], hashes, "process", "python.exe", ["-I", "plugin.py"], ["project_info"]);
+            ["commands", "panels", "agentTools"], hashes, "process", "python.exe", ["-I", "-B", "plugin.py"], ["project_info"]);
         var manifestPath = Path.Combine(directory, "plugin.json");
         await JsonStore.WriteAsync(manifestPath, manifest);
         var events = new ConcurrentQueue<PluginRuntimeEvent>();

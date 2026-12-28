@@ -412,12 +412,18 @@ public sealed partial class GitRepositoryService
             environment["GCM_TRACE"] = "0";
             environment["GCM_TRACE_SECRETS"] = "0";
         }
-        var remove = githubCredentialUrl is not null
-            ? [.. AmbientVariables, .. System.Environment.GetEnvironmentVariables().Keys.Cast<string>()
-                .Where(k => k.StartsWith("GCM_", StringComparison.OrdinalIgnoreCase))]
-            : AmbientVariables;
-        return await graphRunner.RunAsync(new(Executable, allArgs, root, timeout, environment,
-            RemoveEnvironment: remove), token);
+        var request = new ProcessRequest(Executable, allArgs, root, timeout, environment);
+        if (githubCredentialUrl is null && args is ["rev-parse" or "log" or "for-each-ref" or "status" or "rev-list" or
+            "show" or "diff" or "diff-tree" or "ls-files" or "merge-base" or "symbolic-ref", ..])
+        {
+            // 状态查询不应顺带刷新用户仓库的索引。写操作和显式凭据交互单独保留。
+            environment["GIT_OPTIONAL_LOCKS"] = "0";
+            request = request with
+            {
+                WriteDirectories = []
+            };
+        }
+        return await graphRunner.RunAsync(request, token);
     }
 
     private static string Checked(ProcessResult result, string operation)

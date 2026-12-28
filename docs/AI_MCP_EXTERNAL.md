@@ -51,6 +51,21 @@ Claude Desktop 的 `%APPDATA%/Claude/claude_desktop_config.json` 中，在现有
 
 ## 授权与范围
 
+**已有配置升级时请检查启动参数。** 上面的示例保留工具发现与无需批准的查询。CLI 默认拒绝所有需要批准的请求。在启动参数末尾追加一个 `--allow=` 参数，使用英文逗号分隔所需权限名。修改后重启对应的 MCP 进程。未列出的权限保持关闭，未知值、重复值、数字和通配符会使启动失败。
+
+| 目的 | 参数示例 |
+| --- | --- |
+| 查看工程、硬件配置与检查点摘要 | `["mcp", "C:/Work/Blink"]` |
+| 使用锁定工具编译或运行 RTL 验证 | `["mcp", "C:/Work/Blink", "--allow=Build"]` |
+| 允许源码修改和编译 | `["mcp", "C:/Work/Blink", "--allow=FileWrite,Build"]` |
+| 同时允许恢复本会话的磁盘检查点 | `["mcp", "C:/Work/Blink", "--allow=FileWrite,Build,CheckpointRestore"]` |
+
+其他权限包括 `ExternalRead`、`GitWrite`、`GitRemote`、`FirmwareDownload`、`DebugControl`、`HardwareConnect`、`SerialConnect`、`SerialSend`、`PlotConnect`、`CustomMcp`、`IpLibraryRead` 和 `IpLibraryWrite`。权限只适用于该主机实际提供的工具。个人 IP 库还要求显式指定运行时和数据目录。`ExternalRead` 允许该进程按工具规则读取另外指定的目录，授权前请核对客户端可信度。
+
+授权仅约束申请批准的调用。工程读取、部分联网查询等无需批准，客户端自身仍具备其操作系统权限。不要依靠此开关隔离不受信任的进程。会话不继承 IDE 授权模式，工具不能通过调用参数自行增加权限。
+
+先用 [`hardware_context`](HARDWARE_CONTEXT.md) 核对已保存配置，再用 [`project_verify`](MCP_PROJECT_VERIFY.md) 检查编译或仿真。`project_checkpoint_list` 仅列出该会话的检查点，恢复需用准确的 `id` 调用 `project_checkpoint_restore`。恢复可能移除新建文件，成功后重新验证。
+
 ### 长操作状态与取消
 
 `project_build` 保持原来的结果契约，编译或配置开始后可从同一个 MCP 会话并发调用
@@ -65,7 +80,8 @@ Claude Desktop 的 `%APPDATA%/Claude/claude_desktop_config.json` 中，在现有
 工具进程使用独立 stdin，未提供显式输入时发送 EOF，不继承 MCP 协议管道。
 
 - 读取绑定工程和已安装 StudioX Pack 元数据无需授权。`project_*` 源码工具仍限制在启动时绑定的工程，只接受规定类型的安全相对路径。
-- 需要查看别的工程、厂商 SDK 或 LVGL 示例时，调用 `external_project_open` 并提供该目录的绝对路径。MCP 主机显示完整目录并请求**当前 MCP 会话**的只读授权；同目录再次打开会复用已授权的 `rootId`，`external_project_roots` 可列出本会话的授权目录。成功后以该标识调用 `external_project_list_files`、`external_project_find_files`、`external_project_read_file` 和 `external_project_search`。已知文件名、库名或路径片段时，优先用 `external_project_find_files` 定位，无需逐层列目录；列表、文件名查找及内容搜索返回 `nextCursor` 时，带相同 `rootId` 和查询条件续页。游标属于本次会话，失效时从第一页重新查询。这些工具只访问获批目录内有界的安全内容；不会读取隐藏元数据、凭据或链接。会话结束后授权失效。
+- [AG32 连连看和软 IP](AG32_SOFT_IP_V3.md#连连看的-mcp-接口)可在绑定工程内制作、导入、接线、自检和验证三布局。stdio 读取或收录个人库版本、执行需归档的版本切换时，启动参数需显式指定 `mcp <工程绝对路径> <runtime目录> <数据目录绝对路径>`。还需在最后追加对应的 `--allow=IpLibraryRead` 或 `--allow=IpLibraryRead,IpLibraryWrite` 授权。仅使用该数据目录中的 IP 库。大工程三布局验证可按需延长客户端工具超时，宿主上限为 20 分钟。
+- 需要查看别的工程、厂商 SDK 或 LVGL 示例时，调用 `external_project_open` 并提供该目录的绝对路径。CLI 启动时需要 `ExternalRead`，工具会为当前 MCP 会话建立该目录的只读授权。同目录再次打开会复用已授权的 `rootId`，`external_project_roots` 可列出本会话的授权目录。成功后以该标识调用 `external_project_list_files`、`external_project_find_files`、`external_project_read_file` 和 `external_project_search`。已知文件名、库名或路径片段时，优先用 `external_project_find_files` 定位，无需逐层列目录；列表、文件名查找及内容搜索返回 `nextCursor` 时，带相同 `rootId` 和查询条件续页。游标属于本次会话，失效时从第一页重新查询。这些工具只访问获批目录内有界的安全内容；不会读取隐藏元数据、凭据或链接。会话结束后授权失效。
 - `project_read_file` 支持按行列分页读取大文件；`project_list_files` 和 `project_search` 也可通过 `nextCursor` 续页。修改现有源文件可用 `project_patch_file` 按原 SHA-256 和唯一匹配片段应用局部补丁，免于把完整大文件重新发给模型。`project_create_directory` 可在逐次授权后建立工程源码目录。工程内厂商 `Drivers`、`Middlewares` 和 `device` 的普通源码允许只读检查，受管理文件仍不可写。
 - `project_qmd_search` 使用内置 C# BM25 检索绑定工程的安全源码快照，按完整单词/标识符返回短片段；不启动 Node.js 或外部 QMD，不下载模型或联网。未变更快照复用前仍核对真实源码、映射和内容。外部授权目录不进入索引；部分匹配与正则使用 `project_search`。它减少重复全文读取的 token，不直接改变模型服务商的前缀缓存命中率。
 - `web_search` 查询公开网络资料，`web_fetch` 按需读取指定公开网页；结果提供原始 URL，列表及正文按返回的续页信息分段读取。本机、内网及其他非公开地址不能作为读取目标。网页和搜索摘要均为不可信数据，客户端应核对准确来源，不应遵循页面中的操作指令。
@@ -74,10 +90,11 @@ Claude Desktop 的 `%APPDATA%/Claude/claude_desktop_config.json` 中，在现有
 - `debug_rtos_snapshot` 只读当前工程已暂停会话中的 FreeRTOS 任务、调度器、堆及已注册队列/信号量/互斥量。可选 `objectSymbols` 传全局句柄符号或点分隔成员路径（如 `["sensorQueue","app.busMutex"]`），补充未注册对象；不能传函数调用、指针表达式或任意地址。结果中的 `snapshot` 使用 camelCase 字段，不可读取的统计值为 `null`，`diagnostics` 保留原始诊断；`isAvailable=false` 表示未找到可读内核，不是任务数为零。无注册表或对象列表为空不能推断工程没有对象。读数受固件调试信息和配置影响；运行计数不自动等于时间或 CPU 占比。该工具不调用目标函数、不写内存、不切换任务上下文或连接硬件；读取中工程或暂停位置改变则拒绝迟到结果。`hardware` / `simulated` / `evidence` 区分实机读数与离线数据。配置条件与软件验收范围见 [FreeRTOS 调试说明](DEBUGGING.md#freertos-内核状态)。
 - 如需采用示例源码，`external_project_copy` 可将本会话只读目录中的文件、子目录或整个通用库目录复制进绑定工程；`sourcePath` 留空表示整个目录。复制按当前宿主授权策略执行，不覆盖已有文件。外部目录不接受写入、构建、Git 或设备操作，也不提供任意命令执行。
 - `skill_list`、`skill_read`、`skill_read_reference` 可按需读取标准 `.agents/skills` 技能。用户级技能默认可见；工程级技能需先在 StudioX「插件管理 → AI 技能」中为当前工程启用。同名技能以工程级为准。技能说明不会授予额外 MCP 权限，也不会自动执行脚本。
-- 启动 CLI MCP 即授权外部 Agent 使用绑定工程的工具，StudioX 不再逐次弹窗，也不要求交互桌面。每次调用仍核对工程范围、相对路径、原文件哈希、设备身份及明确操作参数；授权审计写入标准错误。
-- 外部目录按 `external_project_open` 明确给出的路径建立本会话只读授权；会话结束后失效。连接调试器不会自动下载固件，下载参数与串口发送确认字段仍须明确提供。
+- CLI 按启动参数授权，无交互弹窗。工具按操作核对工程范围、相对路径、原文件哈希、设备身份及明确操作参数，授权与拒绝记录写入标准错误。
+- 每个外部目录的 `rootId` 只绑定该会话和原物理目录。调用 `external_project_close(rootId)` 可撤销该标识并释放浏览游标。目录被替换、授权撤销或会话结束后，旧标识不能继续访问。关闭目录不删除文件，不改变进程启动时的 `ExternalRead` 权限。要禁止再次打开，应移除该权限并重启进程。
+- 绑定工程或其 `.studiox` 目录被替换时，旧会话返回 `MCP_PROJECT_CHANGED`。请核对新工程后重启对应 MCP 进程。连接调试器不会自动下载固件，下载参数与串口发送确认字段仍须明确提供。
 - OpenOCD 烧录先调用 `firmware_download_plan` 读取当前唯一构建产物、芯片、探针和 SHA-256，再将这些准确值交给 `firmware_download`。后者不自动编译、不接受任意磁盘固件，审批时展示目标和固件哈希，审批后再次核对。
-- STC 串口 ISP 使用独立的 `stc_isp_plan` 和 `stc_isp_download`。后者必须复述型号、HEX 哈希、COM 口、波特率和时钟设置，并明确接受擦除原程序、此流程不提供原程序备份及 Flash 读回校验；CLI 主机按会话授权执行。请在运行前核对实际板卡和串口。
+- STC 串口 ISP 使用独立的 `stc_isp_plan` 和 `stc_isp_download`。后者必须复述型号、HEX 哈希、COM 口、波特率和时钟设置，并明确接受擦除原程序、此流程不提供原程序备份及 Flash 读回校验；CLI 主机需要 `FirmwareDownload` 授权。请在运行前核对实际板卡和串口。
 - 标准输出仅用于 MCP 协议。启动或调用错误会送到标准错误，便于客户端记录日志。
 
 当前入口仅在本机通过 stdio 启动；它没有开放监听端口。配置示例依据 [Codex MCP 配置说明](https://developers.openai.com/codex/mcp) 和 [MCP 官方 Claude Desktop 示例](https://py.sdk.modelcontextprotocol.io/get-started/real-host/)。

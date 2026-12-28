@@ -5,7 +5,7 @@ using StudioX.Foundation;
 
 if (args is not [var runtimeArgument, var projectsArgument, var outputArgument, var groupsArgument])
 {
-    Console.Error.WriteLine("Usage: StudioX.EspressifModuleValidation <runtime> <official-projects> <output> <offline,s3,c5,p4,classic,legacy,focused,config>");
+    Console.Error.WriteLine("Usage: StudioX.EspressifModuleValidation <runtime> <official-projects> <output> <offline,s3,c5,p4,classic,legacy,focused,config,mirror>");
     return 2;
 }
 var runtime = Path.GetFullPath(runtimeArgument);
@@ -21,7 +21,11 @@ foreach (var group in groupsArgument.Split(','))
     switch (group)
     {
         case "offline":
+            await MirrorAsync();
             await OfflineAsync();
+            break;
+        case "mirror":
+            await MirrorAsync();
             break;
         case "s3":
             await S3Async();
@@ -81,6 +85,72 @@ void ConfigValues()
             Check(true, "Conflicting sdkconfig values rejected: " + pair[0]);
         }
     }
+}
+
+async Task MirrorAsync()
+{
+    var workspace = typeof(BuildService).Assembly.GetType("StudioX.Engine.EspressifProjectWorkspace")!;
+    const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic;
+    var root = Path.Combine(output, "mirror", "工程");
+    var stage = Path.Combine(output, "mirror", "private");
+    Task Sync() => (Task)workspace.GetMethod("SyncConfigurationAsync", flags)!.Invoke(null, [root, stage, CancellationToken.None])!;
+    async Task<bool> Matches() => await (Task<bool>)workspace.GetMethod("MatchesAsync", flags)!.Invoke(null,
+        [root, stage, await SourceStampAsync(root), await SourceStampAsync(stage), CancellationToken.None])!;
+    const string generated = ".build/studiox-module-sdkconfig";
+    const string description = ".build/project_description.json";
+    const string journal = ".build/studiox-module-base.json";
+    const string custom = ".studiox/user-sdkconfig";
+    var project = new ProjectManifest(1, "Mirror", "espressif.esp32s3", "0.1.1", new string('a', 64), "ESP32-S3",
+        "hello-world", "espressif.idf", "5.5.4", "esp-idf", Espressif: new("esp-idf", "esp32s3", "5.5.4"));
+    foreach (var directory in new[] { root, stage })
+    {
+        await JsonStore.WriteAsync(PathBoundary.Resolve(directory, ".studiox/project.json"), project);
+        await JsonStore.WriteAsync(PathBoundary.Resolve(directory, EspressifModuleSettings.RelativePath), new EspressifModuleSettings(FlashSizeMb: 16));
+        await File.WriteAllTextAsync(PathBoundary.Resolve(directory, "main.c"), "void app_main(void) {}");
+        Directory.CreateDirectory(PathBoundary.Resolve(directory, ".build"));
+        File.Delete(PathBoundary.Resolve(directory, description));
+        File.Delete(PathBoundary.Resolve(directory, journal));
+    }
+    await File.WriteAllTextAsync(PathBoundary.Resolve(root, generated), "CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y");
+    await JsonStore.WriteAsync(PathBoundary.Resolve(root, description), new
+    {
+        project_path = root,
+        config_file = Path.Combine(root, generated)
+    });
+    await Sync();
+    Check(!File.Exists(PathBoundary.Resolve(stage, description)) && await SourceStampAsync(root) == await SourceStampAsync(stage),
+        "Mixed Windows separators and a previous IDF description count the generated sdkconfig once");
+    await File.AppendAllTextAsync(PathBoundary.Resolve(stage, generated), "\n# changed");
+    Check(!await Matches(), "A changed generated sdkconfig is rejected");
+    File.Delete(PathBoundary.Resolve(root, generated));
+    File.Delete(PathBoundary.Resolve(root, description));
+    await Sync();
+    Check(!File.Exists(PathBoundary.Resolve(stage, generated)) && await Matches(), "Clean project removes stale private sdkconfig");
+
+    await File.WriteAllTextAsync(PathBoundary.Resolve(root, custom), "CONFIG_CUSTOM=y");
+    await File.WriteAllTextAsync(PathBoundary.Resolve(stage, custom), "CONFIG_CUSTOM=y");
+    await JsonStore.WriteAsync(PathBoundary.Resolve(root, description), new
+    {
+        project_path = root,
+        config_file = custom
+    });
+    await Sync();
+    Check(await Matches(), "Fresh private directory honors custom SDKCONFIG under .studiox");
+    await JsonStore.WriteAsync(PathBoundary.Resolve(root, journal), new
+    {
+        projectDirectory = root,
+        relativePath = custom
+    });
+    await Sync();
+    var strict = await SourceStampAsync(root);
+    Check(strict != await SourceStampAsync(stage) && await Matches(), "Equivalent project-bound base records match only across directories");
+    await File.AppendAllTextAsync(PathBoundary.Resolve(root, journal), "\n");
+    Check(strict != await SourceStampAsync(root), "Original receipt still binds the base record bytes");
+    await File.AppendAllTextAsync(PathBoundary.Resolve(stage, custom), "\n# changed");
+    Check(!await Matches(), "Different custom configuration contents invalidate the mirror");
+    await Sync();
+    await File.AppendAllTextAsync(PathBoundary.Resolve(root, "main.c"), "\n// edited");
+    Check(!await Matches(), "Real source changes still invalidate the mirror");
 }
 
 async Task OfflineAsync()

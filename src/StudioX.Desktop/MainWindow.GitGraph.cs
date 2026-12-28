@@ -53,6 +53,12 @@ public partial class MainWindow
             MessageBox.Show(this, "请先结束调试，再切换分支、合并或拉取。", "Git 工作区操作", MessageBoxButton.OK, MessageBoxImage.Information);
             return false;
         }
+        if (InterconnectDocument is { Busy: true } or { HasDraft: true })
+        {
+            ShowDocument(Ag32InterconnectTab);
+            Status.Text = "请先完成片内互联操作或处理草稿，再更新 Git 工作区。";
+            return false;
+        }
         if (!editorDocuments.Any(session => session.IsDirty))
         {
             return true;
@@ -82,6 +88,7 @@ public partial class MainWindow
             string.Equals(projectDirectory, directory, StringComparison.OrdinalIgnoreCase);
         // Git 可能改写代码与工程清单；丢弃已保存标签的旧快照，防止旧文本覆盖新分支。
         CancelBuildMemoryRefresh();
+        ClearAg32Documents();
         ClearEditorDocuments();
         BuildMemory.SetMessage("Git 更新了工作区；重新编译后显示当前分支的占用。");
         var manifestReady = true;

@@ -2,6 +2,7 @@ namespace StudioX.Application;
 
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 public sealed partial class AiAgentService
 {
@@ -20,6 +21,69 @@ public sealed partial class AiAgentService
         {
             return text;
         }
+    }
+
+    // 给模型保留定位信息、产物、波形摘要及原始日志入口。构建日志由 project_build_log 按需分页。
+    private static string CompactVerification(string text)
+    {
+        try
+        {
+            if (JsonNode.Parse(text) is not JsonObject result)
+            {
+                return text;
+            }
+            if (result["build"] is JsonObject build && build.Remove("log"))
+            {
+                build["logOmitted"] = true;
+            }
+            return result.ToJsonString(SkillCatalogJsonOptions);
+        }
+        catch (JsonException)
+        {
+            return text;
+        }
+    }
+
+    private static string WithVerification(string write, string evidence)
+    {
+        var receipt = JsonNode.Parse(write)!.AsObject();
+        var summary = CompactVerification(evidence);
+        try
+        {
+            receipt["automaticVerification"] = JsonNode.Parse(summary);
+        }
+        catch (JsonException)
+        {
+            receipt["automaticVerification"] = summary;
+        }
+        var combined = receipt.ToJsonString(SkillCatalogJsonOptions);
+        if (combined.Length <= MaxToolResultChars)
+        {
+            return combined;
+        }
+
+        // 大型画布的应用回执可能接近上限，不能截掉复验的状态或把半段 JSON 当作有效证据。
+        var compact = new JsonObject { ["writeReceiptTruncated"] = true };
+        foreach (var key in new[] { "path", "id", "status", "applied", "created", "saved", "sha256" })
+
+        {
+            if (receipt[key] is JsonValue field)
+            {
+                compact[key] = field.DeepClone();
+            }
+        }
+        if (receipt["automaticVerification"] is JsonObject verification)
+        {
+            verification.Remove("build");
+            verification.Remove("simulation");
+            verification["summaryTruncated"] = true;
+            compact["automaticVerification"] = verification.DeepClone();
+        }
+        else
+        {
+            compact["automaticVerification"] = Limit(summary, 1024);
+        }
+        return compact.ToJsonString(SkillCatalogJsonOptions);
     }
 
     /// <summary>越过高水位时批量回收到低水位，并在协议末尾追加一次不可变的执行记录。</summary>
@@ -126,7 +190,7 @@ public sealed partial class AiAgentService
             using var json = JsonDocument.Parse(result);
             if (json.RootElement.ValueKind == JsonValueKind.Object)
             {
-                foreach (var name in new[] { "saved", "created", "deleted", "path", "destination",
+                foreach (var name in new[] { "saved", "created", "changed", "applied", "restored", "id", "deleted", "path", "destination",
                              "sha256", "rootId", "error", "success", "status", "nextLine", "nextColumn", "nextCursor", "contentHash" })
                 {
                     if (!json.RootElement.TryGetProperty(name, out var value))

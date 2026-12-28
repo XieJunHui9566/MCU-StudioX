@@ -54,6 +54,32 @@ internal static class PackCompilationChecks
         };
         await JsonStore.WriteAsync(database, entries, token);
         check(await service.RefreshEnvironmentAsync(token), "first CMake database switches a running ordinary Pack from template to real commands");
+        var cache = Directory.EnumerateFiles(Path.Combine(output, "language", "language-cache"),
+            "compile_commands.json", SearchOption.AllDirectories).Single();
+        var valid = await File.ReadAllBytesAsync(cache, token);
+        await service.StopAsync();
+        File.SetLastWriteTimeUtc(cache, DateTime.UtcNow.AddMinutes(-5));
+        var previous = File.GetLastWriteTimeUtc(cache);
+        await service.StartAsync(project, token);
+        check(File.GetLastWriteTimeUtc(cache) == previous, "reopening identical commands leaves the private clangd database untouched");
+        await service.StopAsync();
+        await File.WriteAllBytesAsync(cache, new byte[valid.Length], token);
+        File.SetLastWriteTimeUtc(cache, previous);
+        await service.StartAsync(project, token);
+        check((await File.ReadAllBytesAsync(cache, token)).SequenceEqual(valid), "a damaged private database is repaired even with matching length and timestamp");
+        await JsonStore.WriteAsync(database, new[] { entries[0], entries[1] with { directory = output } }, token);
+        try
+        {
+            await service.RefreshEnvironmentAsync(token);
+            throw new InvalidOperationException("An invalid final translation unit was accepted.");
+        }
+        catch (StudioXException error) when (error.Code == "LANGUAGE_DATABASE_PROJECT")
+        {
+            check(!service.IsReady && (await File.ReadAllBytesAsync(cache, token)).SequenceEqual(valid),
+                "an out-of-project final command prevents publication of a partially checked database");
+        }
+        await JsonStore.WriteAsync(database, entries, token);
+        await service.RefreshEnvironmentAsync(token);
         async Task<CodeDiagnosticBatch> Analyze(string source)
         {
             await service.SynchronizeDiagnosticsAsync(path, source,

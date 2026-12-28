@@ -1,0 +1,496 @@
+<UserControl
+  x:Class="StudioX.Desktop.Ag32InterconnectView"
+  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+  Foreground="{DynamicResource Text}"
+  Background="{DynamicResource EditorSurface}"
+  FontFamily="{DynamicResource WorkbenchFontFamily}"
+  FontSize="{DynamicResource WorkbenchFontSize}"
+  PreviewKeyDown="View_KeyDown">
+  <UserControl.Resources>
+    <Style
+      TargetType="Label">
+      <Setter
+        Property="Foreground"
+        Value="{DynamicResource Text}" />
+      <Setter
+        Property="FontFamily"
+        Value="{DynamicResource WorkbenchFontFamily}" />
+      <Setter
+        Property="FontSize"
+        Value="{DynamicResource WorkbenchFontSize}" />
+    </Style>
+    <Style
+      TargetType="ListBox">
+      <Setter
+        Property="Background"
+        Value="{DynamicResource Background}" />
+      <Setter
+        Property="Foreground"
+        Value="{DynamicResource Text}" />
+      <Setter
+        Property="BorderBrush"
+        Value="{DynamicResource Border}" />
+      <Setter
+        Property="ScrollViewer.HorizontalScrollBarVisibility"
+        Value="Disabled" />
+      <Setter
+        Property="ItemContainerStyle"
+        Value="{StaticResource CodeCompletionItemStyle}" />
+      <Setter
+        Property="ItemTemplate">
+        <Setter.Value>
+          <DataTemplate>
+            <Grid
+              Margin="9,4">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition
+                  Width="*" />
+                <ColumnDefinition
+                  Width="*" />
+              </Grid.ColumnDefinitions>
+              <TextBlock
+                Text="{Binding Label}"
+                TextTrimming="CharacterEllipsis"
+                ToolTip="{Binding Label}" />
+              <TextBlock
+                Grid.Column="1"
+                Text="{Binding Detail}"
+                TextAlignment="Right"
+                Margin="6,0,0,0"
+                Foreground="{DynamicResource Muted}"
+                TextTrimming="CharacterEllipsis"
+                ToolTip="{Binding Detail}" />
+            </Grid>
+          </DataTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style
+      x:Key="LinkCode"
+      TargetType="TextBox"
+      BasedOn="{StaticResource {x:Type TextBox}}">
+      <Setter
+        Property="IsReadOnly"
+        Value="True" />
+      <Setter
+        Property="FontFamily"
+        Value="Consolas, Microsoft YaHei UI" />
+      <Setter
+        Property="AcceptsReturn"
+        Value="True" />
+      <Setter
+        Property="HorizontalScrollBarVisibility"
+        Value="Auto" />
+      <Setter
+        Property="VerticalScrollBarVisibility"
+        Value="Auto" />
+      <Setter
+        Property="Padding"
+        Value="10,6" />
+    </Style>
+  </UserControl.Resources>
+  <DockPanel>
+    <Border
+      x:Name="ExitNotice"
+      DockPanel.Dock="Top"
+      Visibility="Collapsed"
+      Background="{DynamicResource Panel}"
+      BorderBrush="{DynamicResource Accent}"
+      BorderThickness="3,0,0,0"
+      Padding="12,8">
+      <DockPanel>
+        <Button
+          x:Name="KeepEditing"
+          Content="继续编辑"
+          Style="{StaticResource PrimaryButton}"
+          DockPanel.Dock="Right"
+          Click="Keep_Click" />
+        <Button
+          x:Name="Discard"
+          Content="放弃更改"
+          Margin="8,0"
+          DockPanel.Dock="Right"
+          Click="Discard_Click" />
+        <TextBlock
+          x:Name="ExitReason"
+          VerticalAlignment="Center"
+          TextWrapping="Wrap" />
+      </DockPanel>
+    </Border>
+    <TabControl
+      x:Name="Pages"
+      SelectionChanged="Page_Changed">
+      <TabItem
+        x:Name="GpioTab"
+        Header="GPIO 连线"
+        ToolTip="从任一端拖线，或选择两端后连接。片内连线不占封装脚。">
+        <DockPanel
+          Margin="14,10">
+          <DockPanel
+            DockPanel.Dock="Bottom"
+            Margin="0,8,0,0">
+            <WrapPanel
+              DockPanel.Dock="Right"
+              VerticalAlignment="Center">
+              <Button
+                x:Name="UndoButton"
+                Content="撤销"
+                ToolTip="撤销连线 Ctrl+Z"
+                Click="Undo_Click"
+                Margin="0,0,8,0" />
+              <Button
+                x:Name="RedoButton"
+                Content="重做"
+                ToolTip="重做连线 Ctrl+Y"
+                Click="Redo_Click"
+                Margin="0,0,16,0" />
+              <Button
+                x:Name="ApplyButton"
+                Style="{StaticResource PrimaryButton}"
+                Content="应用并生成"
+                Click="Apply_Click" />
+            </WrapPanel>
+            <TextBox
+              x:Name="Message"
+              IsReadOnly="True"
+              MaxHeight="90"
+              TextWrapping="Wrap"
+              VerticalScrollBarVisibility="Auto"
+              VerticalAlignment="Center"
+              Margin="0,0,12,0"
+              Background="Transparent"
+              BorderThickness="0" />
+          </DockPanel>
+          <ScrollViewer
+            VerticalScrollBarVisibility="Auto"
+            HorizontalScrollBarVisibility="Disabled"
+            x:Name="Body">
+            <Grid
+              x:Name="Layout">
+              <Grid.RowDefinitions>
+                <RowDefinition
+                  Height="Auto" />
+                <RowDefinition
+                  Height="3*"
+                  MinHeight="218" />
+                <RowDefinition
+                  Height="Auto" />
+                <RowDefinition
+                  Height="2*"
+                  MinHeight="145" />
+              </Grid.RowDefinitions>
+              <StackPanel>
+                <WrapPanel
+                  VerticalAlignment="Center"
+                  Margin="0,0,0,6">
+                  <Label
+                    Content="MCU 组"
+                    Target="{Binding ElementName=Bank}" />
+                  <ComboBox
+                    x:Name="Bank"
+                    MinWidth="132"
+                    SelectionChanged="Bank_Changed"
+                    Margin="4,0,12,0" />
+                  <Label
+                    Content="启动值"
+                    Target="{Binding ElementName=Initial}" />
+                  <TextBox
+                    x:Name="Initial"
+                    Text="0"
+                    MinWidth="62"
+                    MaxLength="3"
+                    ToolTip="仅 MCU 输出有效，按总线位宽填写十进制值"
+                    Margin="4,0,12,0" />
+                  <Button
+                    x:Name="FindButton"
+                    Content="找空位"
+                    Click="Find_Click"
+                    Margin="0,0,8,0"
+                    ToolTip="为所选端口寻找连续空位，优先当前组" />
+                  <Button
+                    x:Name="ConnectButton"
+                    Content="连接"
+                    Click="Connect_Click"
+                    Margin="0,0,8,0" />
+                  <Button
+                    x:Name="RemoveButton"
+                    Content="断开"
+                    Click="Remove_Click"
+                    Margin="0,0,16,0"
+                    ToolTip="断开所选连线并保留已保存的端口声明  Delete" />
+                  <Label
+                    Content="筛选端口"
+                    Target="{Binding ElementName=Search}" />
+                  <TextBox
+                    x:Name="Search"
+                    Width="142"
+                    Margin="4,0,4,0"
+                    TextChanged="Search_Changed"
+                    ToolTip="按端口名、GPIO 或方向筛选" />
+                  <Button
+                    Content="清除"
+                    Click="ClearSearch_Click"
+                    Margin="0,0,8,0" />
+                  <Button
+                    x:Name="LocateButton"
+                    Content="定位连线"
+                    Click="Locate_Click"
+                    ToolTip="切换到已连接的 GPIO 组，选中实际起始位" />
+                  <Button
+                    x:Name="ExplainAi"
+                    Content="AI 解释接口"
+                    Click="ExplainAi_Click"
+                    Margin="8,0,0,0"
+                    ToolTip="按已应用的 GPIO 连线和 IP 寄存器表起草提问，获取接口说明与 C 示例。发送前可编辑。" />
+                </WrapPanel>
+              </StackPanel>
+              <Grid
+                Grid.Row="1"
+                x:Name="Board"
+                Background="Transparent"
+                AllowDrop="True"
+                PreviewDragOver="Drag_Over"
+                PreviewDrop="Drag_Drop"
+                DragLeave="Drag_Leave">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition
+                    Width="33*" />
+                  <ColumnDefinition
+                    Width="30*" />
+                  <ColumnDefinition
+                    Width="37*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                  <RowDefinition
+                    Height="Auto" />
+                  <RowDefinition />
+                </Grid.RowDefinitions>
+                <TextBlock
+                  x:Name="BankTitle"
+                  Text="MCU · GPIO"
+                  Margin="0,0,0,6"
+                  FontWeight="SemiBold"
+                  TextWrapping="Wrap" />
+                <TextBlock
+                  Grid.Column="1"
+                  Text="写入 →      ← 读取"
+                  HorizontalAlignment="Center"
+                  Foreground="{DynamicResource Muted}"
+                  TextWrapping="Wrap" />
+                <TextBlock
+                  Grid.Column="2"
+                  x:Name="PortTitle"
+                  Text="FPGA · user_logic"
+                  Margin="0,0,0,6"
+                  FontWeight="SemiBold"
+                  TextWrapping="Wrap" />
+                <ListBox
+                  Grid.Row="1"
+                  x:Name="Bits"
+                  PreviewMouseLeftButtonDown="StartDrag"
+                  PreviewMouseMove="MoveDrag"
+                  SelectionChanged="Selection_Changed"
+                  ScrollViewer.ScrollChanged="Scroll_Changed" />
+                <Canvas
+                  x:Name="Wires"
+                  Grid.Row="1"
+                  Grid.Column="1"
+                  ClipToBounds="True"
+                  SizeChanged="Wires_SizeChanged" />
+                <ListBox
+                  Grid.Row="1"
+                  Grid.Column="2"
+                  x:Name="Ports"
+                  PreviewMouseLeftButtonDown="StartDrag"
+                  PreviewMouseMove="MoveDrag"
+                  SelectionChanged="Selection_Changed"
+                  ScrollViewer.ScrollChanged="Scroll_Changed" />
+              </Grid>
+              <StackPanel
+                Grid.Row="2">
+                <DockPanel
+                  Margin="0,5,0,5">
+                  <Button
+                    x:Name="ClockMode"
+                    Content="改为寄存 1 拍"
+                    DockPanel.Dock="Right"
+                    Margin="8,0,0,0"
+                    Click="ClockMode_Click"
+                    ToolTip="在 SYSCLK 上升沿采样数据、使能和复位。FPGA 输入和 GPIO 回读会延迟一个系统时钟周期。" />
+                  <TextBlock
+                    x:Name="Selection"
+                    VerticalAlignment="Center"
+                    TextWrapping="Wrap" />
+                </DockPanel>
+                <WrapPanel
+                  x:Name="AddPanel"
+                  Margin="0,0,0,8">
+                  <Label
+                    Content="新端口"
+                    Target="{Binding ElementName=PortName}" />
+                  <TextBox
+                    x:Name="PortName"
+                    Width="148"
+                    MaxLength="63"
+                    Margin="4,0,8,0" />
+                  <ComboBox
+                    x:Name="Direction"
+                    SelectedIndex="0"
+                    Margin="0,0,8,0"
+                    AutomationProperties.Name="新端口方向"
+                    MinWidth="142">
+                    <ComboBoxItem
+                      x:Name="WriteDirection"
+                      Content="MCU → FPGA" />
+                    <ComboBoxItem
+                      Content="MCU ← FPGA" />
+                  </ComboBox>
+                  <Label
+                    Content="位宽"
+                    Target="{Binding ElementName=WidthPicker}" />
+                  <ComboBox
+                    x:Name="WidthPicker"
+                    MinWidth="64"
+                    Margin="4,0,8,0" />
+                  <Label
+                    Content="启动值"
+                    Target="{Binding ElementName=NewInitial}" />
+                  <TextBox
+                    x:Name="NewInitial"
+                    Text="0"
+                    MinWidth="58"
+                    MaxLength="3"
+                    Margin="4,0,8,0"
+                    IsEnabled="{Binding IsSelected, ElementName=WriteDirection}" />
+                  <CheckBox
+                    x:Name="NewRegister"
+                    Content="写入寄存 1 拍"
+                    IsChecked="True"
+                    Margin="4,0,12,0"
+                    VerticalAlignment="Center"
+                    IsEnabled="{Binding IsSelected, ElementName=WriteDirection}"
+                    ToolTip="仅 MCU → FPGA 生效。按系统时钟采样，适合 200 MHz 电平回环。跨时钟仍需同步。" />
+                  <Button
+                    x:Name="FindNewButton"
+                    Content="找空位"
+                    Click="Find_Click"
+                    Margin="0,0,8,0"
+                    ToolTip="按新端口位宽查找连续空位" />
+                  <Button
+                    x:Name="NewPortButton"
+                    Content="新建并连接"
+                    Click="New_Click" />
+                </WrapPanel>
+              </StackPanel>
+              <TabControl
+                Grid.Row="3"
+                x:Name="Preview">
+                <TabItem
+                  Header="位映射"
+                  x:Name="BitsTab">
+                  <ScrollViewer
+                    VerticalScrollBarVisibility="Auto"
+                    HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel
+                      Margin="10,6">
+                      <WrapPanel>
+                        <TextBlock
+                          x:Name="BitHint"
+                          Foreground="{DynamicResource Muted}"
+                          TextWrapping="Wrap"
+                          VerticalAlignment="Center"
+                          Margin="0,0,12,0" />
+                        <Button
+                          x:Name="ResetExample"
+                          Content="还原示例"
+                          Click="ResetExample_Click" />
+                      </WrapPanel>
+                      <WrapPanel
+                        x:Name="BitValues"
+                        Margin="0,6,0,4" />
+                      <TextBlock
+                        x:Name="Example"
+                        FontFamily="Consolas, Microsoft YaHei UI"
+                        TextWrapping="Wrap" />
+                    </StackPanel>
+                  </ScrollViewer>
+                </TabItem>
+                <TabItem
+                  Header="连线变更">
+                  <TextBox
+                    x:Name="Changes"
+                    Style="{StaticResource LinkCode}"
+                    TextWrapping="Wrap" />
+                </TabItem>
+                <TabItem
+                  Header="信号路径"
+                  x:Name="SourceTab">
+                  <DockPanel>
+                    <DockPanel
+                      DockPanel.Dock="Top"
+                      Margin="0,2,0,4">
+                      <Button
+                        DockPanel.Dock="Right"
+                        x:Name="OpenMatch"
+                        Content="定位源码"
+                        Click="OpenMatch_Click"
+                        Margin="8,0,0,0" />
+                      <TextBlock
+                        x:Name="SourceHint"
+                        VerticalAlignment="Center"
+                        TextWrapping="Wrap"
+                        Foreground="{DynamicResource Muted}" />
+                    </DockPanel>
+                    <ListBox
+                      x:Name="References"
+                      MouseDoubleClick="OpenMatch_Click">
+                      <ListBox.ItemTemplate>
+                        <DataTemplate>
+                          <TextBlock
+                            Text="{Binding}"
+                            TextWrapping="Wrap"
+                            Margin="6,2"
+                            FontFamily="Consolas, Microsoft YaHei UI" />
+                        </DataTemplate>
+                      </ListBox.ItemTemplate>
+                    </ListBox>
+                  </DockPanel>
+                </TabItem>
+                <TabItem
+                  Header="C 接口">
+                  <TextBox
+                    x:Name="CCode"
+                    Style="{StaticResource LinkCode}" />
+                </TabItem>
+                <TabItem
+                  Header="Verilog">
+                  <TextBox
+                    x:Name="Verilog"
+                    Style="{StaticResource LinkCode}" />
+                </TabItem>
+                <TabItem
+                  Header="VE">
+                  <TextBox
+                    x:Name="Mapping"
+                    Style="{StaticResource LinkCode}" />
+                </TabItem>
+                <TabItem
+                  Header="系统信号">
+                  <TextBox
+                    x:Name="SystemSignals"
+                    Style="{StaticResource LinkCode}"
+                    TextWrapping="Wrap" />
+                </TabItem>
+              </TabControl>
+            </Grid>
+          </ScrollViewer>
+        </DockPanel>
+      </TabItem>
+      <TabItem
+        x:Name="IpTab"
+        Header="轻量 IP"
+        ToolTip="添加模块、接线、管理 IP 包或运行 RTL 自检" />
+    </TabControl>
+  </DockPanel>
+</UserControl>

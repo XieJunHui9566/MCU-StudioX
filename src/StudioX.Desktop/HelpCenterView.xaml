@@ -69,7 +69,7 @@
     <Border
       BorderBrush="{DynamicResource Border}"
       BorderThickness="0,0,0,1"
-      Padding="18,12">
+      Padding="18,6">
       <DockPanel>
         <Button
           x:Name="CatalogToggle"
@@ -86,11 +86,6 @@
           VerticalAlignment="Center"
           Margin="10,0,0,0" />
         <StackPanel>
-          <TextBlock
-            Text="帮助中心"
-            FontSize="18"
-            FontWeight="SemiBold"
-            Margin="0,0,0,6" />
           <Grid>
             <TextBox
               x:Name="SearchBox"
@@ -125,8 +120,8 @@
           <TextBlock
             x:Name="ResultStatus"
             Foreground="{DynamicResource Muted}"
-            FontSize="12"
-            Margin="0,6,0,0"
+            FontSize="{DynamicResource WorkbenchDetailSize}"
+            Margin="0,3,0,0"
             TextWrapping="Wrap" />
         </StackPanel>
       </DockPanel>
@@ -181,7 +176,7 @@
                   <TextBlock
                     Text="{Binding Category}"
                     Foreground="{DynamicResource Muted}"
-                    FontSize="11"
+                    FontSize="{DynamicResource WorkbenchCaptionSize}"
                     Margin="0,4,0,0" />
                 </StackPanel>
               </DataTemplate>
@@ -199,27 +194,21 @@
           <RowDefinition
             Height="Auto" />
         </Grid.RowDefinitions>
-        <StackPanel
-          Margin="24,18,24,12">
-          <DockPanel>
-            <Button
-              x:Name="CopyButton"
-              Content="复制本篇"
-              Click="CopyArticle_Click"
-              DockPanel.Dock="Right"
-              Margin="12,0,0,0" />
-            <TextBlock
-              x:Name="ArticleTitle"
-              FontSize="25"
-              FontWeight="SemiBold"
-              TextWrapping="Wrap" />
-          </DockPanel>
+        <DockPanel
+          Margin="24,8,24,6">
+          <Button
+            x:Name="CopyButton"
+            Content="复制本篇"
+            Click="CopyArticle_Click"
+            DockPanel.Dock="Right"
+            Margin="12,0,0,0" />
           <TextBlock
-            x:Name="ArticleSummary"
-            Foreground="{DynamicResource Muted}"
+            x:Name="ArticleTitle"
+            FontSize="25"
+            FontWeight="SemiBold"
             TextWrapping="Wrap"
-            Margin="0,10,0,0" />
-        </StackPanel>
+            VerticalAlignment="Center" />
+        </DockPanel>
         <FlowDocumentScrollViewer
           x:Name="ArticleBody"
           Grid.Row="1"
@@ -231,18 +220,23 @@
           AutomationProperties.Name="帮助正文" />
         <Border
           Grid.Row="2"
-          Padding="24,10"
+          Padding="24,6,24,1"
           BorderBrush="{DynamicResource Border}"
           BorderThickness="0,1,0,0">
-          <StackPanel>
+          <DockPanel>
             <TextBlock
               Text="继续阅读"
               Foreground="{DynamicResource Muted}"
-              FontSize="12"
-              Margin="0,0,0,6" />
-            <WrapPanel
-              x:Name="RelatedTopics" />
-          </StackPanel>
+              FontSize="{DynamicResource WorkbenchDetailSize}"
+              Margin="0,8,12,0" />
+            <ScrollViewer
+              MaxHeight="85"
+              VerticalScrollBarVisibility="Auto"
+              HorizontalScrollBarVisibility="Disabled">
+              <WrapPanel
+                x:Name="RelatedTopics" />
+            </ScrollViewer>
+          </DockPanel>
         </Border>
       </Grid>
     </Grid>

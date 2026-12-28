@@ -1,5 +1,6 @@
 namespace StudioX.Application.CodeIntelligence;
 
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
@@ -9,7 +10,7 @@ using StudioX.Foundation;
 /// <summary>独立子进程上的 LSP 消息通道；UTF-8 字节分帧与 UTF-16 文本坐标分开处理。</summary>
 internal sealed class LanguageServerConnection : IAsyncDisposable
 {
-    private readonly Process process;
+    private readonly ToolProtocolProcess process;
     private readonly SemaphoreSlim writer = new(1, 1);
     private readonly ConcurrentDictionary<int, TaskCompletionSource<JsonElement>> pending = new();
     private readonly CancellationTokenSource lifetime = new();
@@ -56,7 +57,8 @@ internal sealed class LanguageServerConnection : IAsyncDisposable
         {
             start.ArgumentList.Add(argument);
         }
-        process = Process.Start(start) ?? throw new StudioXException("LANGUAGE_START", "无法启动代码提示服务。");
+        var indexDirectory = Directory.CreateDirectory(PathBoundary.Resolve(cacheDirectory, ".cache")).FullName;
+        process = ToolProtocolProcess.Launch(start, errorCode: "LANGUAGE_START", writeDirectories: [indexDirectory]);
         reader = ReadAsync();
         errors = Task.Run(async () =>
         {
@@ -175,67 +177,22 @@ internal sealed class LanguageServerConnection : IAsyncDisposable
         Exception terminalFailure = new StudioXException("LANGUAGE_EXITED", "代码提示服务已关闭。");
         try
         {
-            var stream = process.StandardOutput.BaseStream;
-            var single = new byte[1];
+            var input = new LanguageServerMessageReader(process.StandardOutput.BaseStream);
             while (!lifetime.IsCancellationRequested)
             {
-                var header = new StringBuilder();
-                while (true)
+                var length = await input.ReadHeaderAsync(lifetime.Token).ConfigureAwait(false);
+                var buffer = ArrayPool<byte>.Shared.Rent(length);
+                try
                 {
-                    if (await stream.ReadAsync(single, lifetime.Token).ConfigureAwait(false) == 0)
-                    {
-                        throw new EndOfStreamException("clangd 输出已结束。");
-                    }
-                    header.Append((char)single[0]);
-                    if (header.Length > 8192)
-                    {
-                        throw new IOException("LSP 消息头超出限制。");
-                    }
-                    if (header.Length >= 4 && header.ToString(header.Length - 4, 4) == "\r\n\r\n")
-                    {
-                        break;
-                    }
+                    var body = buffer.AsMemory(0, length);
+                    await input.ReadBodyAsync(body, lifetime.Token).ConfigureAwait(false);
+                    using var json = JsonDocument.Parse(body);
+                    await DispatchAsync(json.RootElement).ConfigureAwait(false);
                 }
-                var length = header.ToString().Split("\r\n").Where(line => line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
-                    .Select(line => int.Parse(line[15..].Trim(), System.Globalization.CultureInfo.InvariantCulture)).Single();
-                if (length is < 0 or > 16 * 1024 * 1024)
+                finally
                 {
-                    throw new IOException("LSP 消息体超出限制。");
-                }
-                var body = new byte[length];
-                await stream.ReadExactlyAsync(body, lifetime.Token).ConfigureAwait(false);
-                using var json = JsonDocument.Parse(body);
-                var message = json.RootElement;
-                if (message.TryGetProperty("id", out var id) && !message.TryGetProperty("method", out _))
-                {
-                    if (id.TryGetInt32(out var number) && pending.TryRemove(number, out var completion))
-                    {
-                        if (message.TryGetProperty("error", out var error))
-                        {
-                            completion.TrySetException(new StudioXException("LANGUAGE_REQUEST", error.ToString()));
-                        }
-                        else
-                        {
-                            completion.TrySetResult(message.GetProperty("result").Clone());
-                        }
-                    }
-                }
-                else if (message.TryGetProperty("id", out var requestId))
-                {
-                    await SendAsync(new
-                    {
-                        jsonrpc = "2.0",
-                        id = requestId.Clone(),
-                        error = new
-                        {
-                            code = -32601,
-                            message = "Unsupported client method"
-                        }
-                    }, lifetime.Token).ConfigureAwait(false);
-                }
-                else if (message.TryGetProperty("method", out var method) && message.TryGetProperty("params", out var parameters))
-                {
-                    notification?.Invoke(method.GetString() ?? "", parameters);
+                    // JsonDocument 借用正文内存，完成派发和结果复制之后才能归还。
+                    ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
                 }
             }
         }
@@ -260,6 +217,47 @@ internal sealed class LanguageServerConnection : IAsyncDisposable
             }
         }
     }
+
+    private async ValueTask DispatchAsync(JsonElement message)
+    {
+        if (message.TryGetProperty("id", out var id))
+        {
+            if (message.TryGetProperty("method", out _))
+            {
+                await SendAsync(new
+                {
+                    jsonrpc = "2.0",
+                    id = id.Clone(),
+                    error = new
+                    {
+                        code = -32601,
+                        message = "Unsupported client method"
+                    }
+                }, lifetime.Token).ConfigureAwait(false);
+            }
+            else if (id.TryGetInt32(out var number) && pending.TryGetValue(number, out var completion))
+            {
+                // 等待者由 RequestAsync 的 finally 移除。解析失败时仍可通过通道终止路径交付原始错误。
+                if (message.TryGetProperty("error", out var error))
+                {
+                    completion.TrySetException(new StudioXException("LANGUAGE_REQUEST", error.ToString()));
+                }
+                else if (message.TryGetProperty("result", out var result))
+                {
+                    completion.TrySetResult(result.Clone());
+                }
+                else
+                {
+                    completion.TrySetException(new StudioXException("LANGUAGE_REQUEST", "clangd 响应缺少 result 或 error。"));
+                }
+            }
+        }
+        else if (message.TryGetProperty("method", out var method) && message.TryGetProperty("params", out var parameters))
+        {
+            notification?.Invoke(method.GetString() ?? "", parameters);
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref disposed, 1) != 0)
@@ -297,9 +295,16 @@ internal sealed class LanguageServerConnection : IAsyncDisposable
         }
         finally
         {
-            process.Dispose();
-            lifetime.Dispose();
-            writer.Dispose();
+            try
+            {
+                // 服务已提前退出时上面的等待可能同步完成。目录复核和撤权仍须离开 UI 线程，并在重开前完成。
+                await Task.Run(process.Dispose).ConfigureAwait(false);
+            }
+            finally
+            {
+                lifetime.Dispose();
+                writer.Dispose();
+            }
         }
     }
 }

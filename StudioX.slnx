@@ -63,6 +63,8 @@
     <Project
       Path="tools/StudioX.ProjectHealthValidation/StudioX.ProjectHealthValidation.csproj" />
     <Project
+      Path="tools/StudioX.ProjectVerifyValidation/StudioX.ProjectVerifyValidation.csproj" />
+    <Project
       Path="tools/StudioX.ToolManagementValidation/StudioX.ToolManagementValidation.csproj" />
     <Project
       Path="tools/StudioX.ToolchainArchiveValidation/StudioX.ToolchainArchiveValidation.csproj" />

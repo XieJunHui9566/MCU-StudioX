@@ -1,0 +1,102 @@
+{
+  "formatVersion": 3,
+  "id": "encoder",
+  "version": "1.0.0",
+  "title": "正交编码器",
+  "binding": "Encoder",
+  "parameters": [
+    {
+      "name": "CHANNELS",
+      "label": "通道数",
+      "minimum": 1,
+      "maximum": 4,
+      "defaultValue": 4
+    },
+    {
+      "name": "SAMPLES",
+      "label": "稳定采样次数",
+      "minimum": 2,
+      "maximum": 256,
+      "defaultValue": 8
+    },
+    {
+      "name": "DIVIDER",
+      "label": "采样分频",
+      "minimum": 1,
+      "maximum": 4096,
+      "defaultValue": 16
+    }
+  ],
+  "inputs": [
+    {
+      "name": "a",
+      "width": "CHANNELS"
+    },
+    {
+      "name": "b",
+      "width": "CHANNELS"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "step",
+      "width": "CHANNELS"
+    },
+    {
+      "name": "reverse",
+      "width": "CHANNELS"
+    },
+    {
+      "name": "error",
+      "width": "CHANNELS"
+    }
+  ],
+  "windowBytes": 0,
+  "registers": [],
+  "resources": {
+    "lut": 44,
+    "m9k": 0,
+    "parameter": "CHANNELS",
+    "lutPerUnit": 76,
+    "m9kPerUnit": 0
+  },
+  "statusFields": [
+    {
+      "name": "position",
+      "lsb": 0,
+      "width": 16
+    },
+    {
+      "name": "select",
+      "lsb": 16,
+      "width": 4
+    },
+    {
+      "name": "valid",
+      "lsb": 20,
+      "width": 1
+    },
+    {
+      "name": "error",
+      "lsb": 21,
+      "width": 1
+    },
+    {
+      "name": "reverse",
+      "lsb": 22,
+      "width": 1
+    }
+  ],
+  "commandFields": [
+    {
+      "name": "select",
+      "lsb": 0,
+      "width": 4
+    },
+    {
+      "name": "clear",
+      "lsb": 4,
+      "width": 4
+    }
+  ]
+}

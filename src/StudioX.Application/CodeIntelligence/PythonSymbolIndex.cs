@@ -43,8 +43,9 @@ internal sealed class PythonSymbolIndex
         {
             get; set;
         }
-        internal string Key => Document.Path + ":" + At.Start;
     }
+
+    private readonly record struct ChainPrefix(int Index, Scope Scope, Symbol? Value);
 
     private readonly Dictionary<string, Document> documents = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Symbol> modules = new(StringComparer.Ordinal);
@@ -58,8 +59,9 @@ internal sealed class PythonSymbolIndex
             token.ThrowIfCancellationRequested();
             var doc = new Document(source.Key, source.Value, token);
             documents.Add(source.Key, doc);
-            var module = new Symbol(doc, new(ModuleName(source.Key), 0, 0, true), doc.Root) { Body = doc.Root };
-            modules.TryAdd(ModuleName(source.Key), module);
+            var name = ModuleName(source.Key);
+            var module = new Symbol(doc, new(name, 0, 0, true), doc.Root) { Body = doc.Root };
+            modules.TryAdd(name, module);
             Parse(doc);
         }
     }
@@ -75,7 +77,8 @@ internal sealed class PythonSymbolIndex
         {
             index = doc.Tokens.FindIndex(item => item.Name && item.End == offset);
         }
-        if (index < 0 || ResolveAt(doc, index, 0) is not { } symbol)
+        ChainPrefix prefix = default;
+        if (index < 0 || ResolveAt(doc, index, ref prefix) is not { } symbol)
         {
             return [];
         }
@@ -86,10 +89,12 @@ internal sealed class PythonSymbolIndex
         var result = new List<CodeLocation>();
         foreach (var source in documents.Values.Where(item => !item.Path.StartsWith(MicroPythonApiDocuments.Prefix, StringComparison.Ordinal)))
         {
+            prefix = default;
             for (var i = 0; i < source.Tokens.Count; i++)
             {
                 token.ThrowIfCancellationRequested();
-                if (source.Tokens[i].Name && ResolveAt(source, i, 0)?.Key == symbol.Key)
+                // 模块和首行首列的变量可能有相同坐标。索引中同一绑定始终对应同一个符号实例。
+                if (source.Tokens[i].Name && ReferenceEquals(ResolveAt(source, i, ref prefix), symbol))
                 {
                     result.Add(Location(source, source.Tokens[i]));
                 }
@@ -156,9 +161,15 @@ internal sealed class PythonSymbolIndex
             {
                 scope = scope.Parent;
             }
-            foreach (var item in line)
+            if (scope != doc.Root)
             {
-                doc.Scopes[item.Start] = scope;
+                foreach (var item in line)
+                {
+                    if (item.Name)
+                    {
+                        doc.Scopes[item.Start] = scope;
+                    }
+                }
             }
             var first = line[0].Value == "async" ? 1 : 0;
             if (first >= line.Count)
@@ -319,16 +330,16 @@ internal sealed class PythonSymbolIndex
         return scope;
     }
 
-    private Symbol? ResolveAt(Document doc, int index, int depth)
+    private Symbol? ResolveAt(Document doc, int index, ref ChainPrefix prefix)
     {
-        if (depth > 24 || !doc.Tokens[index].Name || PythonCatalog.KeywordSet.Contains(doc.Tokens[index].Value))
+        if (!doc.Tokens[index].Name || PythonCatalog.KeywordSet.Contains(doc.Tokens[index].Value))
         {
             return null;
         }
         var at = doc.Tokens[index];
         if (doc.Bindings.TryGetValue(at.Start, out var bound))
         {
-            return FollowImport(bound, depth + 1);
+            return FollowImport(bound, 1);
         }
         if (index > 0 && index + 1 < doc.Tokens.Count && doc.Tokens[index + 1].Value == "=" &&
             doc.Tokens[index - 1].Value is "(" or "," && (index + 2 == doc.Tokens.Count || doc.Tokens[index + 2].Value != "="))
@@ -336,54 +347,67 @@ internal sealed class PythonSymbolIndex
             // 关键字参数名称属于被调用函数，不能按当前作用域的同名变量算作引用。
             return null;
         }
-        var parts = new List<string> { at.Value };
-        while (index >= 2 && doc.Tokens[index - 1].Value == "." && doc.Tokens[index - 2].Name)
+        var scope = doc.Scopes.GetValueOrDefault(at.Start) ?? doc.Root;
+        // 顺序查找引用时只向前延长同一作用域、紧邻点号的链。单次跳转则从链首顺序求值。
+        Symbol? result;
+        if (index >= 2 && prefix.Index == index - 2 && prefix.Scope == scope && doc.Tokens[index - 1].Value == ".")
         {
-            parts.Insert(0, doc.Tokens[index - 2].Value);
-            index -= 2;
+            result = ResolveMember(prefix.Value, at.Value, 1);
         }
-        return ResolveChain(doc.Scopes.GetValueOrDefault(at.Start) ?? doc.Root, parts, depth + 1);
-    }
-
-    private Symbol? ResolveChain(Scope scope, IReadOnlyList<string> parts, int depth)
-    {
-        if (depth > 24 || parts.Count == 0)
+        else
         {
-            return null;
-        }
-        Symbol? symbol = null;
-        var initial = BindingScope(scope, parts[0]);
-        for (var current = initial; current is not null; current = current.Parent)
-        {
-            if ((ReferenceEquals(current, initial) || !current.IsClass) && current.Names.TryGetValue(parts[0], out symbol))
+            var start = index;
+            while (start >= 2 && doc.Tokens[start - 1].Value == "." && doc.Tokens[start - 2].Name)
             {
-                break;
+                token.ThrowIfCancellationRequested();
+                start -= 2;
+            }
+            result = ResolveName(scope, doc.Tokens[start].Value, 1);
+            for (var i = start + 2; result is not null && i <= index; i += 2)
+            {
+                result = ResolveMember(result, doc.Tokens[i].Value, 1);
             }
         }
+        prefix = new(index, scope, result);
+        return result;
+    }
+
+    private Symbol? ResolveName(Scope scope, string name, int depth)
+    {
+        var initial = BindingScope(scope, name);
+        for (var current = initial; current is not null; current = current.Parent)
+        {
+            if ((ReferenceEquals(current, initial) || !current.IsClass) && current.Names.TryGetValue(name, out var symbol))
+            {
+                return FollowImport(symbol, depth + 1);
+            }
+        }
+        return null;
+    }
+
+    private Symbol? ResolveMember(Symbol? symbol, string member, int depth)
+    {
         if (symbol is null)
         {
             return null;
         }
-        symbol = FollowImport(symbol, depth + 1);
-        for (var i = 1; symbol is not null && i < parts.Count; i++)
+        token.ThrowIfCancellationRequested();
+        var body = symbol.Body;
+        if (body is null && symbol.Value is { Length: > 0 } value && depth < 24)
         {
-            var body = symbol.Body;
-            if (body is null && symbol.Value is { } value)
+            var inferred = ResolveName(symbol.Owner, value[0], depth + 1);
+            for (var i = 1; inferred is not null && i < value.Length; i++)
             {
-                var inferred = ResolveChain(symbol.Owner, value, depth + 1);
-                body = inferred?.Body;
+                inferred = ResolveMember(inferred, value[i], depth + 1);
             }
-            if (body is null && symbol.At.Value is "self" or "cls" && symbol.Owner.Parent?.IsClass == true)
-            {
-                body = symbol.Owner.Parent;
-            }
-            symbol = body?.Names.GetValueOrDefault(parts[i]);
-            if (symbol is not null)
-            {
-                symbol = FollowImport(symbol, depth + 1);
-            }
+            body = inferred?.Body;
         }
-        return symbol;
+        if (body is null && symbol.At.Value is "self" or "cls" && symbol.Owner.Parent?.IsClass == true)
+        {
+            body = symbol.Owner.Parent;
+        }
+        var next = body?.Names.GetValueOrDefault(member);
+        return next is null ? null : FollowImport(next, depth + 1);
     }
 
     private Symbol? FollowImport(Symbol symbol, int depth)

@@ -105,33 +105,11 @@ public sealed partial class StcIspService(ToolsetCatalog catalog, string runtime
             }
             previousFailure = (previousFailure is null ? "" : previousFailure + "；") + bundled.Message;
         }
-        foreach (var directory in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
-        {
-            var path = directory.Trim().Trim('"');
-            if (!Path.IsPathFullyQualified(path))
-            {
-                continue;
-            }
-            candidate = Path.Combine(path, "stcgal.exe");
-            if (!File.Exists(candidate))
-            {
-                continue;
-            }
-            var discovered = await InspectToolAsync(candidate, token);
-            if (discovered.Available)
-            {
-                return discovered with
-                {
-                    Message = previousFailure is null ? discovered.Message : previousFailure + "；已回退到 PATH 中的可用运行时。"
-                };
-            }
-            previousFailure = (previousFailure is null ? "" : previousFailure + "；") + discovered.Message;
-        }
         return new(false, null, null, (previousFailure is null ? "" : previousFailure + "；") +
-            "未找到可用的 stcgal.exe；请安装 stcgal 1.10，或选择已安装的 stcgal.exe。此检查不访问开发板。");
+            "未找到可用的 stcgal.exe，请修复内置运行时或明确选择 stcgal 1.10。此检查不访问开发板。");
     }
 
-    private static async Task<StcIspToolStatus> InspectToolAsync(string? programmerExecutable, CancellationToken token)
+    private async Task<StcIspToolStatus> InspectToolAsync(string? programmerExecutable, CancellationToken token)
     {
         if (string.IsNullOrWhiteSpace(programmerExecutable) || !Path.IsPathFullyQualified(programmerExecutable) ||
             !string.Equals(Path.GetFileName(programmerExecutable), "stcgal.exe", StringComparison.OrdinalIgnoreCase) || !File.Exists(programmerExecutable))
@@ -149,9 +127,14 @@ public sealed partial class StcIspService(ToolsetCatalog catalog, string runtime
         try
         {
             // 同一个 Python 环境必须提供 stcgal 1.10、pyserial 和 tqdm。只导入模块，不连接串口。
-            var result = await new ProcessRunner().RunAsync(new(python,
-                ["-B", "-c", "import stcgal,serial,tqdm; print('STUDIOX_STCGAL=' + stcgal.__version__)"],
-                scripts, TimeSpan.FromSeconds(15), RemoveEnvironment: ["PYTHONHOME", "PYTHONPATH"]), token);
+            string[] args = ["-I", "-B", "-c", "import stcgal,serial,tqdm; print('STUDIOX_STCGAL=' + stcgal.__version__)"];
+            var supplied = Path.Combine(runtime, "stc-isp");
+            var result = OperatingSystem.IsWindows() && HostPlatform.PathComparer.Equals(python, Path.Combine(supplied, "python.exe"))
+                ? await InspectBundledAsync(supplied, args, token)
+                : await new ProcessRunner().RunAsync(new(python, args, scripts, TimeSpan.FromSeconds(15))
+                {
+                    WriteDirectories = []
+                }, token);
             if (!result.Success || !result.StandardOutput.Contains("STUDIOX_STCGAL=1.10", StringComparison.Ordinal))
             {
                 return new(false, programmer, python, "所选环境未提供 stcgal 1.10、pyserial 或 tqdm：" + (result.StandardError + result.StandardOutput).Trim());
@@ -162,6 +145,36 @@ public sealed partial class StcIspService(ToolsetCatalog catalog, string runtime
         {
             return new(false, programmer, python, "无法检查 stcgal：" + ex.Message);
         }
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static async Task<ProcessResult> InspectBundledAsync(string runtime, string[] arguments, CancellationToken token)
+    {
+        // 探测阶段只需嵌入式 Python 与随包模块。串口访问仍由明确授权的独立下载会话负责。
+        using var workspace = new ToolWorkspace();
+        var root = workspace.DirectoryPath;
+        var files = ToolsetSnapshot.Capture(runtime, token).Files;
+        long size = 0;
+        foreach (var relative in files)
+        {
+            token.ThrowIfCancellationRequested();
+            if (relative.StartsWith("licenses/", StringComparison.OrdinalIgnoreCase) ||
+                relative.StartsWith("Scripts/", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            var source = PathBoundary.Resolve(runtime, relative);
+            var target = PathBoundary.Resolve(root, relative);
+            size += new FileInfo(source).Length;
+            if (size > 64 * 1024 * 1024)
+            {
+                throw new StudioXException("STC_ISP_TOOL", "内置串口运行时超过离线探测大小上限。");
+            }
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(source, target);
+        }
+        return await WindowsOfflineTool.RunAsync(workspace, new(Path.Combine(root, "python.exe"), arguments,
+            root, TimeSpan.FromSeconds(15)), token);
     }
 
     /// <summary>只读预检型号、构建凭据、HEX 与工具；不创建下载快照，也不访问 COM 口。</summary>
@@ -291,7 +304,7 @@ public sealed partial class StcIspService(ToolsetCatalog catalog, string runtime
             var log = new StringBuilder();
             var capture = new DownloadOutput(log, output);
             capture.Report($"STC ISP · {prepared.ExpectedModel} · {prepared.Port}\n固件：{prepared.SourceImage}\nSHA-256：{prepared.ImageSha256}\n准备日志：{prepared.LogPath}\n下载前请关闭占用该 COM 口的串口监视器。按开发板电源/下载键应在工具开始等待后进行。\n");
-            var args = new List<string> { "-B", "-u", prepared.GuardScript, "--port", prepared.Port,
+            var args = new List<string> { "-I", "-B", "-u", prepared.GuardScript, "--port", prepared.Port,
                 "--expected-model", prepared.ExpectedModel, "--expected-sha256", prepared.ImageSha256,
                 "--expected-code-bytes", prepared.ExpectedCodeBytes.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 "--image", prepared.Image, "--baud", settings.TransferBaud.ToString(System.Globalization.CultureInfo.InvariantCulture),
@@ -311,7 +324,10 @@ public sealed partial class StcIspService(ToolsetCatalog catalog, string runtime
             try
             {
                 var result = await new ProcessRunner().RunAsync(new(prepared.PythonExecutable, args,
-                    prepared.ProjectRoot, TimeSpan.FromMinutes(10), RemoveEnvironment: ["PYTHONHOME", "PYTHONPATH"], Output: capture), token);
+                    prepared.ProjectRoot, TimeSpan.FromMinutes(10), RemoveEnvironment: ["PYTHONHOME", "PYTHONPATH"], Output: capture)
+                {
+                    RequiresDeviceAccess = true
+                }, token);
                 capture.Report($"\nexit={result.ExitCode}, timeout={result.TimedOut}, truncated={result.OutputTruncated}\n");
                 var success = result.Success && capture.Text.Contains("STUDIOX_TARGET_VERIFIED " + prepared.ExpectedModel, StringComparison.Ordinal) &&
                     capture.Text.Contains("STUDIOX_PROGRAM_COMPLETE", StringComparison.Ordinal);

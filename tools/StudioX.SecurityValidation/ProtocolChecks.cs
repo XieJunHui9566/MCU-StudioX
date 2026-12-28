@@ -10,6 +10,7 @@ internal static class ProtocolChecks
 {
     internal static async Task RunAsync()
     {
+        await OutboundAsync();
         using var input = new QueuedReader();
         using var output = new BlockedWriter();
         using var received = new SemaphoreSlim(0);
@@ -55,6 +56,75 @@ internal static class ProtocolChecks
         catch (StudioXException error) when (error.Code == "PLUGIN_BUSY")
         {
             Console.WriteLine("PASS blocked response rejects request flood at " + count + " in-flight requests");
+        }
+    }
+
+    private static async Task OutboundAsync()
+    {
+        using var input = new QueuedReader();
+        using var output = new BlockedWriter();
+        using var writing = new CancellationTokenSource();
+        using var waiting = new CancellationTokenSource();
+        await using var connection = new PluginProtocolConnection(input, output, (_, payload, _) => Task.FromResult(payload),
+            (_, _, _) => Task.CompletedTask);
+        var message = JsonSerializer.SerializeToElement(new
+        {
+            ok = true
+        });
+        for (var i = 0; i < 33; i++)
+        {
+            try
+            {
+                await connection.RequestAsync("invalid", message, TimeSpan.FromSeconds(-2), default);
+                throw new InvalidOperationException("Invalid timeout accepted");
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+            }
+        }
+        var active = connection.PublishAsync("busy", message, writing.Token);
+        await output.Entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        async Task<string> IssueAsync()
+        {
+            try
+            {
+                await connection.RequestAsync("wait", message, TimeSpan.FromMinutes(1), waiting.Token);
+                throw new InvalidOperationException("Unexpected reply");
+            }
+            catch (StudioXException error) when (error.Code == "PLUGIN_BUSY")
+            {
+                return "busy";
+            }
+            catch (OperationCanceledException) when (waiting.IsCancellationRequested)
+            {
+                return "cancel";
+            }
+        }
+        var requests = new Task<string>[64];
+        Parallel.For(0, requests.Length, index => requests[index] = IssueAsync());
+        waiting.Cancel();
+        var states = await Task.WhenAll(requests).WaitAsync(TimeSpan.FromSeconds(3));
+        if (states.Count(state => state == "busy") != 32 || connection.Completion.IsCompleted)
+        {
+            throw new InvalidOperationException("Request quota or cancellation of queued writes failed");
+        }
+        writing.Cancel();
+        try
+        {
+            await active.WaitAsync(TimeSpan.FromSeconds(2));
+            throw new InvalidOperationException("Interrupted write reported success");
+        }
+        catch (OperationCanceledException) when (writing.IsCancellationRequested)
+        {
+        }
+        try
+        {
+            await connection.Completion.WaitAsync(TimeSpan.FromSeconds(2));
+            throw new InvalidOperationException("Interrupted protocol write left a reusable connection");
+        }
+        catch (StudioXException error) when (error.Code == "PLUGIN_TIMEOUT" && error.InnerException is OperationCanceledException)
+        {
+            Console.WriteLine("PASS invalid timeouts do not leak slots, queued cancellation and interrupted write separated");
         }
     }
 

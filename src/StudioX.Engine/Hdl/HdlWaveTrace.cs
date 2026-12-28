@@ -1,15 +1,16 @@
 namespace StudioX.Engine.Hdl;
 
+using System.Numerics;
 using System.Runtime.CompilerServices;
 
 /// <summary>原始信号或其中一位的事件视图。单个位的时间和值均取自原始 VCD。</summary>
 public readonly struct HdlWaveTrace
 {
-    private readonly HdlWaveChange[] changes;
+    private readonly HdlWaveChanges changes;
     private readonly int bitOffset;
     private readonly BitEdges? edges;
 
-    private HdlWaveTrace(HdlWaveChange[] changes, int bitOffset, BitEdges? edges)
+    private HdlWaveTrace(HdlWaveChanges changes, int bitOffset, BitEdges? edges)
     {
         this.changes = changes;
         this.bitOffset = bitOffset;
@@ -17,17 +18,17 @@ public readonly struct HdlWaveTrace
     }
 
     public int Count => edges?.Count ?? changes?.Length ?? 0;
-    public long TickAt(int changeIndex) => changes[edges?.SourceAt(changeIndex) ?? changeIndex].Tick;
+    public long TickAt(int changeIndex) => changes.TickAt(edges?.SourceAt(changeIndex) ?? changeIndex);
 
     /// <summary>返回该时刻前（含该时刻）的最后一次本位变化序号。首次赋值前为 -1。</summary>
     public int LastChangeAt(long tick)
     {
         var count = Count;
-        if (count == 0 || tick < changes[0].Tick)
+        if (count == 0 || tick < changes.TickAt(0))
         {
             return -1;
         }
-        if (count == 1 || tick >= changes[^1].Tick)
+        if (count == 1 || tick >= changes.TickAt(changes.Count - 1))
         {
             return count - 1;
         }
@@ -37,7 +38,7 @@ public readonly struct HdlWaveTrace
         while (low + 1 < high)
         {
             var middle = low + (high - low) / 2;
-            if (changes[middle].Tick <= tick)
+            if (changes.TickAt(middle) <= tick)
             {
                 low = middle;
             }
@@ -49,14 +50,37 @@ public readonly struct HdlWaveTrace
         return edges?.LastAtSource(low) ?? low;
     }
 
+    /// <summary>严格跳到当前位置之前或之后的边沿，初始赋值不算边沿。极性筛选仅匹配确定的 0 和 1。</summary>
+    public long? FindEdge(long tick, bool forward, bool? rising = null)
+    {
+        var index = LastChangeAt(tick);
+        if (forward)
+        {
+            index = Math.Max(1, index + 1);
+        }
+        else if (index >= 0 && TickAt(index) == tick)
+        {
+            index--;
+        }
+        for (; index > 0 && index < Count; index += forward ? 1 : -1)
+        {
+            if (rising is null || (ValueAt(index - 1), ValueAt(index)) == (rising.Value ? ("0", "1") : ("1", "0")))
+
+            {
+                return TickAt(index);
+            }
+        }
+        return null;
+    }
+
     public string ValueAt(int changeIndex)
     {
-        var value = changes[edges?.SourceAt(changeIndex) ?? changeIndex].Value;
+        var index = edges?.SourceAt(changeIndex) ?? changeIndex;
         if (bitOffset < 0)
         {
-            return value;
+            return changes.ValueAt(index);
         }
-        return ReadBit(value, bitOffset) switch
+        return changes.BitAt(index, bitOffset) switch
         {
             '0' => "0",
             '1' => "1",
@@ -65,9 +89,9 @@ public readonly struct HdlWaveTrace
         };
     }
 
-    internal static HdlWaveTrace Whole(HdlWaveChange[] changes) => new(changes, -1, null);
+    internal static HdlWaveTrace Whole(HdlWaveChanges changes) => new(changes, -1, null);
 
-    internal static HdlWaveTrace Bit(HdlWaveChange[] changes, int bitOffset)
+    internal static HdlWaveTrace Bit(HdlWaveChanges changes, int bitOffset)
     {
         if (changes.Length <= 1)
         {
@@ -77,15 +101,8 @@ public readonly struct HdlWaveTrace
         return new(changes, bitOffset, cache.GetEdges(changes, bitOffset));
     }
 
-    private static char ReadBit(string value, int offset)
-    {
-        var index = value.Length - 1 - offset;
-        // VCD 省略的高位按首位 x/z 延伸，其余补零（如 b1 表示 0001）。
-        return index >= 0 ? value[index] : value[0] is 'x' or 'z' ? value[0] : '0';
-    }
-
     // 别名共用原事件数组和缓存。随波形释放，仅按需为最近浏览的位保留索引。
-    private static readonly ConditionalWeakTable<HdlWaveChange[], BitCache> caches = new();
+    private static readonly ConditionalWeakTable<HdlWaveChanges, BitCache> caches = new();
 
     private sealed class BitCache
     {
@@ -93,7 +110,7 @@ public readonly struct HdlWaveTrace
         private readonly Dictionary<int, LinkedListNode<Entry>> traces = [];
         private readonly LinkedList<Entry> recent = [];
 
-        internal BitEdges? GetEdges(HdlWaveChange[] changes, int bitOffset)
+        internal BitEdges? GetEdges(HdlWaveChanges changes, int bitOffset)
         {
             lock (traces)
             {
@@ -107,7 +124,7 @@ public readonly struct HdlWaveTrace
                     return cached.Value.Edges;
                 }
                 var entry = new Entry(bitOffset, BitEdges.Build(changes, bitOffset));
-                if (traces.Count == 64)
+                if (traces.Count >= 32)
                 {
                     traces.Remove(recent.Last!.Value.BitOffset);
                     recent.RemoveLast();
@@ -118,19 +135,20 @@ public readonly struct HdlWaveTrace
         }
     }
 
-    private sealed class BitEdges(byte[] offsets, int[] blockStarts)
+    // 每 64 个总线事件存一个变化位图和块首序号。仅索引可见过的位，密集跳变也不逐个保存偏移。
+    private sealed class BitEdges(ulong[] masks, int[] starts, int count)
     {
-        internal int Count => offsets.Length;
+        internal int Count => count;
 
         internal int SourceAt(int index)
         {
-            var offset = offsets[index];
+            ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)index, (uint)Count);
             var low = 0;
-            var high = blockStarts.Length;
+            var high = starts.Length;
             while (low + 1 < high)
             {
                 var middle = low + (high - low) / 2;
-                if (blockStarts[middle] <= index)
+                if (starts[middle] <= index)
                 {
                     low = middle;
                 }
@@ -139,58 +157,43 @@ public readonly struct HdlWaveTrace
                     high = middle;
                 }
             }
-            return (low << 8) + offset;
+            var mask = masks[low];
+            for (var i = starts[low]; i < index; i++)
+            {
+                mask &= mask - 1;
+            }
+            return (low << 6) + BitOperations.TrailingZeroCount(mask);
         }
 
         internal int LastAtSource(int sourceIndex)
         {
-            var block = sourceIndex >> 8;
-            if (block >= blockStarts.Length)
-            {
-                return Count - 1;
-            }
-            var offset = sourceIndex & 255;
-            var low = blockStarts[block];
-            var high = block + 1 < blockStarts.Length ? blockStarts[block + 1] : Count;
-            while (low < high)
-            {
-                var middle = low + (high - low) / 2;
-                if (offsets[middle] <= offset)
-                {
-                    low = middle + 1;
-                }
-                else
-                {
-                    high = middle;
-                }
-            }
-            return low - 1;
+            var block = sourceIndex >> 6;
+            var mask = ulong.MaxValue >> (63 - (sourceIndex & 63));
+            return starts[block] + BitOperations.PopCount(masks[block] & mask) - 1;
         }
 
-        internal static BitEdges? Build(HdlWaveChange[] changes, int bitOffset)
+        internal static BitEdges? Build(HdlWaveChanges changes, int bitOffset)
         {
-            // 每个真实位跳变只记一个块内偏移；每 256 个原始事件至多记录一个块首。
-            // 即使是高频总线，也不为子行复制时间戳和数值对象。
-            List<byte> offsets = [0];
-            List<int> blockStarts = [0];
-            var previous = ReadBit(changes[0].Value, bitOffset);
-            for (var i = 1; i < changes.Length; i++)
+            var masks = new ulong[(changes.Count + 63) / 64];
+            var starts = new int[masks.Length];
+            var count = 0;
+            var previous = '\0';
+            for (var i = 0; i < changes.Count; i++)
             {
-                var current = ReadBit(changes[i].Value, bitOffset);
+                if ((i & 63) == 0)
+                {
+                    starts[i >> 6] = count;
+                }
+                var current = changes.BitAt(i, bitOffset);
                 if (current == previous)
                 {
                     continue;
                 }
                 previous = current;
-                var block = i >> 8;
-                while (blockStarts.Count <= block)
-                {
-                    blockStarts.Add(offsets.Count);
-                }
-                offsets.Add((byte)(i & 255));
+                masks[i >> 6] |= 1UL << (i & 63);
+                count++;
             }
-            // 每一项都是该位的变化时可以直接索引原数组。
-            return offsets.Count == changes.Length ? null : new(offsets.ToArray(), blockStarts.ToArray());
+            return count == changes.Count ? null : new(masks, starts, count);
         }
     }
 }

@@ -62,7 +62,7 @@ public sealed partial class GitRepositoryService(string runtimeDirectory)
         }
         return new(StringComparer.OrdinalIgnoreCase)
         {
-            ["PATH"] = Path.Combine(RootDirectory, "cmd") + ";" + Path.Combine(RootDirectory, "mingw64", "bin") + ";" + Path.Combine(RootDirectory, "usr", "bin") + ";" + System.Environment.GetEnvironmentVariable("PATH"),
+            ["PATH"] = Path.Combine(RootDirectory, "cmd") + ";" + Path.Combine(RootDirectory, "mingw64", "bin") + ";" + Path.Combine(RootDirectory, "usr", "bin") + ";" + System.Environment.GetFolderPath(System.Environment.SpecialFolder.System),
             ["GIT_PAGER"] = "cat",
             ["GIT_EDITOR"] = "notepad.exe",
             ["GIT_SEQUENCE_EDITOR"] = "notepad.exe",
@@ -70,10 +70,6 @@ public sealed partial class GitRepositoryService(string runtimeDirectory)
             ["LANG"] = "C.UTF-8"
         };
     }
-
-    // 防止 IDE 从另一个仓库的 Shell 启动时继承 GIT_DIR / GIT_WORK_TREE 等定向变量。
-    public static string[] AmbientVariables => System.Environment.GetEnvironmentVariables().Keys.Cast<string>()
-        .Where(k => k.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase)).ToArray();
 
     public async Task InitializeAsync(string directory, CancellationToken token = default)
     {
@@ -85,7 +81,7 @@ public sealed partial class GitRepositoryService(string runtimeDirectory)
         }
         var result = await new ProcessRunner().RunAsync(new(Executable,
             ["-c", "init.templateDir=", "init", "--initial-branch=main", "."], directory, TimeSpan.FromSeconds(30),
-            Environment(), RemoveEnvironment: AmbientVariables), token);
+            Environment()), token);
         if (result.ExitCode != 0 || result.TimedOut)
         {
             throw new StudioXException("GIT_INIT", "Git 初始化失败：\n" + result.StandardOutput + result.StandardError);

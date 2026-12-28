@@ -23,10 +23,11 @@ try
         case ["help"] or ["--help"] or ["-h"]:
             ShowHelp();
             return 0;
-        case ["mcp", var mcpProject, .. var mcpArguments] when mcpArguments.Length <= 2:
+        case ["mcp", var mcpProject, .. var mcpArguments]:
+            var grants = ExternalMcpAuthorizer.ParseGrants(ref mcpArguments);
             await RunMcpAsync(mcpProject,
                 mcpArguments.Length == 0 ? null : mcpArguments[0],
-                mcpArguments.Length < 2 ? null : mcpArguments[1], cancel.Token);
+                mcpArguments.Length < 2 ? null : mcpArguments[1], grants, cancel.Token);
             return 0;
         case ["pack", var source, var output]:
             await PackArchiveWriter.WriteAsync(source, output, cancel.Token);
@@ -37,6 +38,7 @@ try
             Console.WriteLine(Path.GetFullPath(output));
             break;
         case ["plugin", var operation, var runtime, var data, .. var pluginArguments]:
+            ToolWorkspace.Configure(data);
             await using (var pluginServices = new WorkbenchService(runtime, data))
             {
                 switch (operation, pluginArguments)
@@ -147,7 +149,8 @@ catch (Exception ex)
     return 1;
 }
 static void Print<T>(T value) => Console.WriteLine(JsonSerializer.Serialize(value, JsonStore.Options));
-static async Task RunMcpAsync(string project, string? runtimeArgument, string? dataArgument, CancellationToken token)
+static async Task RunMcpAsync(string project, string? runtimeArgument, string? dataArgument,
+    IReadOnlySet<StudioXMcpPermission> grants, CancellationToken token)
 {
     if (!Path.IsPathFullyQualified(project))
     {
@@ -180,8 +183,9 @@ static async Task RunMcpAsync(string project, string? runtimeArgument, string? d
     {
         throw new StudioXException("MCP_DATA", "MCP 用户数据目录不能是文件或链接目录。");
     }
+    ToolWorkspace.Configure(dataDirectory);
     await using var services = new WorkbenchService(runtimeDirectory, dataDirectory);
-    await using var tools = new StudioXMcpTools(services, projectDirectory, new ExternalMcpAuthorizer(projectDirectory));
+    await using var tools = new StudioXMcpTools(services, projectDirectory, new ExternalMcpAuthorizer(projectDirectory, grants, dataArgument != null));
     await tools.InitializePluginsAsync(token);
     await using var server = McpServer.Create(new StdioServerTransport("MCU StudioX"),
         new McpServerOptions { ToolCollection = [.. tools.CreateToolCollection()] });
@@ -195,7 +199,7 @@ static void ShowHelp() => Console.WriteLine("""
       project-info <project>
       list-files <project> [relative-directory]
       read-file <project> <relative-path>
-      mcp <absolute-project> [runtime-directory [absolute-data-directory]]
+      mcp <absolute-project> [runtime-directory [absolute-data-directory]] [--allow=Build,FileWrite,...]
       build <project> <toolsets-root>
       inspect-tool-archive <archive.mcutoolchain|archive.studioxtools> <new-receipt.json>
       inspect-cubemx <source> <toolsets-root>

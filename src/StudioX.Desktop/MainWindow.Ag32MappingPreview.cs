@@ -13,21 +13,189 @@ using StudioX.Foundation;
 
 public partial class MainWindow
 {
-    /// <summary>隔离副本验证图形转换与编辑同步；不启动 Supra 或硬件进程。</summary>
-    public async Task RenderAg32MappingPreviewAsync(string directory, string sourceProject)
+    internal async Task RenderInterconnectPreviewAsync(string directory, string root)
     {
-        var sourceManifest = await ProjectService.ReadAsync(sourceProject);
-        if (sourceManifest.DeviceId != "AG32VF303CCT6")
+        var project = await ProjectService.ReadAsync(root);
+        if (project.Logic is null)
         {
-            throw new ArgumentException("UI 验证需要 AG32VF303CCT6 工程。");
+            throw new ArgumentException("需要启用 Verilog 的 AG32 工程。");
         }
+        var fixture = CopyAg32PreviewProject(directory, root);
+        await OpenProjectAsync(fixture, CancellationToken.None);
+        await ShowAg32PinMappingPageAsync();
+        var model = Ag32PinMapping.Planner.Snapshot ?? throw new InvalidOperationException(Status.Text);
+        if (model.CanEdit)
+        {
+            var source = Ag32ConfigurationFile.Capture(project.Name, model, Ag32PinPlanValues.FromSnapshot(model));
+            await RunAsync(token => ImportAg32ConfigurationAsync(fixture, source, token));
+            var import = Ag32ImportTab.Content as Ag32ConfigurationPreviewView ?? throw new InvalidOperationException(Status.Text);
+            try
+            {
+                await Dispatcher.InvokeAsync(() =>
+                {
+                }, DispatcherPriority.ApplicationIdle);
+                if (Window.GetWindow(import) != this || !import.IsVisible || !Ag32ImportTab.IsSelected ||
+                    !Ag32PinMappingTab.IsVisible || !MainToolbar.IsVisible)
+
+                {
+                    throw new InvalidOperationException("配置导入预览未作为独立文档打开。");
+                }
+                Render(this, Path.Combine(directory, "configuration.png"));
+            }
+            finally
+            {
+                await CloseWorkspaceTabAsync(Ag32ImportTab);
+            }
+            if (Ag32ImportTab.Content != null || !Ag32PinMappingTab.IsSelected)
+
+            {
+                throw new InvalidOperationException("关闭导入预览后应回到引脚映射。");
+            }
+        }
+        Ag32PinMapping.InterconnectButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await pendingOperation;
+        var editor = InterconnectDocument ?? throw new InvalidOperationException(Status.Text);
+        try
+        {
+            await Dispatcher.InvokeAsync(() =>
+            {
+            }, DispatcherPriority.ApplicationIdle);
+            if (WorkspaceTabs.SelectedItem != Ag32InterconnectTab || !Ag32PinMappingTab.IsVisible ||
+                !MainCommandMenu.IsVisible || !MainToolbar.IsVisible || !WorkbenchBody.IsVisible || projectActionsBusy)
+
+            {
+                throw new InvalidOperationException("片内互联必须和源码、引脚映射共用同一文档栏。");
+            }
+            if (model.Interconnect is null || model.Interconnect.Ips.Length == 0 &&
+                (editor.Wires.Children.Count == 0 || editor.References.Items.Count == 0))
+
+            {
+                throw new InvalidOperationException("未能显示已保存连线与源码。 " + editor.Message.Text);
+            }
+            Render(this, Path.Combine(directory, "interconnect.png"));
+            if (model.Interconnect.Ips.Length != 0)
+            {
+                editor.IpTab.IsSelected = true;
+                await Dispatcher.InvokeAsync(() =>
+                {
+                }, DispatcherPriority.ApplicationIdle);
+                if (editor.IpTab.Content is not Ag32SoftIpView soft || soft.Rows.Children.Count != model.Interconnect.Ips.Length ||
+                    soft.Verilog.Text.Length == 0 || soft.Manifest.Text.Length == 0 || soft.Header.Text.Length == 0)
+
+                {
+                    throw new InvalidOperationException("无法重开轻量 IP 设计。");
+                }
+                Render(this, Path.Combine(directory, "soft-ip.png"));
+                soft.MakeIp.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Dispatcher.InvokeAsync(() =>
+                {
+                }, DispatcherPriority.ApplicationIdle);
+                Render(this, Path.Combine(directory, "ip-wizard.png"));
+                var wizard = soft.DetailContent.Content;
+                ShowDocument(activeEditor?.Tab ?? WelcomeTab);
+                await Dispatcher.InvokeAsync(() =>
+                {
+                }, DispatcherPriority.ApplicationIdle);
+                ShowDocument(Ag32PinMappingTab);
+                await ShowAg32InterconnectAsync();
+                await Dispatcher.InvokeAsync(() =>
+                {
+                }, DispatcherPriority.ApplicationIdle);
+                if (InterconnectDocument != editor || wizard is not Ag32IpWizardView || soft.DetailContent.Content != wizard || !soft.IsVisible)
+
+                {
+                    throw new InvalidOperationException("切换源码文档后制作向导丢失。");
+                }
+                // 只检查切换工作区的前置条件，不执行 Git 操作。
+                if (await PrepareGitWorkingTreeChangeAsync(CancellationToken.None))
+
+                {
+                    throw new InvalidOperationException("不能在制作向导未关闭时替换工作区。");
+                }
+                ShowDocument(Ag32PinMappingTab);
+                var leave = RunAsync(async token => await CloseProjectAsync(token));
+                await Dispatcher.InvokeAsync(() =>
+                {
+                }, DispatcherPriority.ApplicationIdle);
+                if (leave.IsCompleted || !editor.ExitNotice.IsVisible)
+
+                {
+                    throw new InvalidOperationException("关闭工程前应定位到片内互联草稿。");
+                }
+                editor.KeepEditing.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await leave;
+                if (projectDirectory != fixture || !editor.Pages.IsEnabled || soft.DetailContent.Content != wizard)
+
+                {
+                    throw new InvalidOperationException("取消关闭工程后应保留原制作向导。");
+                }
+                editor.Back();
+                soft.Versions.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Dispatcher.InvokeAsync(() =>
+                {
+                }, DispatcherPriority.ApplicationIdle);
+                Render(this, Path.Combine(directory, "ip-versions.png"));
+                editor.Back();
+                if (soft.InDetail || !soft.IsVisible || Window.GetWindow(soft) != this)
+
+                {
+                    throw new InvalidOperationException("未能返回主工作区的 IP 画布。");
+                }
+            }
+            editor.GpioTab.IsSelected = true;
+            if (editor.OpenMatch.IsEnabled && editor.References.SelectedItem is Ag32SignalLocation target)
+            {
+                editor.OpenMatch.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await pendingOperation;
+                if (activeEditor?.Source.RelativePath != target.Path || InterconnectDocument != editor ||
+                    SourceEditor.SelectedText != target.Code)
+
+                {
+                    throw new InvalidOperationException("跳转到源码时应保留片内互联文档。");
+                }
+                ShowDocument(Ag32InterconnectTab);
+            }
+            if (editor.HasDraft)
+            {
+                throw new InvalidOperationException("打开已保存的片内互联产生了意外草稿。");
+            }
+            await CloseWorkspaceTabAsync(Ag32InterconnectTab);
+            if (InterconnectDocument != null || !Ag32PinMappingTab.IsSelected)
+
+            {
+                throw new InvalidOperationException("关闭片内互联后应返回引脚映射。");
+            }
+            await JsonStore.WriteAsync(Path.Combine(directory, "result.json"), new
+            {
+                model.DeviceId,
+                model.Interconnect.Links,
+                model.Interconnect.Manual,
+                model.Interconnect.Ips,
+                Matches = editor.References.Items.Cast<Ag32SignalLocation>(),
+                Hardware = false
+            });
+        }
+        finally
+        {
+            ClearAg32Documents();
+            ClearEditorDocuments();
+        }
+    }
+
+    private static string CopyAg32PreviewProject(string directory, string sourceProject)
+    {
         var fixture = Path.Combine(directory, "fixture");
-        if (Directory.Exists(fixture))
+        if (Directory.Exists(fixture) || Path.GetFullPath(fixture).StartsWith(
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(sourceProject)) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException("请选择新的 UI 验证输出目录。");
         }
-        var originalVe = await File.ReadAllBytesAsync(PathBoundary.Resolve(sourceProject, "logic/pins.ve"));
-        foreach (var source in Directory.EnumerateFiles(sourceProject, "*", SearchOption.AllDirectories))
+        foreach (var source in Directory.EnumerateFiles(sourceProject, "*", new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            AttributesToSkip = FileAttributes.ReparsePoint,
+            IgnoreInaccessible = false
+        }))
         {
             var relative = Path.GetRelativePath(sourceProject, source).Replace('\\', '/');
             if (relative.StartsWith(".build/", StringComparison.Ordinal) || relative.StartsWith(".git/", StringComparison.Ordinal) ||
@@ -39,6 +207,19 @@ public partial class MainWindow
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             File.Copy(PathBoundary.Resolve(sourceProject, relative), target);
         }
+        return fixture;
+    }
+
+    /// <summary>隔离副本验证图形转换与编辑同步；不启动 Supra 或硬件进程。</summary>
+    public async Task RenderAg32MappingPreviewAsync(string directory, string sourceProject)
+    {
+        var sourceManifest = await ProjectService.ReadAsync(sourceProject);
+        if (sourceManifest.DeviceId != "AG32VF303CCT6")
+        {
+            throw new ArgumentException("UI 验证需要 AG32VF303CCT6 工程。");
+        }
+        var originalVe = await File.ReadAllBytesAsync(PathBoundary.Resolve(sourceProject, "logic/pins.ve"));
+        var fixture = CopyAg32PreviewProject(directory, sourceProject);
         await JsonStore.WriteAsync(PathBoundary.Resolve(fixture, ".studiox/project.json"), sourceManifest with
         {
             PinMapping = null,

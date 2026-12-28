@@ -11,7 +11,6 @@ internal static class DelayChecks
     internal static async Task RunAsync(string contents, string runtime, string output, Action<bool, string> check, Action<Action, string> reject)
     {
         var compiler = Path.Combine(runtime, "toolsets/stc.sdcc/1.0.0/sdcc/bin/sdcc.exe");
-        var environment = new Dictionary<string, string> { ["PATH"] = Path.GetDirectoryName(compiler) + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH") };
         var model = new StcConfigurationModel(contents);
         void Set(params (string Key, string Value)[] changes) => model.Apply(JsonSerializer.SerializeToElement(new
         {
@@ -50,7 +49,7 @@ internal static class DelayChecks
             await File.WriteAllTextAsync(Path.Combine(directory, "main.c"), "#include \"generated/mcuconfig/Delay.h\"\nvolatile uint16_t delay_argument = 257U;\nvoid main(void) { Delay_ms(delay_argument); for (;;) {} }\n");
             async Task<ProcessResult> Compile(string log, params string[] arguments)
             {
-                var result = await new ProcessRunner().RunAsync(new(compiler, arguments, directory, TimeSpan.FromSeconds(30), Environment: environment));
+                var result = await new ProcessRunner().RunAsync(new(compiler, arguments, directory, TimeSpan.FromSeconds(30)));
                 await File.WriteAllTextAsync(Path.Combine(directory, log), result.StandardOutput + result.StandardError);
                 return result;
             }

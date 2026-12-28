@@ -1,0 +1,1 @@
+static inline int {{ip}}_Commit(uint32_t value) { return {{write:stage7}}(value); }
