@@ -16,7 +16,12 @@ internal static class DebugPlanChecks
             new CubeMxProjectSettings("board.ioc", "cmake/gcc.cmake", "Debug", "Debug"));
         var project = Path.Combine(root, "plan-project");
         await JsonStore.WriteAsync(Path.Combine(project, ".studiox/project.json"), manifest);
-        var configuration = (await new OpenOcdService(new ToolsetCatalog(Path.Combine(root, "plan-tools"))).ConfigurationAsync(project))!;
+        var downloads = new OpenOcdService(new ToolsetCatalog(Path.Combine(root, "plan-tools")));
+        check(await downloads.ConfigurationAsync(project) is null, "missing CubeMX identity blocks debug planning");
+        await File.WriteAllTextAsync(Path.Combine(project, manifest.CubeMx!.IocFile),
+            $"Mcu.CPN={manifest.DeviceId}\nProjectManager.ProjectName={manifest.Name}\n");
+        var configuration = await downloads.ConfigurationAsync(project)
+            ?? throw new InvalidOperationException("No debug configuration for the matching STM32F407 CubeMX fixture.");
         var tools = new ResolvedToolset(new ToolsetManifest(1, "arm.gnu", "1.0.0", "win-x64", "arm-gnu-15.2.rel1",
             new()
             {
