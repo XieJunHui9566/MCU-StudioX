@@ -4,7 +4,6 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Media;
 using StudioX.Application.Plugins;
 using StudioX.Extensions.Abstractions;
 
@@ -43,7 +42,7 @@ internal sealed partial class PluginMcuConfigurationView : Border
         this.invoke = invoke;
         this.diagnostic = diagnostic;
         State = PluginMcuConfiguration.Parse(value);
-        Padding = new Thickness(12);
+        Padding = new Thickness(4, 6, 4, 8);
         clockUpdateTimer.Tick += async (_, _) => await ApplyClockFieldsAsync();
         Loaded += (_, _) => QueueClockUpdate(typing: false);
         Unloaded += (_, _) =>
@@ -63,28 +62,39 @@ internal sealed partial class PluginMcuConfigurationView : Border
         State = PluginMcuConfiguration.Parse(value);
         fields.Clear();
         var root = new StackPanel();
-        root.Children.Add(Text(State.Title, 22, true));
-        root.Children.Add(Text(State.Subtitle, 12));
-        var toolbar = new WrapPanel { Margin = new Thickness(0, 12, 0, 12) };
+        root.Children.Add(Text(State.Title, true));
+        root.Children.Add(Text(State.Subtitle));
+        var toolbar = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
         toolbar.Children.Add(Button("重新读取", () => Send(new { action = "reload" })));
         toolbar.Children.Add(Button("检查配置", () => Send(new { action = "validate" })));
         var save = Button(State.Dirty ? "保存配置 ●" : "保存配置", () => Send(new { action = "save" }));
         save.IsEnabled = State.CanSave;
+        save.SetResourceReference(StyleProperty, "PrimaryButton");
+        save.ToolTip = "保存当前配置，不生成源文件";
         toolbar.Children.Add(save);
         var generate = Button("生成代码", () => Send(new { action = "generate" }));
         generate.IsEnabled = State.CanGenerate && State.CanSave;
+        generate.ToolTip = "保存配置并更新工程中的生成文件";
         toolbar.Children.Add(generate);
         root.Children.Add(toolbar);
-        pendingNotice = Text("", 12);
+        pendingNotice = Text("");
+        pendingNotice.SetResourceReference(TextBlock.ForegroundProperty, "DiagnosticWarning");
         pendingNotice.Visibility = Visibility.Collapsed;
         root.Children.Add(pendingNotice);
-        root.Children.Add(Text(State.Status, 12));
+        if (!string.IsNullOrWhiteSpace(State.Status))
+        {
+            root.Children.Add(Text(State.Status));
+        }
         foreach (var message in State.Diagnostics)
         {
-            var row = new Border { Background = new SolidColorBrush(Color.FromArgb(24, 230, 155, 45)), Padding = new Thickness(8), Margin = new Thickness(0, 4, 0, 0), Child = Text(message, 12) };
+            var notice = Text(message);
+            notice.SetResourceReference(TextBlock.ForegroundProperty, "Text");
+            var row = new Border { Padding = new Thickness(8, 3, 8, 3), Margin = new Thickness(0, 4, 0, 0), Child = notice, BorderThickness = new Thickness(3, 0, 0, 0) };
+            row.SetResourceReference(BackgroundProperty, "DiagnosticWarningSurface");
+            row.SetResourceReference(BorderBrushProperty, "DiagnosticWarning");
             root.Children.Add(row);
         }
-        var workspace = new Grid { Margin = new Thickness(0, 12, 0, 0), MinHeight = 600 };
+        var workspace = new Grid { Margin = new Thickness(0, 6, 0, 0) };
         workspace.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         workspace.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         navigation = new StackPanel { Orientation = Orientation.Horizontal };
@@ -106,12 +116,18 @@ internal sealed partial class PluginMcuConfigurationView : Border
             });
             button.Tag = index;
             button.HorizontalAlignment = HorizontalAlignment.Stretch;
-            button.Margin = new Thickness(0, 0, 8, 8);
+            button.SetResourceReference(StyleProperty, "LabeledToolButton");
+            button.Margin = new Thickness(0, 0, 4, 4);
+            button.Padding = new Thickness(8, 4, 8, 4);
             navigation.Children.Add(button);
         }
         pageHost = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch };
         Grid.SetRow(pageHost, 1);
-        workspace.Children.Add(navigation);
+        var strip = new Border { Child = navigation, BorderThickness = new Thickness(0, 0, 0, 1) };
+        strip.SetResourceReference(BorderBrushProperty, "Border");
+        strip.SizeChanged += (_, e) => navigation.Orientation = e.NewSize.Width < 50 + 8 * navigation.Children.OfType<Button>().First().FontSize
+            ? Orientation.Vertical : Orientation.Horizontal;
+        workspace.Children.Add(strip);
         workspace.Children.Add(pageHost);
         root.Children.Add(workspace);
         Child = root;
@@ -150,8 +166,15 @@ internal sealed partial class PluginMcuConfigurationView : Border
         {
             foreach (var button in navigation.Children.OfType<Button>())
             {
-                button.SetResourceReference(Control.BackgroundProperty, (int)button.Tag == Page ? "Accent" : "Surface");
-                button.SetResourceReference(Control.ForegroundProperty, (int)button.Tag == Page ? "OnAccent" : "Text");
+                if ((int)button.Tag == Page)
+                {
+                    button.SetResourceReference(Control.BackgroundProperty, "SelectionSurface");
+                }
+                else
+                {
+                    button.ClearValue(Control.BackgroundProperty);
+                }
+                button.SetResourceReference(Control.ForegroundProperty, (int)button.Tag == Page ? "Accent" : "Text");
             }
         }
     }
@@ -167,7 +190,7 @@ internal sealed partial class PluginMcuConfigurationView : Border
             foreach (var field in group)
             {
                 grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                var label = Text(field.Label, 12);
+                var label = Text(field.Label);
                 Grid.SetRow(label, row);
                 grid.Children.Add(label);
                 grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -183,7 +206,7 @@ internal sealed partial class PluginMcuConfigurationView : Border
             }
             else
             {
-                body.Children.Add(Text(group.Key, 15, true));
+                body.Children.Add(Text(group.Key, true));
                 body.Children.Add(grid);
             }
         }
@@ -199,7 +222,7 @@ internal sealed partial class PluginMcuConfigurationView : Border
             var select = new ComboBox { Margin = new Thickness(0, 4, 0, 4), IsEditable = editable, IsTextSearchEnabled = !editable };
             foreach (var option in field.Options)
             {
-                select.Items.Add(new ComboBoxItem { Content = option.Label, Tag = option.Value });
+                select.Items.Add(new ComboBoxItem { Content = option.Label, Tag = option.Value, ToolTip = option.Label });
             }
             select.SelectedItem = select.Items.Cast<ComboBoxItem>().SingleOrDefault(item => (string)item.Tag == field.Value);
             if (editable)
@@ -210,7 +233,7 @@ internal sealed partial class PluginMcuConfigurationView : Border
             }
             else
             {
-                fields[field.Id] = () => (string)((ComboBoxItem)select.SelectedItem!).Tag;
+                fields[field.Id] = () => (select.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
             }
             control = select;
         }
@@ -228,7 +251,8 @@ internal sealed partial class PluginMcuConfigurationView : Border
 
     private Expander Category(string name, FrameworkElement content, bool expanded = false)
     {
-        var category = new Expander { Header = name, Content = content, IsExpanded = expandedCategories.GetValueOrDefault(name, expanded), Margin = new Thickness(0, 4, 0, 8) };
+        var category = new Expander { Header = name, ToolTip = name, Content = content, IsExpanded = expandedCategories.GetValueOrDefault(name, expanded), Margin = new Thickness(0, 0, 0, 3), Padding = new Thickness(4), BorderThickness = new Thickness(0, 1, 0, 0) };
+        category.SetResourceReference(Control.BorderBrushProperty, "Border");
         category.SetResourceReference(Control.ForegroundProperty, "Text");
         category.Expanded += (_, _) => expandedCategories[name] = true;
         category.Collapsed += (_, _) => expandedCategories[name] = false;
@@ -290,17 +314,71 @@ internal sealed partial class PluginMcuConfigurationView : Border
 
     private static Button Button(string title, Func<Task> action)
     {
-        var button = new Button { Content = title, Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(12, 6, 12, 6), HorizontalAlignment = HorizontalAlignment.Left };
+        var button = new Button { Content = title, Margin = new Thickness(0, 0, 6, 6), Padding = new Thickness(9, 5, 9, 5), HorizontalAlignment = HorizontalAlignment.Left };
         button.Click += async (_, _) => await action();
         return button;
     }
 
-    private static TextBlock Text(string value, double size, bool bold = false) => new()
+    private static TextBlock Text(string value, bool bold = false)
     {
-        Text = value,
-        FontSize = size,
-        FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal,
-        TextWrapping = TextWrapping.Wrap,
-        Margin = new Thickness(0, 4, 0, 4)
-    };
+        var text = new TextBlock
+        {
+            Text = value,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 3, 0, 3),
+            FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal
+        };
+        text.SetResourceReference(TextBlock.FontSizeProperty, bold ? "WorkbenchHeadingSize" : "WorkbenchDetailSize");
+        text.SetResourceReference(TextBlock.ForegroundProperty, bold ? "Text" : "Muted");
+        return text;
+    }
+
+    private static Grid ZoomBar(PluginMcuDiagramViewport viewport, string label, double minimum, Action save)
+    {
+        var bar = new Grid { Margin = new Thickness(0, 2, 0, 6) };
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        bar.ColumnDefinitions.Add(new ColumnDefinition());
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        bar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        bar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var fit = Button("居中适配", () =>
+        {
+            viewport.ResetView();
+            return Task.CompletedTask;
+        });
+        fit.Margin = new Thickness(0);
+        var text = Text(viewport.Zoom.ToString("P0"));
+        text.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(text, 2);
+        var zoom = new Slider { Minimum = Math.Min(minimum, viewport.Zoom), Maximum = 2.5, Value = viewport.Zoom, SmallChange = 0.05, TickFrequency = 0.05, VerticalAlignment = VerticalAlignment.Center };
+        AutomationProperties.SetName(zoom, label);
+        bar.Children.Add(fit);
+        bar.Children.Add(text);
+        bar.Children.Add(zoom);
+        void FitBar()
+        {
+            var compact = bar.ActualWidth < 130 + 8 * fit.FontSize;
+            Grid.SetColumn(zoom, compact ? 0 : 1);
+            Grid.SetColumnSpan(zoom, compact ? 3 : 1);
+            Grid.SetRow(zoom, compact ? 1 : 0);
+            zoom.Margin = compact ? new Thickness(0, 6, 0, 0) : new Thickness(12, 0, 12, 0);
+        }
+        FitBar();
+        bar.SizeChanged += (_, _) => FitBar();
+        viewport.ViewChanged += () =>
+        {
+            save();
+            zoom.Minimum = Math.Min(minimum, viewport.Zoom);
+            zoom.Value = viewport.Zoom;
+            text.Text = viewport.Zoom.ToString("P0");
+        };
+        zoom.ValueChanged += (_, _) =>
+        {
+            if (Math.Abs(viewport.Zoom - zoom.Value) > 0.0001)
+            {
+                viewport.SetZoom(zoom.Value);
+            }
+        };
+        return bar;
+    }
 }

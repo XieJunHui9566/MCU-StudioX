@@ -20,7 +20,7 @@ public sealed class ProjectBuildStorage : IDisposable
 
     public static ProjectBuildStorage Acquire(string root, string family)
     {
-        if (family is not ("pic" or "arduino" or "ag32-logic" or "stc-isp"))
+        if (family is not ("pic" or "arduino" or "ag32-logic" or "stc-isp" or "zephyr"))
         {
             throw new ArgumentException("Unknown output family.", nameof(family));
         }
@@ -48,7 +48,7 @@ public sealed class ProjectBuildStorage : IDisposable
         {
             "pic" or "pic-download" or "pic-debug" => "pic",
             "arduino" or "arduino-upload" => "arduino",
-            "ag32-logic" => "ag32-logic",
+            "ag32-logic" or "ag32-verilog" => "ag32-logic",
             "stc-monitor" or "stc-usb" => "stc-isp",
             _ => ""
         } != family)

@@ -91,10 +91,12 @@ public sealed class ZephyrPackRepository(string rootDirectory)
                 {
                     throw new StudioXException("ZEPHYR_PACK_VERSION_CONFLICT", "同 ID 和版本已有不同内容，不能覆盖。");
                 }
+                await PackGuideStore.EnsureAsync(finalDirectory, PackProgrammingGuide.Create(manifest), token);
                 return installed;
             }
             await JsonStore.WriteAsync(Path.Combine(staging, "installation.json"), new Installation(1, contentHash), token);
             await JsonStore.WriteAsync(Path.Combine(staging, ZephyrPackValidator.HashIndex), hashes, token);
+            await PackGuideStore.EnsureAsync(staging, PackProgrammingGuide.Create(manifest), token);
             Directory.CreateDirectory(Path.GetDirectoryName(finalDirectory)!);
             token.ThrowIfCancellationRequested();
             Directory.Move(staging, finalDirectory);
@@ -222,7 +224,7 @@ public sealed class ZephyrPackRepository(string rootDirectory)
         return pack;
     }
 
-    private static async Task<(InstalledZephyrPack Pack, Dictionary<string, string> Hashes)> ReadCatalogEntryAsync(string directory, CancellationToken token)
+    internal static async Task<(InstalledZephyrPack Pack, Dictionary<string, string> Hashes)> ReadCatalogEntryAsync(string directory, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         ZephyrPackFileTree.RejectLinkedAncestors(directory);

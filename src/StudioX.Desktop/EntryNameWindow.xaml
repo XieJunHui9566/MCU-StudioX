@@ -11,10 +11,14 @@
   Style="{StaticResource {x:Type Window}}">
   <StackPanel
     Margin="22">
-    <TextBlock
-      x:Name="Prompt"
-      Margin="0,0,0,12"
-      TextWrapping="Wrap" />
+    <ScrollViewer
+      MaxHeight="160"
+      VerticalScrollBarVisibility="Auto"
+      Margin="0,0,0,12">
+      <TextBlock
+        x:Name="Prompt"
+        TextWrapping="Wrap" />
+    </ScrollViewer>
     <TextBox
       x:Name="NameInput"
       MinWidth="300"

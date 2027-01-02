@@ -9,6 +9,11 @@ internal sealed record Ag32NativeTiming(decimal? Setup, decimal? Hold, int Cover
 {
     internal static readonly string[] ReportFiles = ["setup.rpt", "hold.rpt", "coverage.rpt", "supra.log"];
     private string FrequencyNote { get; init; } = "";
+    private string? FinalClocks
+    {
+        get; init;
+    }
+    private HashSet<string> ClockPaths { get; init; } = new(StringComparer.Ordinal);
     internal decimal? Margin => Setup is decimal setup && Hold is decimal hold ? Math.Min(setup, hold) : null;
 
     private static string Format(decimal? value) => value?.ToString("0.###", CultureInfo.InvariantCulture) is { } s ? s + " ns" : "无可分析路径";
@@ -66,6 +71,56 @@ internal sealed record Ag32NativeTiming(decimal? Setup, decimal? Hold, int Cover
     }
 
     private static StudioXException Error(string message) => new("AG32_LOGIC_TIMING", message);
+
+    // 约束文件相同仍可能因网表变化丢失时钟域。逐一比较目标频率和传输方向，不能让低频域替代高速域。
+    internal void RequireSameClockPaths(Ag32NativeTiming original)
+    {
+        if (FinalClocks is null && original.FinalClocks is null)
+        {
+            return;
+        }
+        static HashSet<(string Name, decimal Mhz)> Targets(string? clocks)
+        {
+            HashSet<(string, decimal)> result = [];
+            foreach (var line in (clocks ?? "").Split('\n'))
+            {
+                if (!line.Contains("User constraint:", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                var match = Regex.Match(line, @"User constraint:\s*([\d.]+)MHz,.*Clock:\s*([^,\r\n]+)");
+                if (!match.Success || !decimal.TryParse(match.Groups[1].Value, NumberStyles.AllowDecimalPoint,
+                    CultureInfo.InvariantCulture, out var mhz) || mhz <= 0)
+
+                {
+                    throw Error($"无法核对布线后的目标时钟。\n{line}");
+                }
+                result.Add((match.Groups[2].Value.Trim(), mhz));
+            }
+            if (result.Count == 0)
+            {
+                throw Error("布线报告缺少目标时钟，无法核对综合优化结果。");
+            }
+            return result;
+        }
+
+        var expected = Targets(original.FinalClocks);
+        var actual = Targets(FinalClocks);
+        if (!expected.SetEquals(actual))
+
+        {
+            throw Error("综合优化前后的目标时钟或约束频率不一致。\n" +
+                            string.Join("\n", expected.Except(actual).Concat(actual.Except(expected)).Select(t => $"{t.Name} · {t.Mhz} MHz")));
+        }
+        foreach (var path in original.ClockPaths)
+
+        {
+            if (!ClockPaths.Contains(path))
+            {
+                throw Error($"综合优化后缺少原有时钟路径。\n{path}");
+            }
+        }
+    }
 
     // 硬宏有独立的频率上限。即使所有寄存器路径余量都为正，也要逐个核对时钟。
     private static string FrequencyLimits(string clocks)
@@ -202,6 +257,7 @@ internal sealed record Ag32NativeTiming(decimal? Setup, decimal? Hold, int Cover
         var end = start < 0 ? -1 : routeLog.IndexOf("Coverage report", start, StringComparison.Ordinal);
         var clockSetup = false;
         var clockHold = false;
+        HashSet<string> paths = new(StringComparer.Ordinal);
         if (end > start)
         {
             foreach (var line in routeLog[start..end].Split('\n').Select(s => s.Trim()))
@@ -216,6 +272,7 @@ internal sealed record Ag32NativeTiming(decimal? Setup, decimal? Hold, int Cover
                 {
                     throw Error($"无法解析 supra.log 中的最终时钟余量。\n{line}");
                 }
+                paths.Add(m.Groups[1].Value + " " + line[m.Length..].Trim());
                 if (m.Groups[1].Value == "setup")
                 {
                     clockSetup = true;
@@ -237,7 +294,7 @@ internal sealed record Ag32NativeTiming(decimal? Setup, decimal? Hold, int Cover
         if ((requireClockPaths || storeMhz is > 0) && (!clockSetup || !clockHold))
 
         {
-            throw Error($"轻量 IP 缺少布线后的时钟建立或保持报告，请核对 {Path.Combine(run, "supra.log")}。");
+            throw Error($"缺少布线后的时钟建立或保持报告，请核对 {Path.Combine(run, "supra.log")}。");
         }
         var clocks = start > final && final >= 0 ? routeLog[final..start] : "";
         if (storeMhz is > 0)
@@ -248,7 +305,9 @@ internal sealed record Ag32NativeTiming(decimal? Setup, decimal? Hold, int Cover
         return new(setup.Value, hold.Value, covered, total,
             setup.Value is not null && (hold.Value is null || setup.Value <= hold.Value) ? setup.Path : hold.Path, uncovered)
         {
-            FrequencyNote = FrequencyLimits(clocks)
+            FrequencyNote = FrequencyLimits(clocks),
+            FinalClocks = clocks,
+            ClockPaths = paths
         };
     }
 }

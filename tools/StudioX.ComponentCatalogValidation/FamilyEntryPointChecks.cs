@@ -15,7 +15,7 @@ internal static class FamilyEntryPointChecks
         var catalog = new ToolsetCatalog(Path.Combine(components, "runtime/toolsets"));
         var builds = new BuildService(catalog);
         var health = new ProjectHealthService(catalog, builds);
-        foreach (var id in new[] { "esp-s3", "esp-c3-rtos", "esp-p4", "esp8266" })
+        foreach (var id in new[] { "esp-s3", "esp-c3-rtos", "esp-p4", "esp-c6" })
         {
             var caseRoot = Path.Combine(completedCases, id);
             var migration = new ComponentMigrationService(new PackRepository(Path.Combine(caseRoot, "packs")), builds);

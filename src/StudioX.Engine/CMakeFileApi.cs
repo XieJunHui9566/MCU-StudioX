@@ -6,10 +6,14 @@ using StudioX.Foundation;
 /// <summary>读取 CMake 实际生成的目标和开发环境组件，避免从 CMake 脚本文本推测产物名称。</summary>
 internal static class CMakeFileApi
 {
-    public static async Task QueryAsync(string build, CancellationToken token)
+    public static async Task QueryAsync(string build, CancellationToken token, bool trackInputs = false)
     {
         var query = Path.Combine(build, ".cmake/api/v1/query/client-studiox");
         Directory.CreateDirectory(query);
+        if (trackInputs)
+        {
+            await File.WriteAllTextAsync(Path.Combine(query, "cmakeFiles-v1"), "", token);
+        }
         foreach (var name in new[] { "codemodel-v2", "toolchains-v1" })
         {
             await File.WriteAllTextAsync(Path.Combine(query, name), "", token);
@@ -17,7 +21,7 @@ internal static class CMakeFileApi
     }
 
     public static async Task<string[]> ExecutablesAsync(string build, ResolvedToolset tools, CancellationToken token,
-        Stm32DownloadCatalog.Profile? cubeTarget = null)
+        Stm32DownloadCatalog.Profile? cubeTarget = null, GraphicalSourcesPlan? userSources = null, ArmCMakeTarget? arm = null)
     {
         var reply = Path.Combine(build, ".cmake/api/v1/reply");
         var index = new DirectoryInfo(reply).EnumerateFiles("index-*.json").OrderByDescending(file => file.LastWriteTimeUtc).FirstOrDefault()
@@ -35,7 +39,7 @@ internal static class CMakeFileApi
             var compiler = chain.GetProperty("compiler").GetProperty("path").GetString()!;
             if (!EspressifPathIdentity.AreEqual(compiler, tools.Tool(language == "CXX" ? "gxx" : "gcc")))
             {
-                if (tools.Manifest.Purpose is "esp-idf" or "esp8266-rtos-sdk")
+                if (tools.Manifest.Purpose == "esp-idf")
                 {
                     throw new StudioXException("ESPRESSIF_COMPILER", "原生 CMake 工程指定了其他编译器：" + compiler + "。请使用工程锁定的内置 SDK 开发环境组件。");
                 }
@@ -46,14 +50,21 @@ internal static class CMakeFileApi
         var artifacts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var config in model.RootElement.GetProperty("configurations").EnumerateArray())
         {
+            var managed = userSources == null ? null : new GraphicalSourcesBuild.CubeVerification(Path.GetDirectoryName(build)!, userSources);
             foreach (var reference in config.GetProperty("targets").EnumerateArray())
             {
                 using var target = await ReadAsync(PathBoundary.Resolve(reply, reference.GetProperty("jsonFile").GetString()!), token);
+                managed?.Observe(target.RootElement);
                 if (target.RootElement.GetProperty("type").GetString() != "EXECUTABLE")
                 {
                     continue;
                 }
-                if (cubeTarget is not null)
+                if (arm is not null)
+
+                {
+                    arm.CheckCompilation(target.RootElement);
+                }
+                else if (cubeTarget is not null)
                 {
                     Stm32DownloadCatalog.CheckCompileDefinitions(cubeTarget, target.RootElement);
                 }
@@ -64,6 +75,7 @@ internal static class CMakeFileApi
                     artifacts.Add(PathBoundary.Resolve(build, Path.GetRelativePath(build, Path.GetFullPath(path, build)).Replace('\\', '/')));
                 }
             }
+            managed?.Check();
         }
         if (artifacts.Count == 0)
         {

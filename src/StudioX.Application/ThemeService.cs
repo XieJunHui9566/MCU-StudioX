@@ -9,24 +9,24 @@ public sealed partial class ThemeService(string dataDirectory)
     private static readonly string[] Keys = ["Background", "Surface", "Panel", "Border", "Text", "Muted", "Accent", "OnAccent"];
     public static ThemeDefinition Dark => new(1, "studiox.dark", "StudioX Dark", new()
     {
-        ["Background"] = "#1E1F22",
-        ["Surface"] = "#2B2D30",
-        ["Panel"] = "#393B40",
-        ["Border"] = "#43454A",
-        ["Text"] = "#DFE1E5",
-        ["Muted"] = "#9DA0A8",
-        ["Accent"] = "#548AF7",
-        ["OnAccent"] = "#FFFFFF"
+        ["Background"] = "#151B22",
+        ["Surface"] = "#202A33",
+        ["Panel"] = "#2C3945",
+        ["Border"] = "#384855",
+        ["Text"] = "#E2EAF0",
+        ["Muted"] = "#A0B2BF",
+        ["Accent"] = "#54D9C1",
+        ["OnAccent"] = "#102C29"
     });
     public static ThemeDefinition Light => new(1, "studiox.light", "StudioX Light", new()
     {
         ["Background"] = "#FFFFFF",
-        ["Surface"] = "#F2F3F5",
-        ["Panel"] = "#E4E6EB",
-        ["Border"] = "#D3D5DB",
-        ["Text"] = "#27282E",
-        ["Muted"] = "#686B75",
-        ["Accent"] = "#3574F0",
+        ["Surface"] = "#EDF3F5",
+        ["Panel"] = "#DBE7EB",
+        ["Border"] = "#C9D6DC",
+        ["Text"] = "#21343E",
+        ["Muted"] = "#566D79",
+        ["Accent"] = "#00796E",
         ["OnAccent"] = "#FFFFFF"
     });
     public static void Validate(ThemeDefinition theme)

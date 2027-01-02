@@ -9,49 +9,10 @@
   WindowStartupLocation="CenterOwner"
   ShowInTaskbar="False"
   Style="{StaticResource {x:Type Window}}">
-  <StackPanel
-    Margin="24">
-    <TextBlock
-      Text="下载设置"
-      FontSize="22"
-      FontWeight="SemiBold"
-      Margin="0,0,0,8" />
-    <TextBlock
-      x:Name="TargetLabel"
-      TextWrapping="Wrap"
-      Foreground="{DynamicResource Muted}"
-      Margin="0,0,0,20" />
-    <TextBlock
-      Text="烧录器"
-      Margin="0,0,0,7" />
-    <ComboBox
-      x:Name="ProbePicker"
-      DisplayMemberPath="DisplayName"
-      SelectedValuePath="Id"
-      SelectionChanged="Probe_Changed" />
-    <TextBlock
-      x:Name="SpeedLabel"
-      Text="调试接口速度（kHz）"
-      Margin="0,16,0,7" />
-    <TextBox
-      x:Name="SpeedInput" />
-    <TextBlock
-      Text="烧录器序列号（可选，多台连接时指定）"
-      Margin="0,16,0,7" />
-    <TextBox
-      x:Name="SerialInput" />
-    <TextBlock
-      Text="下载会保存、编译并烧录固件，完成后复位运行。"
-      TextWrapping="Wrap"
-      Foreground="{DynamicResource Muted}"
-      Margin="0,18,0,0" />
-    <TextBlock
-      x:Name="ErrorLabel"
-      Foreground="{DynamicResource DiagnosticError}"
-      TextWrapping="Wrap"
-      Margin="0,10,0,0" />
-    <StackPanel
-      Orientation="Horizontal"
+  <DockPanel
+    Margin="20">
+    <WrapPanel
+      DockPanel.Dock="Bottom"
       HorizontalAlignment="Right"
       Margin="0,12,0,0">
       <Button
@@ -65,6 +26,118 @@
         MinWidth="120"
         Style="{StaticResource PrimaryButton}"
         Click="Accept_Click" />
-    </StackPanel>
-  </StackPanel>
+    </WrapPanel>
+    <ScrollViewer
+      VerticalScrollBarVisibility="Auto"
+      HorizontalScrollBarVisibility="Disabled">
+      <StackPanel
+        Margin="4,0,8,0">
+        <TextBlock
+          Text="下载设置"
+          FontSize="{DynamicResource WorkbenchHeadingSize}"
+          FontWeight="SemiBold"
+          Margin="0,0,0,8" />
+        <TextBlock
+          x:Name="TargetLabel"
+          TextWrapping="Wrap"
+          Foreground="{DynamicResource Muted}"
+          Margin="0,0,0,20" />
+        <TextBlock
+          Text="烧录器"
+          Margin="0,0,0,7" />
+        <ComboBox
+          x:Name="ProbePicker"
+          DisplayMemberPath="DisplayName"
+          SelectedValuePath="Id"
+          SelectionChanged="Probe_Changed" />
+        <CheckBox
+          x:Name="LegacyStLink"
+          Margin="0,10,0,0"
+          Visibility="Collapsed"
+          Content="旧版 ST-Link 兼容模式（HLA）"
+          ToolTip="仅在探针固件要求 HLA 时启用。此选项按工程保存，调试连接时可另行选择。" />
+        <TextBlock
+          x:Name="SpeedLabel"
+          Text="调试接口速度（kHz）"
+          TextWrapping="Wrap"
+          Margin="0,16,0,7" />
+        <TextBox
+          x:Name="SpeedInput"
+          TextChanged="Speed_Changed" />
+        <TextBlock
+          x:Name="SpeedHint"
+          Margin="0,6,0,0"
+          TextWrapping="Wrap"
+          Foreground="{DynamicResource Muted}"
+          Visibility="Collapsed" />
+        <TextBlock
+          Text="烧录器序列号（可选，多台连接时指定）"
+          TextWrapping="Wrap"
+          Margin="0,16,0,7" />
+        <TextBox
+          x:Name="SerialInput" />
+        <StackPanel
+          x:Name="BoardPanel"
+          Visibility="Collapsed"
+          Margin="0,16,0,0">
+          <TextBlock
+            x:Name="BindingLabel"
+            FontWeight="SemiBold"
+            TextWrapping="Wrap" />
+          <TextBlock
+            Margin="0,8,0,6"
+            Text="目标芯片（实物完整料号）"
+            TextWrapping="Wrap" />
+          <Grid>
+            <ComboBox
+              x:Name="BoardModel"
+              IsEditable="False"
+              IsTextSearchEnabled="True"
+              AutomationProperties.Name="目标芯片完整料号"
+              SelectionChanged="BoardModel_Changed" />
+            <TextBlock
+              x:Name="BoardPlaceholder"
+              Text="请按实物丝印或标签选择"
+              Margin="11,0,30,0"
+              Foreground="{DynamicResource Muted}"
+              VerticalAlignment="Center"
+              TextTrimming="CharacterEllipsis"
+              IsHitTestVisible="False" />
+          </Grid>
+          <TextBlock
+            x:Name="BoardHint"
+            Margin="0,6,0,0"
+            Foreground="{DynamicResource Muted}"
+            TextWrapping="Wrap" />
+          <WrapPanel
+            Margin="0,8,0,0"
+            HorizontalAlignment="Right">
+            <Button
+              x:Name="ClearBoard"
+              Content="清空选择"
+              Style="{StaticResource LabeledToolButton}"
+              ToolTip="仅清空本次选择，已有绑定保持不变"
+              IsEnabled="False"
+              Click="ClearBoard_Click"
+              Margin="0,0,8,0" />
+            <Button
+              x:Name="BindBoard"
+              Click="BindBoard_Click"
+              Content="保存设置并读取绑定"
+              IsEnabled="False" />
+          </WrapPanel>
+        </StackPanel>
+        <TextBlock
+          Text="下载会保存、编译并烧录固件，完成后复位运行。"
+          TextWrapping="Wrap"
+          Foreground="{DynamicResource Muted}"
+          Margin="0,18,0,0" />
+        <TextBlock
+          x:Name="ErrorLabel"
+          Foreground="{DynamicResource DiagnosticError}"
+          TextWrapping="Wrap"
+          Margin="0,10,0,0" />
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
 </Window>

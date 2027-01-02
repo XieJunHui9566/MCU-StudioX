@@ -55,6 +55,9 @@ internal sealed partial class HardwareContextMcpTools
             || project.Espressif != null && Changed(EspressifModuleSettings.RelativePath)
             || project.GraphicalConfiguration is { } graphical && Changed(graphical.Path, true)
             || project.CubeMx is { } cube && (Changed(cube.IocFile, true) || Changed("CMakePresets.json") || Changed(cube.ToolchainFile))
+            || project.Vendor?.StandaloneCMake == true && Changed("CMakeLists.txt", true)
+            || project.Vendor is { StandaloneCMake: false } vendor && (Changed(vendor.ConfigurationFile, true) ||
+                vendor.Generator == "GD32 Embedded Builder" && Changed(".cproject", true))
             || project.PinMapping is { } mapping && Changed(mapping.PinMapFile, true)
             || project.Logic is { } logic && Changed(logic.VerilogFile, true)
             || images.Any(i => Changed(i.RelativePath, true) || i.SymbolsPath is { } symbols && symbols != i.RelativePath && Changed(symbols, true))

@@ -30,10 +30,7 @@ public partial class MainWindow
             checks.Add(name);
         }
         var manifest = new PluginManifest(1, 2, "studiox.preview", "1.0.0", "面板与命令示例", "offline.dll", "OfflinePlugin", ["commands", "panels"], []);
-        PluginManager.CatalogList.ItemsSource = new[] { new PluginCatalogRow(new PluginCatalogEntry(manifest.Id, manifest,
-            "offline/plugin.json", false, false, true, null), false) };
-        PluginManager.EmptyHint.Visibility = Visibility.Collapsed;
-        PluginManager.OperationStatus.Text = "离线界面验收：不加载插件程序集，不连接设备。";
+        PluginManager.SetCatalog([new PluginCatalogEntry(manifest.Id, manifest, "offline/plugin.json", false, false, true, null)]);
         JsonElement Value(object value) => JsonSerializer.SerializeToElement(value);
         var panel = new PluginPanelDefinition("inspect", "工程观察面板", [
             new("intro", "text", "当前工程", Value("示例工程 · 只读快照")),
@@ -63,6 +60,35 @@ public partial class MainWindow
             new("project", "汇总工程", "projectContext")], [], []))]);
         Check(PluginManager.CommandsHost.Children.Count == 4 && PluginToolbar.Children.Count == 1 &&
             pluginContextItems.Count == 2, "命令分别挂载列表、工具栏和两种上下文菜单");
+        var contributions = Enumerable.Range(1, 40).Select(i => new Button { Content = $"插件测试命令 {i}" }).ToArray();
+        foreach (var action in contributions)
+        {
+            PluginToolbar.Children.Add(action);
+        }
+        await Layout();
+        contributions[^1].BringIntoView();
+        await Layout();
+        var lastAction = contributions[^1].TransformToAncestor(PluginToolbarScroll).TransformBounds(new Rect(contributions[^1].RenderSize));
+        Check(PluginToolbarScroll.ScrollableHeight > 0 && lastAction.Bottom <= PluginToolbarScroll.ViewportHeight + 1 &&
+            lastAction.Top >= -1 && WorkbenchBody.ActualHeight > 300, "多行插件工具栏可滚动到最后一项且保留工作区");
+        foreach (var action in contributions)
+        {
+            PluginToolbar.Children.Remove(action);
+        }
+        foreach (var (tag, heading) in new[] { ("Decode", DecodeHeading), ("Tools", ToolsHeading), ("Skills", SkillsHeading) })
+        {
+            var jump = PluginDescendants(ExtensionsScroll).OfType<Button>().Single(button => Equals(button.Tag, tag));
+            jump.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Layout();
+            var y = heading.TranslatePoint(new Point(), ExtensionsScroll).Y;
+            Check(y >= -1 && y + heading.ActualHeight <= ExtensionsScroll.ViewportHeight + 1, "插件工具可定位 " + heading.Text);
+        }
+        PluginManager.FocusCommandFilter();
+        PluginManager.CommandFilter.Text = "记录快照";
+        await Layout();
+        Check(PluginManager.CommandsHost.Children.OfType<Button>().Count(button => button.IsVisible) == 1, "插件命令列表可按名称筛选");
+        PluginManager.CommandFilter.Clear();
+        ExtensionsScroll.ScrollToTop();
         PluginManager.WorkspaceHint.Text = "示例贡献：命令、快捷键、表单、表格、树和曲线。";
         await Layout();
         var apply = PluginDescendants(content).OfType<Button>().Single(button => button.Content is string title && title == "应用采集参数");
@@ -93,6 +119,11 @@ public partial class MainWindow
         var initialBindings = InputBindings.Count;
         RegisterPluginShortcut("Ctrl+S", "保留快捷键", command);
         Check(InputBindings.Count == initialBindings, "不覆盖 Ctrl+S 工作台快捷键");
+        foreach (var reserved in new[] { "Ctrl+Shift+F", "Ctrl+Shift+X", "Alt+F", "Alt+1", "Ctrl+W" })
+        {
+            RegisterPluginShortcut(reserved, "工作台快捷键", command);
+            Check(InputBindings.Count == initialBindings, "插件不占用 " + reserved);
+        }
         RegisterPluginShortcut("Ctrl+Alt+Shift+P", "插件示例", command);
         Check(InputBindings.Count == initialBindings + 1, "合法快捷键注册成功");
         RegisterPluginShortcut("Ctrl+Alt+Shift+P", "冲突插件", command);
@@ -122,6 +153,8 @@ public partial class MainWindow
         await StopPluginWorkspaceAsync();
         Check(InputBindings.Count == initialBindings && pluginBindings.Count == 0 &&
             PluginManager.PanelsHost.Children.Count == 0, "会话结束移除快捷键和面板");
+        await RenderPluginCatalogPreviewAsync(directory, Check);
+        await VerifyPluginSettingsWindowAsync(directory, Check);
         if (sampleArchive is not null)
         {
             await ValidatePluginEditorWorkspaceAsync(directory, sampleArchive, Check, Layout);
@@ -166,6 +199,24 @@ public partial class MainWindow
                 $"独立宿主激活、启动 publish 与 Desktop 面板接通 ({pluginWorkspace?.Contributions.Count}/{pluginWorkspace?.LatestPanels.Count}/{pluginPanels.Count})");
             var workspace = pluginWorkspace!;
             var generation = pluginGeneration;
+            await PluginManager.RefreshAsync();
+            ShowPluginCatalog();
+            PluginCatalog.CatalogFilter.Text = "@running @id:" + installed.Id;
+            check(PluginCatalog.CatalogList.Items.Count == 1, "真实工程会话出现在运行中筛选");
+            PluginCatalog.CatalogList.SelectedIndex = 0;
+            await layout();
+            check(PluginDetails.Selected is { CanOpen: true, IsRunning: true }, "真实面板可从详情页打开");
+            PluginDetails.Pages.SelectedIndex = 1;
+            await layout();
+            var actions = PluginDescendants(PluginDetails.CommandList).OfType<Button>().ToList();
+            check(actions.Count > 0 && actions.All(button => pluginCommands.Any(command => ReferenceEquals(button.Command, command))),
+                "功能贡献复用当前会话的命令");
+            Render(this, Path.Combine(directory, "catalog-running.png"));
+            PluginDetails.Actions.Children.OfType<Button>().Single(button => Equals(button.Tag, "Open"))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await layout();
+            check(ExtensionsTab.IsSelected && PluginManager.PanelsHost.IsVisible, "普通面板入口定位到插件工具");
+            ShowDocument(EditorTab!);
             SourceEditor.AppendText("// 未保存的实时缓冲区\n");
             var snapshot = await pluginBroker!.CallAsync(installed.Id, "editor_read", JsonSerializer.SerializeToElement(new
             {
@@ -214,8 +265,20 @@ public partial class MainWindow
             PluginManager.PanelsHost.BringIntoView(new Rect(0, Math.Max(0, PluginManager.PanelsHost.ActualHeight - 450), PluginManager.PanelsHost.ActualWidth, 450));
             await layout();
             Render(this, Path.Combine(directory, "plugin-runtime-workspace.png"));
-            await services.PluginManager.SetEnabledAsync(installed.Id, false);
-            await ReloadPluginWorkspaceAsync(CancellationToken.None);
+            PluginCatalog.OpenSelected();
+            await layout();
+            PluginDetails.Toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            using (var wait = new CancellationTokenSource(TimeSpan.FromSeconds(20)))
+
+            {
+                while (PluginManager.IsOperating)
+                {
+                    await Task.Delay(20, wait.Token);
+                }
+            }
+            await layout();
+            check(PluginDetails.Selected is { IsRunning: false, Entry.Enabled: false } && PluginCatalog.CatalogList.Items.Count == 0 &&
+                !PluginDescendants(PluginDetails.CommandList).OfType<Button>().Any(), "详情停用后同步撤下命令并更新运行筛选");
             check(pluginWorkspace?.Contributions.Count == 0 && pluginPanels.Count == 0 && pluginBindings.Count == 0,
                 "停用终止贡献并移除面板与绑定");
             PluginWorkspace_Changed(workspace, new(installed.Id, "panel", JsonSerializer.SerializeToElement(

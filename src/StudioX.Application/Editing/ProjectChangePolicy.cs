@@ -4,7 +4,7 @@ namespace StudioX.Application.Editing;
 public static class ProjectChangePolicy
 {
     private static readonly HashSet<string> generated = new([".git", ".studiox", ".build", "build", "bin", "obj", "node_modules", ".venv", "__pycache__"], StringComparer.OrdinalIgnoreCase);
-    private static readonly HashSet<string> analysisFiles = new([".studiox/project.json", ".studiox/build.json", ".studiox/keil-import.json",
+    private static readonly HashSet<string> analysisFiles = new([".studiox/project.json", ".studiox/build.json", Engine.GraphicalSources.RelativePath, ".studiox/keil-import.json",
         ".studiox/espressif-module.json", ".studiox/toolchain.lock.json", ".studiox/development-components.lock.json",
         ".build/compile_commands.json", ".build/CMakeCache.txt", ".build/studiox-idf-runtime.json", ".build/project_description.json",
         ".build/config/sdkconfig.json", ".build/config/sdkconfig.h", ".build/toolchain/cflags", ".build/toolchain/cxxflags", ".build/toolchain/asmflags"], StringComparer.OrdinalIgnoreCase);
@@ -27,9 +27,13 @@ public static class ProjectChangePolicy
         Path.GetFileName(path).Equals("CMakePresets.json", StringComparison.OrdinalIgnoreCase) ||
         Path.GetFileName(path).Equals("CMakeLists.txt", StringComparison.OrdinalIgnoreCase) ||
         Path.GetFileName(path).Equals("sdkconfig", StringComparison.OrdinalIgnoreCase) ||
-        Path.GetExtension(path).ToLowerInvariant() is ".c" or ".h" or ".cpp" or ".hpp" or ".hh" or ".cc" or ".cxx" or ".hxx" or ".s" or ".cmake" or ".rsp" ||
+        Path.GetExtension(path).ToLowerInvariant() is ".c" or ".h" or ".cpp" or ".hpp" or ".hh" or ".cc" or ".cxx" or ".hxx" or ".s" or ".cmake" or ".rsp" or ".uvprojx" or ".uvproj" ||
         Path.GetExtension(path).Length == 0;
 
-    public static bool IsBuildInput(string path) => IsAnalysisInput(path) || Path.GetExtension(path).ToLowerInvariant() is
+    public static bool IsVendorConfiguration(string path) => Path.GetExtension(path).ToLowerInvariant() is
+        ".atwp" or ".pysprj" or ".gdc" or ".uvprojx" or ".uvproj" or ".cproject" or ".project" or ".ld" ||
+        Path.GetFileName(path).ToLowerInvariant() is "makefile" or "cmakelists.txt" or "com.gigadevice.utils.prefs";
+
+    public static bool IsBuildInput(string path) => IsAnalysisInput(path) || IsVendorConfiguration(path) || Path.GetExtension(path).ToLowerInvariant() is
         ".asm" or ".inc" or ".ld" or ".lds" or ".sct" or ".a" or ".lib" or ".py" or ".v" or ".sv" or ".vh" or ".svh" or ".ve" or ".sdc" or ".cst" or ".pcf" or ".cfg" or ".json" or ".ioc";
 }

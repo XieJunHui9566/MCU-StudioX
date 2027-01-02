@@ -28,6 +28,7 @@ public partial class GitGraphView : UserControl
         get; set;
     }
     public string? RepositoryDirectory => directory;
+    internal event Action<string?>? BranchChanged;
     public Func<Func<CancellationToken, Task>, Task>? ExecuteOperationAsync
     {
         get; set;
@@ -87,6 +88,7 @@ public partial class GitGraphView : UserControl
         DetailTitle.Text = "选择一条提交查看详情";
         DetailMetadata.Text = "";
         ShowEmptyHistory(projectDirectory is null ? "打开工程以查看 Git 历史" : "准备读取提交历史", DiffBox.Text);
+        BranchChanged?.Invoke(null);
         CurrentBranchText.Text = projectDirectory is null ? "未打开工程" : "待读取";
         WorkingSummary.Text = projectDirectory is null ? "打开工程后显示更改" : "待读取";
         GitStatus.Text = projectDirectory is null ? "请先打开工程" : "准备读取本地仓库";
@@ -152,6 +154,7 @@ public partial class GitGraphView : UserControl
         }
         snapshot = loaded;
         CurrentBranchText.Text = loaded.DetachedHead ? "游离 HEAD" : loaded.CurrentBranch;
+        BranchChanged?.Invoke(CurrentBranchText.Text);
         CurrentBranchText.ToolTip = loaded.Upstream is null ? loaded.CurrentBranch : $"{loaded.CurrentBranch} → {loaded.Upstream}";
         var staged = loaded.WorkingFiles.Count(IsStaged);
         WorkingSummary.Text = $"{loaded.WorkingFiles.Count} 个文件 · {staged} 个已暂存";

@@ -11,6 +11,7 @@ public partial class MainWindow
     private ProjectChangeSession? projectChangeSession;
     private CancellationTokenSource? projectSyncCancellation;
     private Task projectSyncTask = Task.CompletedTask;
+    private ProjectChangeBatch? queuedProjectChanges;
     private readonly SemaphoreSlim projectSyncGate = new(1, 1);
     private event Action<ProjectChangeBatch>? ProjectFilesSynchronized;
 
@@ -34,7 +35,11 @@ public partial class MainWindow
                             return;
                         }
                         ProjectFilesSynchronized?.Invoke(batch);
-                        projectSyncTask = ApplyObservedProjectChangesAsync(projectSyncTask, session, batch, cancellation.Token);
+                        queuedProjectChanges = queuedProjectChanges?.Merge(batch) ?? batch;
+                        if (projectSyncTask.IsCompleted)
+                        {
+                            projectSyncTask = ApplyObservedProjectChangesAsync(session, cancellation.Token);
+                        }
                     });
                 }
             };
@@ -49,24 +54,33 @@ public partial class MainWindow
     private bool IsCurrentProjectSynchronization(ProjectChangeSession session) => !closing && !closed &&
         ReferenceEquals(projectChangeSession, session) && string.Equals(projectDirectory, session.Directory, StringComparison.OrdinalIgnoreCase);
 
-    private async Task ApplyObservedProjectChangesAsync(Task previous, ProjectChangeSession session, ProjectChangeBatch batch, CancellationToken token)
+    private async Task ApplyObservedProjectChangesAsync(ProjectChangeSession session, CancellationToken token)
     {
-        try
+        // 只在调度线程取走已合并的批次。等待配置或上一轮重载时，不为每轮文件通知再排一次全量刷新。
+        while (IsCurrentProjectSynchronization(session) && queuedProjectChanges is not null)
         {
-            await previous.WaitAsync(token);
-            // 外部通知在工程命令完成后合并进界面，避免重建进行中的树或改变保存基线。
-            await pendingOperation.WaitAsync(token);
-            if (IsCurrentProjectSynchronization(session))
+            try
             {
+                await pendingOperation.WaitAsync(token);
+                if (!IsCurrentProjectSynchronization(session) || queuedProjectChanges is not { } batch)
+                {
+                    return;
+                }
+                queuedProjectChanges = null;
                 await SynchronizeProjectFilesAsync(batch, token);
             }
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
-        {
-        }
-        catch (Exception error)
-        {
-            Log("工程文件自动同步失败；F5 可重试：" + error);
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception error)
+            {
+                Log("工程文件自动同步失败；F5 可重试：" + error);
+                if (pendingOperation.IsFaulted || pendingOperation.IsCanceled)
+                {
+                    return;
+                }
+            }
         }
     }
 
@@ -76,6 +90,7 @@ public partial class MainWindow
         projectChangeSession?.Dispose();
         projectChangeSession = null;
         projectSyncCancellation = null;
+        queuedProjectChanges = null;
         cancellation?.Cancel();
         await projectSyncTask;
         cancellation?.Dispose();
@@ -98,6 +113,7 @@ public partial class MainWindow
                 return false;
             }
             ObserveSourceRegistrationChanges(batch);
+            ObserveGraphicalChanges(batch);
             if (batch.Diagnostic is not null)
             {
                 Log("工程通知不完整，正在重新核对：" + batch.Diagnostic);
@@ -114,45 +130,55 @@ public partial class MainWindow
                 RemapProjectDocuments(change.PreviousPath!, change.Path);
             }
             var needsReview = false;
-            string? cubeNotice = null;
-            if (currentProjectManifest is { Kind: ProjectKind.CubeMx } cube && (batch.RequiresRescan ||
-                batch.Changes.Any(change => change.Path.EndsWith(".ioc", StringComparison.OrdinalIgnoreCase) ||
-                    change.PreviousPath?.EndsWith(".ioc", StringComparison.OrdinalIgnoreCase) == true)))
+            string? generationNotice = null;
+            bool IsConfiguration(string path) => !path.StartsWith(".build/", StringComparison.OrdinalIgnoreCase) &&
+                (currentProjectManifest?.Kind == ProjectKind.Vendor ? ProjectChangePolicy.IsVendorConfiguration(path)
+                    : path.EndsWith(".ioc", StringComparison.OrdinalIgnoreCase));
+            var standalone = currentProjectManifest?.Vendor?.StandaloneCMake == true;
+            if (!standalone && currentProjectManifest is { Kind: ProjectKind.CubeMx or ProjectKind.Vendor } imported && (batch.RequiresRescan ||
+                batch.Changes.Any(change => IsConfiguration(change.Path) ||
+                    change.PreviousPath is { } previous && IsConfiguration(previous))))
             {
-                var configuration = await services.Downloads.ConfigurationAsync(batch.Directory, token);
+                var configuration = await Task.Run(() => services.Downloads.ConfigurationAsync(batch.Directory, token), token);
                 if (!Current())
                 {
                     return false;
                 }
                 ApplyDownloadConfiguration(configuration);
-                cubeNotice = configuration is null ? OpenOcdService.UnavailableMessage(cube)
-                    : "CubeMX 配置已变化。请等代码生成结束后重新编译。";
-                Log(cubeNotice);
+                generationNotice = configuration is null ? OpenOcdService.UnavailableMessage(imported)
+                    : $"{imported.Vendor?.Generator ?? "CubeMX"} 配置已变化。请等代码生成结束后重新编译。";
+                Log(generationNotice);
             }
-            bool BuildInput(string path) => !path.StartsWith(".build/", StringComparison.OrdinalIgnoreCase) && ProjectChangePolicy.IsBuildInput(path);
+            bool BuildInput(string path) => !path.StartsWith(".build/", StringComparison.OrdinalIgnoreCase) &&
+                !(standalone && StandaloneCMakeInputs.Excludes(path)) && ProjectChangePolicy.IsBuildInput(path);
+            var affectedPaths = new AffectedProjectPaths(batch);
             var invalidateBuild = batch.RequiresRescan || batch.Changes.Any(change => BuildInput(change.Path) && FindEditor(change.Path) is null ||
                 change.PreviousPath is { } previous && BuildInput(previous));
             foreach (var editor in editorDocuments.ToArray())
             {
-                var path = editor.Source.RelativePath;
-                if (!batch.RequiresRescan && !batch.Changes.Any(change => ProjectFileService.ContainsPath(change.Path, path) ||
-                    change.PreviousPath is { } previous && ProjectFileService.ContainsPath(previous, path)))
+                var baseline = editor.Source;
+                var path = baseline.RelativePath;
+                if (!affectedPaths.Includes(path))
                 {
                     continue;
                 }
                 try
                 {
-                    var disk = await services.Files.ReadAsync(batch.Directory, path, token);
+                    // 路径校验、打开文件和缓存命中时的解码也放在后台。保存或关闭过的标签不能套用旧读数。
+                    var disk = await Task.Run(() => services.Files.ReadAsync(batch.Directory, path, token), token);
                     if (!Current())
                     {
                         return needsReview;
                     }
+                    if (!editorDocuments.Contains(editor) || !ReferenceEquals(editor.Source, baseline))
+                    {
+                        continue;
+                    }
                     projectChangeSession?.TrackPath(path);
-                    if (editorDocuments.Contains(editor) && editor.Source.RelativePath == path &&
-                        disk.DiskHash != editor.Source.DiskHash && BuildInput(path))
+                    if (disk.DiskHash != baseline.DiskHash && BuildInput(path))
                     {
                         invalidateBuild = true;
-                        if (currentProjectManifest?.Kind == ProjectKind.CubeMx && CubeMxSourceProtection.IsGeneratedSource(editor.Source))
+                        if (ProjectConfigurationLauncher.IocFile(currentProjectManifest) is not null && CubeMxSourceProtection.IsGeneratedSource(editor.Source))
                         {
                             // 保存磁盘同步前的基线。脏缓冲区仍由 EditorSynchronizer 保留，绝不自动合并。
                             var previous = editor.Source;
@@ -163,8 +189,8 @@ public partial class MainWindow
                             }
                             if (CubeMxSourceProtection.Warning(previous) is not null && CubeMxSourceProtection.Warning(disk) is null)
                             {
-                                cubeNotice = "CubeMX 主循环的非保留区已变化，请核对 main.c。可通过「编辑 → 本地历史」查看更新前的代码。";
-                                Log(cubeNotice);
+                                generationNotice = "CubeMX 主循环的非保留区已变化，请核对 main.c。可通过「编辑 → 本地历史」查看更新前的代码。";
+                                Log(generationNotice);
                             }
                         }
                     }
@@ -192,6 +218,10 @@ public partial class MainWindow
                     {
                         return needsReview;
                     }
+                    if (!editorDocuments.Contains(editor) || !ReferenceEquals(editor.Source, baseline))
+                    {
+                        continue;
+                    }
                     var missing = error is FileNotFoundException or DirectoryNotFoundException;
                     invalidateBuild |= BuildInput(path);
                     EditorSynchronizer.PreserveUnavailable(editor, missing,
@@ -214,7 +244,7 @@ public partial class MainWindow
             }
             if (batch.NamesChanged)
             {
-                await SynchronizeProjectTreeAsync(batch, token);
+                await SynchronizeProjectTreeAsync(batch, token, affectedPaths);
             }
             if (!Current())
             {
@@ -248,9 +278,9 @@ public partial class MainWindow
                 {
                     Status.Text = "工程文件已变化；未保存、已删除或无法读取的文档内容已保留，请核对带标记的标签。";
                 }
-                else if (cubeNotice is not null)
+                else if (generationNotice is not null)
                 {
-                    Status.Text = cubeNotice;
+                    Status.Text = generationNotice;
                 }
                 else if (batch.Changes.Any(change => Path.GetFileName(change.Path).Equals("CMakeLists.txt", StringComparison.OrdinalIgnoreCase) ||
                     Path.GetExtension(change.Path).Equals(".cmake", StringComparison.OrdinalIgnoreCase)))
@@ -276,7 +306,10 @@ public partial class MainWindow
             Log("磁盘改名目标已有打开的标签，保留两份编辑内容并等待核对：" + previous + " → " + next);
             return;
         }
-        CaptureEditorView();
+        if (affected.Length > 0)
+        {
+            CaptureEditorView();
+        }
         foreach (var editor in affected)
         {
             editor.Source = editor.Source with
@@ -310,7 +343,10 @@ public partial class MainWindow
                 Path = Remap(navigationForward[i].Path)
             };
         }
-        UpdateEditorHeaders();
-        RefreshActiveEditorMetadata();
+        if (affected.Length > 0)
+        {
+            UpdateEditorHeaders();
+            RefreshActiveEditorMetadata();
+        }
     }
 }

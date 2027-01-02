@@ -29,9 +29,11 @@ public sealed partial class CodeIntelligenceService
                 var uri = new Uri(ResolveDocumentPath(document.Path)).AbsoluteUri;
                 retained.Add(uri);
                 if (!document.Path.Equals(path, StringComparison.OrdinalIgnoreCase) &&
-                    (!synchronizedDocuments.TryGetValue(uri, out var previousText) || previousText != document.Text))
+                    (!synchronizedDocuments.TryGetValue(uri, out var previousText) || previousText != document.Text ||
+                        waitForAst && documentsAwaitingAst.Contains(uri)))
                 {
-                    await SynchronizeAsync(document.Path, document.Text, token).ConfigureAwait(false);
+                    // 补全只需先按序送齐全部草稿。严格查询仍须等待已送达但尚未解析的其他标签。
+                    await SynchronizeAsync(document.Path, document.Text, token, waitForAst: waitForAst).ConfigureAwait(false);
                 }
             }
             foreach (var uri in synchronizedDocuments.Keys.Where(uri => !retained.Contains(uri)).ToArray())

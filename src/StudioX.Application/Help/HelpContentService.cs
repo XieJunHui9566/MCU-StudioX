@@ -24,7 +24,12 @@ public sealed class HelpContentService
         {
             return "ag32-ip-wiring";
         }
-        if (Has("CUBEMX_", "CubeMX 工程信息已变化", "请在 CubeMX", "USER CODE BEGIN 3"))
+        if (Has("GRAPHICAL_"))
+        {
+            return "graphical-project";
+        }
+        if (Has("CUBEMX_", "CubeMX 工程信息已变化", "请在 CubeMX", "USER CODE BEGIN 3",
+            "VENDOR_", "PROJECT_AMBIGUOUS", "PROJECT_UNKNOWN"))
         {
             return "project-open";
         }

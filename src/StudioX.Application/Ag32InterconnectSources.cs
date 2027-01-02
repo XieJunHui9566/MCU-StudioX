@@ -34,7 +34,8 @@ public sealed class Ag32InterconnectSources
         return result;
     }
 
-    public Ag32SignalLocation[] Find(Ag32InternalWire? manual, Ag32InterconnectLink? link, string? port)
+    public Ag32SignalLocation[] Find(Ag32InternalWire? manual, Ag32InterconnectLink? link, string? port,
+        CancellationToken token = default)
     {
         var signal = manual?.Signal ?? link?.Port.Name ?? port;
         if (string.IsNullOrEmpty(signal))
@@ -58,6 +59,20 @@ public sealed class Ag32InterconnectSources
             names.Add("sx_link_" + Regex.Escape(signal) + "_[0-7]");
         }
         var match = new Regex(@"(?<![\w$])(?:" + string.Join("|", names) + @")(?![\w$])", RegexOptions.CultureInvariant);
-        return rows.Where(row => match.IsMatch(row.Code)).Take(100).ToArray();
+        var result = new List<Ag32SignalLocation>();
+        foreach (var row in rows)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!match.IsMatch(row.Code))
+            {
+                continue;
+            }
+            result.Add(row);
+            if (result.Count == 100)
+            {
+                break;
+            }
+        }
+        return result.ToArray();
     }
 }

@@ -7,16 +7,24 @@ using StudioX.Foundation;
 /// <summary>从已校验的转换器查询封装与功能，不以营销型号字符串猜测引脚。</summary>
 internal sealed record Ag32PinPlanCatalog(Ag32PackagePin[] Pins, Ag32PinFunction[] Functions)
 {
+    private sealed record Cached(string Fingerprint, string Target, Ag32PinPlanCatalog Catalog);
+    private static Cached? lastQuery;
+
     internal static async Task<Ag32PinPlanCatalog> ReadAsync(ResolvedToolset tools, string target, int pinCount,
         string workingDirectory, CancellationToken token)
     {
-        var result = await new ProcessRunner().RunAsync(new(tools.Tool("python"),
-            ["-I", "-B", "-X", "utf8", tools.Tool("converter"), "-d", target, "-p", "-f"], workingDirectory,
-            TimeSpan.FromSeconds(30), ToolsetEnvironment.Create(tools),
-            RemoveEnvironment: ToolsetEnvironment.AmbientVariables.Append("ALTA_HOME").ToArray())
+        token.ThrowIfCancellationRequested();
+        // 同一构建的预检、系统生成和映射会反复查询封装。只复用已校验组件的纯目录数据，
+        // 不保留容器、工程输入或转换产物。调用方拿到独立数组，不能改写下一次结果。
+        var cacheable = OperatingSystem.IsWindows() && tools.VerifiedFiles is not null;
+        if (cacheable && Volatile.Read(ref lastQuery) is { } prior && prior.Fingerprint == tools.Fingerprint &&
+            prior.Target == target && prior.Catalog.Pins.Length == pinCount)
+
         {
-            WriteDirectories = []
-        }, token);
+            return prior.Catalog.Snapshot();
+        }
+
+        var result = await Ag32VeConverter.RunAsync(tools, target, workingDirectory, token);
         if (!result.Success || result.OutputTruncated)
         {
             throw new StudioXException("AG32_PIN_PLAN_CATALOG", "无法读取厂商引脚目录：\n" + result.StandardOutput + result.StandardError);
@@ -62,12 +70,19 @@ internal sealed record Ag32PinPlanCatalog(Ag32PackagePin[] Pins, Ag32PinFunction
         {
             throw new StudioXException("AG32_PIN_PLAN_CATALOG", "封装手册中的固定电气引脚与转换器目录冲突：" + target);
         }
-        return new(Enumerable.Range(1, pinCount).Select(pin => new Ag32PackagePin(pin, pins.Contains(pin))
+        var catalog = new Ag32PinPlanCatalog(Enumerable.Range(1, pinCount).Select(pin => new Ag32PackagePin(pin, pins.Contains(pin))
         {
             FixedPin = fixedPins.GetValueOrDefault(pin),
             AlternateFunction = target == "AGRV2KQ32" ? pin switch { 2 => "OSC_IN", 3 => "OSC_OUT", _ => null } : null
         }).ToArray(), functions.Values.ToArray());
+        if (cacheable)
+        {
+            Volatile.Write(ref lastQuery, new(tools.Fingerprint, target, catalog.Snapshot()));
+        }
+        return catalog;
     }
+
+    private Ag32PinPlanCatalog Snapshot() => new([.. Pins], [.. Functions]);
 
     internal Ag32PinPlanCatalog WithVerilog(Ag32VerilogPort[] ports)
     {

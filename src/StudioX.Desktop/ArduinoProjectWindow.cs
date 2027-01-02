@@ -17,7 +17,8 @@ public sealed class ArduinoProjectWindow : Window
     {
         Title = importedName is null ? "新建 Arduino 工程" : "导入 Arduino sketch 副本";
         Width = 620;
-        Height = 350;
+        SizeToContent = SizeToContent.Height;
+        MaxHeight = SystemParameters.WorkArea.Height - 48;
         ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         SetResourceReference(StyleProperty, typeof(Window));
@@ -26,7 +27,8 @@ public sealed class ArduinoProjectWindow : Window
         boards.ItemsSource = supported;
         boards.SelectedIndex = -1;
         name.Text = importedName ?? "Arduino_Demo";
-        var panel = new StackPanel { Margin = new(24) };
+        var root = new DockPanel { Margin = new(24) };
+        var panel = new StackPanel();
         panel.Children.Add(new TextBlock { Text = "工程名称（支持中文）" });
         panel.Children.Add(name);
         panel.Children.Add(new TextBlock { Text = "目标开发板" });
@@ -37,11 +39,16 @@ public sealed class ArduinoProjectWindow : Window
             TextWrapping = TextWrapping.Wrap,
             Margin = new(0, 0, 0, 16)
         });
-        var accept = new Button { Content = "选择保存位置…", IsDefault = true, HorizontalAlignment = HorizontalAlignment.Right };
+        var accept = new Button { Content = "选择保存位置…", IsDefault = true };
         accept.IsEnabled = false;
         boards.SelectionChanged += (_, _) => accept.IsEnabled = boards.SelectedItem is ArduinoBoard;
         accept.Click += (_, _) => DialogResult = true;
-        panel.Children.Add(accept);
-        Content = panel;
+        var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
+        actions.Children.Add(new Button { Content = "取消", IsCancel = true, Margin = new(0, 0, 8, 0) });
+        actions.Children.Add(accept);
+        DockPanel.SetDock(actions, Dock.Bottom);
+        root.Children.Add(actions);
+        root.Children.Add(new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        Content = root;
     }
 }

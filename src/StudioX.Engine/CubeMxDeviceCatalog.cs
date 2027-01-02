@@ -13,6 +13,12 @@ internal static class CubeMxDeviceCatalog
     {
         private Stm32DownloadCatalog.Profile? profile;
         public bool SelectableBanks => Die == 0x469 && FlashKiB is 128 or 256;
+        public string? VoltageSetup => Script switch
+        {
+            "stm32l5x" => L5VoltageSetup,
+            "stm32u3x" => U3VoltageSetup,
+            _ => null
+        };
         public Stm32DownloadCatalog.Profile? Profile => Block is not null || Script is null || Cmsis is null ? null :
             LazyInitializer.EnsureInitialized(ref profile, () => new Stm32DownloadCatalog.Profile(Id, Cmsis, "arm",
                 0x08000000, checked(FlashKiB * 1024), RamOrigin, RamBytes, TargetScript(this))
@@ -38,7 +44,7 @@ internal static class CubeMxDeviceCatalog
         {
             // G4 的特殊 Z 等后缀可能缩小可用程序区，不能先裁掉封装再套普通型号。
             if (group.Select(item => (item.Core, item.Fpu, item.Cmsis, item.Die, item.FlashKiB, item.RamOrigin,
-                item.RamBytes, item.Script, item.Split, item.Block)).Distinct().Count() == 1)
+                item.RamBytes, item.IdRegister, item.SizeRegister, item.Script, item.Split, item.Block)).Distinct().Count() == 1)
             {
                 entries.TryAdd(group.Key, group.First());
             }
@@ -66,6 +72,11 @@ internal static class CubeMxDeviceCatalog
         return Data.Value.GetValueOrDefault(part);
     }
 
+    // 仅用于已无歧义的短型号与 .ioc 共享描述交叉核对，不能据描述单独开放下载。
+    internal static Entry? ResolveSelector(string id, string selector) =>
+        Data.Value.Values.FirstOrDefault(item => item.Id.Equals(id, StringComparison.OrdinalIgnoreCase) &&
+            item.Selector.Equals(selector, StringComparison.OrdinalIgnoreCase));
+
     // G47/G48 的小容量版本可能配置成两个分离的 bank。仅看容量无法确定第二段的位置。
     // 初始配置按连续区间防守，检查完整 ELF 后由实际装载地址收窄或解除 DBANK 限制。
     internal static DownloadConfiguration BindImage(DownloadConfiguration configuration, bool? dualBank)
@@ -79,6 +90,55 @@ internal static class CubeMxDeviceCatalog
             TargetScriptText = TargetScript(entry, dualBank)
         };
     }
+
+    // 只在普通下载的身份、保护位和容量检查全部通过后执行。单纯调试不改变电压档位。
+    internal static string FlashPreparation(DownloadConfiguration configuration) =>
+        configuration.TargetScriptText is not null &&
+        Resolve(configuration.Device.Id) is { VoltageSetup: not null, Profile: not null }
+            ? "studiox_prepare_flash; " : "";
+
+    // RM0438 §6.3.5。L5 在 Range 2 下无法擦写，只改 VOS[1:0]，等 VOSF 清零。
+    private const string L5VoltageSetup = """
+        mmw 0x40021058 0x10000000 0
+        if {([studiox_read 0x40021058 32] & 0x10000000) == 0} {error "PWREN not set"}
+        mmw 0x40007000 0x200 0x600
+        if {([studiox_read 0x40007000 32] & 0x600) != 0x200} {error "Range 1 not selected"}
+        studiox_wait_voltage 0x40007014 0x400 0
+        """;
+
+    // RM0487 §9.3.3、§9.5.4、§10.5.9。U3 同样要求 Range 1。保持复位后的 MSIS 主频，
+    // 单独选择 MSIS 作为升压器时钟，同时检查 R1RDY 和 BOOSTRDY。
+    private const string U3VoltageSetup = """
+        mmw 0x40030c94 4 0
+        if {([studiox_read 0x40030c94 32] & 4) == 0} {error "PWREN not set"}
+        if {([studiox_read 0x4003080c 32] & 0x100) == 0} {
+            mmw 0x40030c28 1 3
+            if {([studiox_read 0x40030c28 32] & 3) != 1} {error "MSIS booster clock not selected"}
+        }
+        mmw 0x4003080c 0x101 3
+        studiox_wait_voltage 0x4003080c 0x01030103 0x01010101
+        """;
+
+    // reset halt 不触发默认的 reset-init，后者还会改时钟或无限轮询。
+    // 准备失败时不继续擦写，尝试恢复复位状态并保留原始诊断。
+    private static string VoltageScript(Entry entry) => entry.VoltageSetup is not { } setup ? "" : $$"""
+        proc studiox_wait_voltage {address mask expected} {
+            for {set left 50} {$left > 0} {incr left -1} {
+                set value [studiox_read $address 32]
+                if {($value & $mask) == $expected} {return}
+                sleep 1
+            }
+            error "Range 1 not ready at $address: $value"
+        }
+        proc studiox_prepare_flash {} {
+            if {[catch {
+                {{setup}}
+            } detail]} {
+                if {[catch {reset halt} failure]} {append detail " (reset failed: $failure)"}
+                error "STUDIOX_STM32_VOS $detail"
+            }
+        }
+        """;
 
     private static string TargetScript(Entry entry, bool? dualBank = false)
     {
@@ -131,6 +191,7 @@ internal static class CubeMxDeviceCatalog
                 if {$kb != {{entry.FlashKiB}}} {error "Expected {{entry.Id}} Flash {{entry.FlashKiB}} KiB, got $kb KiB"}
                 {{bankCheck}}
             }
+            {{VoltageScript(entry)}}
             """);
     }
 }

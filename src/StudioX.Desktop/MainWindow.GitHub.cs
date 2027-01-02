@@ -20,7 +20,6 @@ public partial class MainWindow
         githubProfileCancellation = null;
         GitHubAvatarBrush.ImageSource = null;
         GitHubAvatarImage.Visibility = Visibility.Collapsed;
-        GitHubIdentityName.Text = account ?? "未登录 GitHub";
         GitHubAvatarInitial.Text = account is { Length: > 0 } ? account[..1].ToUpperInvariant() : "G";
         GitHubAvatarContainer.Visibility = account is null ? Visibility.Collapsed : Visibility.Visible;
         GitHubIdentityButton.ToolTip = account is null ? "未登录 GitHub · 点击打开协作页登录" : $"GitHub：{account} · 打开协作页";
@@ -46,7 +45,6 @@ public partial class MainWindow
                 return;
             }
 
-            GitHubIdentityName.Text = profile.Login;
             AutomationProperties.SetName(GitHubIdentityButton, $"GitHub 账号 {profile.Login}");
             GitHubIdentityButton.ToolTip = string.IsNullOrWhiteSpace(profile.Name)
                 ? $"GitHub：{profile.Login} · 打开协作页"
@@ -78,7 +76,6 @@ public partial class MainWindow
             GitHubAvatarBrush.ImageSource = null;
             GitHubAvatarImage.Visibility = Visibility.Collapsed;
             GitHubAvatarInitial.Text = "!";
-            GitHubIdentityName.Text = "需重新登录";
             GitHubIdentityButton.ToolTip = $"GitHub 账号 {account} 授权已失效 · 点击打开协作页重新登录";
             AutomationProperties.SetName(GitHubIdentityButton, $"GitHub 账号 {account} 需要重新登录");
             GitHubWorkspace.ShowAccountNeedsLogin(account);
@@ -120,6 +117,11 @@ public partial class MainWindow
         if (!string.Equals(GitGraph.RepositoryDirectory, directory, StringComparison.OrdinalIgnoreCase))
         {
             GitGraph.SetProject(directory);
+            UpdateGitSnapshotEntry();
+            if (!GitGraphAffectsOpenProject(directory))
+            {
+                CloseGitSnapshots();
+            }
         }
     }
 

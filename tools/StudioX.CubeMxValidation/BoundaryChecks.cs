@@ -53,6 +53,37 @@ internal static class BoundaryChecks
         {
             await services.CubeMx.InspectAsync(Path.Combine(root, "缺少工程文件"));
         });
+        if (OperatingSystem.IsWindows())
+        {
+            var presets = Path.Combine(root, "CMakePresets.json");
+            var included = Path.Combine(root, "cmake", "select.json");
+            var hidden = Directory.CreateDirectory(Path.Combine(root, ".private")).FullName;
+            const string choices = """{"version":4,"configurePresets":[{"name":"in-project","generator":"Ninja"}]}""";
+            await File.WriteAllTextAsync(included, choices);
+            await File.WriteAllTextAsync(presets, """{"version":4,"include":["cmake/select.json"]}""");
+            var preview = await services.CubeMx.InspectAsync(root);
+            if (!preview.ConfigurePresets.SequenceEqual(["in-project"]))
+
+            {
+                throw new InvalidOperationException("The included preset must remain usable.");
+            }
+            await File.WriteAllTextAsync(Path.Combine(hidden, "select.json"), choices);
+            await File.WriteAllTextAsync(presets, """{"version":4,"include":[".private/select.json"]}""");
+            await Reject("CUBEMX_PRESETS", () => services.CubeMx.InspectAsync(root));
+            using var outside = new ToolWorkspace();
+            await File.WriteAllTextAsync(Path.Combine(outside.DirectoryPath, "select.json"), choices);
+            var path = Path.GetRelativePath(root, Path.Combine(outside.DirectoryPath, "select.json")).Replace('\\', '/');
+            await JsonStore.WriteAsync(presets, new
+            {
+                version = 4,
+                include = new[] { path }
+            });
+            await Reject("CUBEMX_PRESETS", () => services.CubeMx.InspectAsync(root));
+            File.Delete(presets);
+            File.Delete(included);
+            Directory.Delete(hidden, true);
+            Console.WriteLine("PASS CMake lists project presets and denies hidden and outside preset files");
+        }
         await Reject("CUBEMX_PRESET", async () =>
         {
             await services.CubeMx.ImportAsync(root, "Nonexistent");

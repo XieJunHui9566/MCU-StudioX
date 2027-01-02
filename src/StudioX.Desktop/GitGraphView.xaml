@@ -58,702 +58,722 @@
       </Setter>
     </Style>
   </UserControl.Resources>
-  <Grid
-    Background="{DynamicResource Background}">
-    <Grid.RowDefinitions>
-      <RowDefinition
-        Height="Auto" />
-      <RowDefinition />
-      <RowDefinition
-        Height="Auto" />
-    </Grid.RowDefinitions>
-    <Border
-      Background="{DynamicResource ChromeSurface}"
-      BorderBrush="{DynamicResource Border}"
-      BorderThickness="0,0,0,1">
-      <Grid
-        Margin="12,6">
-        <Grid.RowDefinitions>
-          <RowDefinition
-            Height="Auto" />
-          <RowDefinition
-            Height="Auto" />
-        </Grid.RowDefinitions>
-        <DockPanel
-          LastChildFill="True">
-          <WrapPanel
-            x:Name="RepositoryActions"
-            DockPanel.Dock="Right"
-            VerticalAlignment="Center">
-            <Button
-              Content="获取"
-              ToolTip="从远端获取引用，不修改工作区"
-              Click="Fetch_Click"
-              Margin="0,0,4,0" />
-            <Button
-              Content="拉取"
-              ToolTip="仅快进拉取当前分支"
-              Click="Pull_Click"
-              Margin="0,0,4,0" />
-            <Button
-              Content="推送"
-              ToolTip="推送当前分支"
-              Click="Push_Click"
-              Margin="0,0,12,0" />
-            <Button
-              Content="仓库设置"
-              ToolTip="设置当前工程的提交身份与远端"
-              Click="Settings_Click"
-              Margin="0,0,4,0" />
-            <Button
-              ToolTip="刷新 Git 状态"
-              AutomationProperties.Name="刷新 Git 状态"
-              Click="Refresh_Click"
-              Style="{StaticResource ToolButton}">
-              <local:Icon
-                Kind="restart" />
-            </Button>
-          </WrapPanel>
-          <StackPanel
-            Orientation="Horizontal"
-            VerticalAlignment="Center"
-            Margin="0,0,12,0">
-            <local:Icon
-              Kind="git-branch"
-              Foreground="{DynamicResource Accent}"
-              Margin="0,0,8,0" />
-            <TextBlock
-              Text="Git 图谱"
-              FontWeight="SemiBold"
-              VerticalAlignment="Center"
-              Margin="0,0,12,0" />
-            <TextBlock
-              x:Name="CurrentBranchText"
-              Text="未打开工程"
-              Foreground="{DynamicResource Muted}"
-              VerticalAlignment="Center"
-              MaxWidth="145"
-              TextTrimming="CharacterEllipsis" />
-          </StackPanel>
-        </DockPanel>
+  <ScrollViewer
+    x:Name="PageScroll"
+    VerticalScrollBarVisibility="Auto"
+    HorizontalScrollBarVisibility="Auto">
+    <local:ToolPageGrid
+      ViewportHeight="{Binding ViewportHeight, ElementName=PageScroll}"
+      Width="{Binding ViewportWidth, ElementName=PageScroll}"
+      MinWidth="664"
+      Background="{DynamicResource Background}">
+      <Grid.RowDefinitions>
+        <RowDefinition
+          Height="Auto" />
+        <RowDefinition
+          MinHeight="304" />
+        <RowDefinition
+          Height="Auto" />
+      </Grid.RowDefinitions>
+      <Border
+        Background="{DynamicResource ChromeSurface}"
+        BorderBrush="{DynamicResource Border}"
+        BorderThickness="0,0,0,1">
         <Grid
-          Grid.Row="1"
-          Margin="0,6,0,0">
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition
-              Width="Auto" />
-            <ColumnDefinition
-              Width="*"
-              MaxWidth="420" />
-            <ColumnDefinition
-              Width="*" />
-            <ColumnDefinition
-              Width="Auto" />
-          </Grid.ColumnDefinitions>
-          <StackPanel
-            Orientation="Horizontal"
-            VerticalAlignment="Center">
-            <TextBlock
-              Text="分支"
-              Foreground="{DynamicResource Muted}"
+          Margin="12,6">
+          <Grid.RowDefinitions>
+            <RowDefinition
+              Height="Auto" />
+            <RowDefinition
+              Height="Auto" />
+          </Grid.RowDefinitions>
+          <WrapPanel>
+            <StackPanel
+              Orientation="Horizontal"
               VerticalAlignment="Center"
-              Margin="0,0,8,0" />
-            <ComboBox
-              x:Name="BranchFilter"
-              Width="180"
-              MinHeight="30"
-              SelectionChanged="Filter_Changed"
-              ToolTip="筛选分支"
-              Margin="0,0,16,0" />
-          </StackPanel>
+              Margin="0,0,12,0">
+              <local:Icon
+                Kind="git-branch"
+                Foreground="{DynamicResource Accent}"
+                Margin="0,0,8,0" />
+              <TextBlock
+                Text="Git 图谱"
+                FontWeight="SemiBold"
+                VerticalAlignment="Center"
+                Margin="0,0,12,0" />
+              <TextBlock
+                x:Name="CurrentBranchText"
+                Text="未打开工程"
+                Foreground="{DynamicResource Muted}"
+                VerticalAlignment="Center"
+                MaxWidth="145"
+                TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+            <WrapPanel
+              x:Name="RepositoryActions"
+              VerticalAlignment="Center">
+              <Button
+                x:Name="SnapshotsButton"
+                Visibility="Collapsed"
+                Content="快照与恢复"
+                Margin="0,0,8,0" />
+              <Button
+                Content="获取"
+                ToolTip="从远端获取引用，不修改工作区"
+                Click="Fetch_Click"
+                Margin="0,0,4,0" />
+              <Button
+                Content="拉取"
+                ToolTip="仅快进拉取当前分支"
+                Click="Pull_Click"
+                Margin="0,0,4,0" />
+              <Button
+                Content="推送"
+                ToolTip="推送当前分支"
+                Click="Push_Click"
+                Margin="0,0,12,0" />
+              <Button
+                Content="仓库设置"
+                ToolTip="设置当前工程的提交身份与远端"
+                Click="Settings_Click"
+                Margin="0,0,4,0" />
+              <Button
+                ToolTip="刷新 Git 状态"
+                AutomationProperties.Name="刷新 Git 状态"
+                Click="Refresh_Click"
+                Style="{StaticResource ToolButton}">
+                <local:Icon
+                  Kind="restart" />
+              </Button>
+            </WrapPanel>
+          </WrapPanel>
           <Grid
-            Grid.Column="1"
-            HorizontalAlignment="Stretch">
+            Grid.Row="1"
+            Margin="0,6,0,0">
             <Grid.ColumnDefinitions>
               <ColumnDefinition
                 Width="Auto" />
               <ColumnDefinition
-                Width="*" />
-            </Grid.ColumnDefinitions>
-            <TextBlock
-              Text="搜索"
-              Foreground="{DynamicResource Muted}"
-              VerticalAlignment="Center"
-              Margin="0,0,8,0" />
-            <TextBox
-              x:Name="SearchBox"
-              Grid.Column="1"
-              MinHeight="30"
-              TextChanged="Search_Changed"
-              ToolTip="按主题、作者或提交号搜索" />
-          </Grid>
-          <Button
-            x:Name="LoadMoreButton"
-            Grid.Column="3"
-            Content="加载更多提交"
-            ToolTip="加载更多提交"
-            Click="LoadMore_Click"
-            Style="{StaticResource LinkButton}"
-            Margin="12,0,0,0" />
-        </Grid>
-      </Grid>
-    </Border>
-    <Grid
-      Grid.Row="1">
-      <Grid.ColumnDefinitions>
-        <ColumnDefinition
-          Width="240"
-          MinWidth="195" />
-        <ColumnDefinition
-          Width="4" />
-        <ColumnDefinition
-          Width="*"
-          MinWidth="360" />
-      </Grid.ColumnDefinitions>
-      <Grid
-        Grid.Column="0"
-        Background="{DynamicResource ToolSurface}">
-        <Grid.RowDefinitions>
-          <RowDefinition
-            Height="Auto" />
-          <RowDefinition
-            Height="*" />
-          <RowDefinition
-            Height="Auto" />
-          <RowDefinition
-            Height="*" />
-        </Grid.RowDefinitions>
-        <StackPanel
-          Margin="12,11,12,8">
-          <TextBlock
-            Text="工作区更改"
-            FontSize="13"
-            FontWeight="SemiBold" />
-          <TextBlock
-            x:Name="WorkingSummary"
-            Text="打开工程后显示更改"
-            Foreground="{DynamicResource Muted}"
-            Margin="0,4,0,0"
-            TextWrapping="Wrap" />
-        </StackPanel>
-        <ListBox
-          x:Name="WorkingFilesList"
-          Grid.Row="1"
-          SelectionMode="Extended"
-          SelectionChanged="WorkingFiles_SelectionChanged"
-          ItemContainerStyle="{StaticResource GitListItem}"
-          Background="Transparent"
-          BorderThickness="0"
-          ScrollViewer.HorizontalScrollBarVisibility="Auto">
-          <ListBox.ItemTemplate>
-            <DataTemplate>
-              <Grid
-                Height="31"
-                Margin="10,0">
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition
-                    Width="26" />
-                  <ColumnDefinition />
-                </Grid.ColumnDefinitions>
-                <TextBlock
-                  Text="{Binding Status}"
-                  Foreground="{DynamicResource Accent}"
-                  FontFamily="Consolas"
-                  FontWeight="SemiBold"
-                  VerticalAlignment="Center" />
-                <TextBlock
-                  Grid.Column="1"
-                  Text="{Binding Path}"
-                  ToolTip="{Binding Path}"
-                  TextTrimming="CharacterEllipsis"
-                  VerticalAlignment="Center" />
-              </Grid>
-            </DataTemplate>
-          </ListBox.ItemTemplate>
-        </ListBox>
-        <StackPanel
-          Grid.Row="2"
-          Margin="10,8,10,11">
-          <WrapPanel>
-            <Button
-              x:Name="StageButton"
-              Content="暂存选中"
-              Click="Stage_Click"
-              Margin="0,0,5,0" />
-            <Button
-              x:Name="UnstageButton"
-              Content="取消暂存"
-              Click="Unstage_Click" />
-          </WrapPanel>
-          <TextBox
-            x:Name="CommitMessage"
-            Height="65"
-            TextWrapping="Wrap"
-            AcceptsReturn="True"
-            VerticalScrollBarVisibility="Auto"
-            Margin="0,9,0,7"
-            TextChanged="CommitMessage_Changed"
-            ToolTip="提交说明；请先保存编辑器中的文件" />
-          <Button
-            x:Name="CommitButton"
-            Content="提交已暂存更改"
-            Click="Commit_Click"
-            Style="{StaticResource PrimaryButton}"
-            HorizontalAlignment="Stretch" />
-          <Border
-            BorderBrush="{DynamicResource Border}"
-            BorderThickness="0,1,0,0"
-            Margin="0,13,0,0" />
-          <DockPanel
-            Margin="0,11,0,6">
-            <TextBlock
-              Text="分支与标签"
-              FontWeight="SemiBold" />
-            <Button
-              DockPanel.Dock="Right"
-              Content="新建"
-              Style="{StaticResource LinkButton}"
-              Click="CreateBranch_Click"
-              HorizontalAlignment="Right"
-              Margin="4,-6,0,-6" />
-          </DockPanel>
-        </StackPanel>
-        <Grid
-          Grid.Row="3">
-          <Grid.RowDefinitions>
-            <RowDefinition />
-            <RowDefinition
-              Height="Auto" />
-          </Grid.RowDefinitions>
-          <ListBox
-            x:Name="RefsList"
-            ItemContainerStyle="{StaticResource GitListItem}"
-            Background="Transparent"
-            BorderThickness="0"
-            MouseDoubleClick="Refs_DoubleClick"
-            PreviewMouseRightButtonDown="Refs_RightButtonDown"
-            SelectionChanged="Refs_SelectionChanged">
-            <ListBox.ItemTemplate>
-              <DataTemplate>
-                <Grid
-                  Height="31"
-                  Margin="10,0">
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition
-                      Width="20" />
-                    <ColumnDefinition />
-                  </Grid.ColumnDefinitions>
-                  <TextBlock
-                    Text="{Binding Marker}"
-                    Foreground="{DynamicResource Accent}"
-                    FontWeight="Bold"
-                    VerticalAlignment="Center" />
-                  <TextBlock
-                    Grid.Column="1"
-                    Text="{Binding Display}"
-                    ToolTip="{Binding Display}"
-                    TextTrimming="CharacterEllipsis"
-                    VerticalAlignment="Center" />
-                </Grid>
-              </DataTemplate>
-            </ListBox.ItemTemplate>
-          </ListBox>
-          <WrapPanel
-            Grid.Row="1"
-            Margin="8,5,8,9">
-            <Button
-              x:Name="CheckoutButton"
-              Content="切换"
-              Click="Checkout_Click"
-              Margin="2" />
-            <Button
-              x:Name="MergeButton"
-              Content="合并"
-              Click="Merge_Click"
-              Margin="2" />
-            <Button
-              x:Name="DeleteBranchButton"
-              Content="删除"
-              Click="DeleteBranch_Click"
-              Margin="2" />
-          </WrapPanel>
-        </Grid>
-      </Grid>
-      <GridSplitter
-        Grid.Column="1"
-        HorizontalAlignment="Stretch"
-        Background="{DynamicResource Background}"
-        ResizeDirection="Columns"
-        ResizeBehavior="PreviousAndNext" />
-      <Grid
-        x:Name="HistoryWorkspace"
-        Grid.Column="2">
-        <Grid.RowDefinitions>
-          <RowDefinition
-            Height="*"
-            MinHeight="120" />
-          <RowDefinition
-            x:Name="DetailSplitterRow"
-            Height="0" />
-          <RowDefinition
-            x:Name="DetailRow"
-            Height="0" />
-        </Grid.RowDefinitions>
-        <Grid
-          Grid.Column="0"
-          x:Name="HistoryPane"
-          SizeChanged="HistoryPane_SizeChanged">
-          <Grid.RowDefinitions>
-            <RowDefinition
-              Height="Auto" />
-            <RowDefinition />
-          </Grid.RowDefinitions>
-          <Grid
-            Grid.Row="0"
-            Background="{DynamicResource ToolSurface}"
-            MinHeight="32">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition
-                Width="126" />
+                Width="*"
+                MinWidth="166"
+                MaxWidth="420" />
               <ColumnDefinition
                 Width="*" />
               <ColumnDefinition
-                Width="{DynamicResource GitAuthorWidth}" />
-              <ColumnDefinition
-                Width="{DynamicResource GitDateWidth}" />
-              <ColumnDefinition
-                Width="96" />
+                Width="Auto" />
             </Grid.ColumnDefinitions>
-            <TextBlock
-              Grid.Column="0"
-              Text="图谱"
-              Foreground="{DynamicResource Muted}"
-              Margin="15,0,0,0"
-              VerticalAlignment="Center" />
-            <TextBlock
+            <StackPanel
+              Orientation="Horizontal"
+              VerticalAlignment="Center">
+              <TextBlock
+                Text="分支"
+                Foreground="{DynamicResource Muted}"
+                VerticalAlignment="Center"
+                Margin="0,0,8,0" />
+              <ComboBox
+                x:Name="BranchFilter"
+                Width="180"
+                MinHeight="30"
+                SelectionChanged="Filter_Changed"
+                ToolTip="筛选分支"
+                Margin="0,0,16,0" />
+            </StackPanel>
+            <Grid
               Grid.Column="1"
-              Text="提交"
-              Foreground="{DynamicResource Muted}"
-              VerticalAlignment="Center" />
-            <TextBlock
-              Grid.Column="2"
-              Text="作者"
-              Foreground="{DynamicResource Muted}"
-              VerticalAlignment="Center"
-              ClipToBounds="True" />
-            <TextBlock
+              HorizontalAlignment="Stretch">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition
+                  Width="Auto" />
+                <ColumnDefinition
+                  Width="*" />
+              </Grid.ColumnDefinitions>
+              <TextBlock
+                Text="搜索"
+                Foreground="{DynamicResource Muted}"
+                VerticalAlignment="Center"
+                Margin="0,0,8,0" />
+              <TextBox
+                x:Name="SearchBox"
+                Grid.Column="1"
+                MinHeight="30"
+                TextChanged="Search_Changed"
+                ToolTip="按主题、作者或提交号搜索" />
+            </Grid>
+            <Button
+              x:Name="LoadMoreButton"
               Grid.Column="3"
-              Text="日期"
-              Foreground="{DynamicResource Muted}"
-              VerticalAlignment="Center"
-              ClipToBounds="True" />
-            <TextBlock
-              Grid.Column="4"
-              Text="哈希"
-              Foreground="{DynamicResource Muted}"
-              VerticalAlignment="Center"
-              ClipToBounds="True" />
+              Content="加载更多提交"
+              ToolTip="加载更多提交"
+              Click="LoadMore_Click"
+              Style="{StaticResource LinkButton}"
+              Margin="12,0,0,0" />
           </Grid>
-          <ListBox
-            x:Name="CommitList"
-            Grid.Row="1"
-            Background="Transparent"
-            BorderThickness="0"
-            ItemContainerStyle="{StaticResource GitListItem}"
-            PreviewMouseLeftButtonDown="CommitList_LeftButtonDown"
-            PreviewMouseRightButtonDown="CommitList_RightButtonDown"
-            SelectionChanged="CommitList_SelectionChanged"
-            ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-            VirtualizingPanel.IsVirtualizing="True"
-            VirtualizingPanel.VirtualizationMode="Recycling">
-            <ListBox.ItemTemplate>
-              <DataTemplate>
-                <Grid
-                  Height="38"
-                  MinWidth="300">
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition
-                      Width="126" />
-                    <ColumnDefinition
-                      Width="*" />
-                    <ColumnDefinition
-                      Width="{DynamicResource GitAuthorWidth}" />
-                    <ColumnDefinition
-                      Width="{DynamicResource GitDateWidth}" />
-                    <ColumnDefinition
-                      Width="96" />
-                  </Grid.ColumnDefinitions>
-                  <local:GitGraphGlyph
-                    Row="{Binding GraphRow}"
-                    Width="126"
-                    Height="38" />
-                  <Grid
-                    Grid.Column="1"
-                    VerticalAlignment="Center"
-                    ClipToBounds="True">
-                    <Grid.ColumnDefinitions>
-                      <ColumnDefinition
-                        Width="*" />
-                      <ColumnDefinition
-                        Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock
-                      Text="{Binding Subject}"
-                      TextTrimming="CharacterEllipsis"
-                      VerticalAlignment="Center"
-                      ToolTip="{Binding Subject}" />
-                    <Border
-                      Grid.Column="1"
-                      MaxWidth="210"
-                      Background="{DynamicResource Panel}"
-                      BorderBrush="{DynamicResource Border}"
-                      BorderThickness="1"
-                      CornerRadius="3"
-                      Padding="4,1"
-                      Margin="8,0"
-                      VerticalAlignment="Center"
-                      ToolTip="{Binding RefText}">
-                      <Border.Style>
-                        <Style
-                          TargetType="Border">
-                          <Style.Triggers>
-                            <DataTrigger
-                              Binding="{Binding Refs.Count}"
-                              Value="0">
-                              <Setter
-                                Property="Visibility"
-                                Value="Collapsed" />
-                            </DataTrigger>
-                          </Style.Triggers>
-                        </Style>
-                      </Border.Style>
-                      <TextBlock
-                        Text="{Binding RefText}"
-                        TextTrimming="CharacterEllipsis"
-                        Foreground="{DynamicResource Accent}"
-                        FontSize="11" />
-                    </Border>
-                  </Grid>
-                  <TextBlock
-                    Grid.Column="2"
-                    Text="{Binding Author}"
-                    Foreground="{DynamicResource Muted}"
-                    TextTrimming="CharacterEllipsis"
-                    ToolTip="{Binding Author}"
-                    VerticalAlignment="Center"
-                    ClipToBounds="True" />
-                  <TextBlock
-                    Grid.Column="3"
-                    Text="{Binding DateText}"
-                    Foreground="{DynamicResource Muted}"
-                    VerticalAlignment="Center"
-                    ClipToBounds="True" />
-                  <TextBlock
-                    Grid.Column="4"
-                    Text="{Binding ShortHash}"
-                    Foreground="{DynamicResource Muted}"
-                    FontFamily="Consolas"
-                    VerticalAlignment="Center"
-                    ClipToBounds="True" />
-                </Grid>
-              </DataTemplate>
-            </ListBox.ItemTemplate>
-          </ListBox>
-          <StackPanel
-            x:Name="EmptyHistory"
-            Grid.Row="1"
-            HorizontalAlignment="Center"
-            VerticalAlignment="Center"
-            MaxWidth="420"
-            Margin="24">
-            <local:Icon
-              Kind="git-branch"
-              Foreground="{DynamicResource Muted}"
-              Width="28"
-              Height="28"
-              Margin="0,0,0,12" />
-            <TextBlock
-              x:Name="EmptyHistoryTitle"
-              Text="打开工程以查看 Git 历史"
-              FontWeight="SemiBold"
-              TextAlignment="Center"
-              TextWrapping="Wrap" />
-            <TextBlock
-              x:Name="EmptyHistoryHint"
-              Text="工作区更改与提交记录会显示在这里。"
-              Foreground="{DynamicResource Muted}"
-              TextAlignment="Center"
-              TextWrapping="Wrap"
-              Margin="0,8,0,0" />
-          </StackPanel>
         </Grid>
-        <GridSplitter
-          x:Name="DetailSplitter"
-          Grid.Row="1"
-          Visibility="Collapsed"
-          HorizontalAlignment="Stretch"
-          Background="{DynamicResource Border}"
-          ResizeDirection="Rows"
-          ResizeBehavior="PreviousAndNext" />
-        <Border
-          x:Name="DetailPane"
-          Grid.Row="2"
-          Visibility="Collapsed"
+      </Border>
+      <Grid
+        Grid.Row="1">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition
+            Width="240"
+            MinWidth="195" />
+          <ColumnDefinition
+            Width="4" />
+          <ColumnDefinition
+            Width="*"
+            MinWidth="360" />
+        </Grid.ColumnDefinitions>
+        <ScrollViewer
+          x:Name="ChangesScroll"
+          Grid.Column="0"
+          VerticalScrollBarVisibility="Auto"
+          HorizontalScrollBarVisibility="Disabled"
           Background="{DynamicResource ToolSurface}">
-          <Grid>
+          <local:ToolPageGrid
+            ViewportHeight="{Binding ViewportHeight, ElementName=ChangesScroll}">
             <Grid.RowDefinitions>
               <RowDefinition
                 Height="Auto" />
               <RowDefinition
-                Height="*" />
+                Height="*"
+                MinHeight="72" />
+              <RowDefinition
+                Height="Auto" />
+              <RowDefinition
+                Height="*"
+                MinHeight="72" />
+              <RowDefinition
+                Height="Auto" />
             </Grid.RowDefinitions>
-            <Border
-              BorderBrush="{DynamicResource Border}"
-              BorderThickness="0,0,0,1"
-              Padding="12,8">
-              <DockPanel>
-                <Button
-                  x:Name="CompareButton"
-                  DockPanel.Dock="Right"
-                  Content="比较提交"
-                  VerticalAlignment="Top"
-                  Click="Compare_Click"
-                  Style="{StaticResource LinkButton}"
-                  ToolTip="先选中一条提交，再按住 Ctrl 选另一条提交"
-                  Margin="12,0,0,0" />
-                <StackPanel>
-                  <DockPanel>
+            <StackPanel
+              Margin="12,11,12,8">
+              <TextBlock
+                Text="工作区更改"
+                FontSize="13"
+                FontWeight="SemiBold" />
+              <TextBlock
+                x:Name="WorkingSummary"
+                Text="打开工程后显示更改"
+                Foreground="{DynamicResource Muted}"
+                Margin="0,4,0,0"
+                TextWrapping="Wrap" />
+            </StackPanel>
+            <ListBox
+              x:Name="WorkingFilesList"
+              Grid.Row="1"
+              SelectionMode="Extended"
+              SelectionChanged="WorkingFiles_SelectionChanged"
+              ItemContainerStyle="{StaticResource GitListItem}"
+              Background="Transparent"
+              BorderThickness="0"
+              ScrollViewer.HorizontalScrollBarVisibility="Auto">
+              <ListBox.ItemTemplate>
+                <DataTemplate>
+                  <Grid
+                    MinHeight="31"
+                    Margin="10,0">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition
+                        Width="26" />
+                      <ColumnDefinition />
+                    </Grid.ColumnDefinitions>
                     <TextBlock
-                      x:Name="DetailKind"
-                      Text="提交详情"
-                      Foreground="{DynamicResource Muted}"
-                      Margin="0,0,12,0" />
-                    <TextBlock
-                      x:Name="DetailTitle"
+                      Text="{Binding Status}"
+                      Foreground="{DynamicResource Accent}"
+                      FontFamily="Consolas"
                       FontWeight="SemiBold"
+                      VerticalAlignment="Center" />
+                    <TextBlock
+                      Grid.Column="1"
+                      Text="{Binding Path}"
+                      ToolTip="{Binding Path}"
                       TextTrimming="CharacterEllipsis"
-                      ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
-                  </DockPanel>
-                  <TextBlock
-                    x:Name="DetailMetadata"
-                    Foreground="{DynamicResource Muted}"
-                    TextTrimming="CharacterEllipsis"
-                    ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
-                    Margin="0,4,0,0" />
-                </StackPanel>
-              </DockPanel>
-            </Border>
+                      VerticalAlignment="Center" />
+                  </Grid>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+            <StackPanel
+              Grid.Row="2"
+              Margin="10,8,10,11">
+              <WrapPanel>
+                <Button
+                  x:Name="StageButton"
+                  Content="暂存选中"
+                  Click="Stage_Click"
+                  Margin="0,0,5,0" />
+                <Button
+                  x:Name="UnstageButton"
+                  Content="取消暂存"
+                  Click="Unstage_Click" />
+              </WrapPanel>
+              <TextBox
+                x:Name="CommitMessage"
+                Height="65"
+                TextWrapping="Wrap"
+                AcceptsReturn="True"
+                VerticalScrollBarVisibility="Auto"
+                Margin="0,9,0,7"
+                TextChanged="CommitMessage_Changed"
+                ToolTip="提交说明；请先保存编辑器中的文件" />
+              <Button
+                x:Name="CommitButton"
+                Click="Commit_Click"
+                Style="{StaticResource PrimaryButton}"
+                HorizontalAlignment="Stretch">
+                <TextBlock
+                  Text="提交已暂存更改"
+                  TextAlignment="Center"
+                  TextWrapping="Wrap" />
+              </Button>
+              <Border
+                BorderBrush="{DynamicResource Border}"
+                BorderThickness="0,1,0,0"
+                Margin="0,13,0,0" />
+              <WrapPanel
+                Margin="0,11,0,6">
+                <TextBlock
+                  Text="分支与标签"
+                  FontWeight="SemiBold" />
+                <Button
+                  Content="新建"
+                  Style="{StaticResource LinkButton}"
+                  Click="CreateBranch_Click"
+                  HorizontalAlignment="Right"
+                  Margin="4,-6,0,-6" />
+              </WrapPanel>
+            </StackPanel>
+            <ListBox
+              x:Name="RefsList"
+              Grid.Row="3"
+              ItemContainerStyle="{StaticResource GitListItem}"
+              Background="Transparent"
+              BorderThickness="0"
+              MouseDoubleClick="Refs_DoubleClick"
+              PreviewMouseRightButtonDown="Refs_RightButtonDown"
+              SelectionChanged="Refs_SelectionChanged">
+              <ListBox.ItemTemplate>
+                <DataTemplate>
+                  <Grid
+                    MinHeight="31"
+                    Margin="10,0">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition
+                        Width="20" />
+                      <ColumnDefinition />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock
+                      Text="{Binding Marker}"
+                      Foreground="{DynamicResource Accent}"
+                      FontWeight="Bold"
+                      VerticalAlignment="Center" />
+                    <TextBlock
+                      Grid.Column="1"
+                      Text="{Binding Display}"
+                      ToolTip="{Binding Display}"
+                      TextTrimming="CharacterEllipsis"
+                      VerticalAlignment="Center" />
+                  </Grid>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+            <WrapPanel
+              Grid.Row="4"
+              Margin="8,5,8,9">
+              <Button
+                x:Name="CheckoutButton"
+                Content="切换"
+                Click="Checkout_Click"
+                Margin="2" />
+              <Button
+                x:Name="MergeButton"
+                Content="合并"
+                Click="Merge_Click"
+                Margin="2" />
+              <Button
+                x:Name="DeleteBranchButton"
+                Content="删除"
+                Click="DeleteBranch_Click"
+                Margin="2" />
+            </WrapPanel>
+          </local:ToolPageGrid>
+        </ScrollViewer>
+        <GridSplitter
+          Grid.Column="1"
+          HorizontalAlignment="Stretch"
+          Background="{DynamicResource Background}"
+          ResizeDirection="Columns"
+          ResizeBehavior="PreviousAndNext" />
+        <Grid
+          x:Name="HistoryWorkspace"
+          Grid.Column="2">
+          <Grid.RowDefinitions>
+            <RowDefinition
+              Height="*"
+              MinHeight="120" />
+            <RowDefinition
+              x:Name="DetailSplitterRow"
+              Height="0" />
+            <RowDefinition
+              x:Name="DetailRow"
+              Height="0" />
+          </Grid.RowDefinitions>
+          <Grid
+            Grid.Column="0"
+            x:Name="HistoryPane"
+            SizeChanged="HistoryPane_SizeChanged">
+            <Grid.RowDefinitions>
+              <RowDefinition
+                Height="Auto" />
+              <RowDefinition />
+            </Grid.RowDefinitions>
             <Grid
-              Grid.Row="1">
+              Grid.Row="0"
+              Background="{DynamicResource ToolSurface}"
+              MinHeight="32">
               <Grid.ColumnDefinitions>
                 <ColumnDefinition
-                  x:Name="ChangedFilesColumn"
-                  Width="230" />
+                  Width="126" />
                 <ColumnDefinition
-                  x:Name="ChangedFilesSplitterColumn"
-                  Width="4" />
+                  Width="*" />
                 <ColumnDefinition
-                  Width="*"
-                  MinWidth="180" />
+                  Width="{DynamicResource GitAuthorWidth}" />
+                <ColumnDefinition
+                  Width="{DynamicResource GitDateWidth}" />
+                <ColumnDefinition
+                  Width="96" />
               </Grid.ColumnDefinitions>
-              <Grid
-                x:Name="ChangedFilesPane">
-                <Grid.RowDefinitions>
-                  <RowDefinition
-                    Height="Auto" />
-                  <RowDefinition
-                    Height="*" />
-                </Grid.RowDefinitions>
-                <TextBlock
-                  Text="更改的文件"
-                  FontWeight="SemiBold"
-                  Margin="12,8,12,6" />
-                <ListBox
-                  x:Name="ChangedFilesList"
-                  Grid.Row="1"
-                  SelectionChanged="ChangedFiles_SelectionChanged"
-                  ItemContainerStyle="{StaticResource GitListItem}"
-                  Background="Transparent"
-                  BorderThickness="0"
-                  ScrollViewer.HorizontalScrollBarVisibility="Auto">
-                  <ListBox.ItemTemplate>
-                    <DataTemplate>
-                      <Grid
-                        Height="28"
-                        Margin="11,0">
-                        <Grid.ColumnDefinitions>
-                          <ColumnDefinition
-                            Width="30" />
-                          <ColumnDefinition />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock
-                          Text="{Binding Status}"
-                          Foreground="{DynamicResource Accent}"
-                          FontFamily="Consolas"
-                          VerticalAlignment="Center" />
-                        <TextBlock
-                          Grid.Column="1"
-                          Text="{Binding Path}"
-                          ToolTip="{Binding Path}"
-                          TextTrimming="CharacterEllipsis"
-                          VerticalAlignment="Center" />
-                      </Grid>
-                    </DataTemplate>
-                  </ListBox.ItemTemplate>
-                </ListBox>
-              </Grid>
-              <GridSplitter
-                x:Name="ChangedFilesSplitter"
+              <TextBlock
+                Grid.Column="0"
+                Text="图谱"
+                Foreground="{DynamicResource Muted}"
+                Margin="15,0,0,0"
+                VerticalAlignment="Center" />
+              <TextBlock
                 Grid.Column="1"
-                HorizontalAlignment="Stretch"
-                Background="{DynamicResource Border}"
-                ResizeDirection="Columns"
-                ResizeBehavior="PreviousAndNext" />
+                Text="提交"
+                Foreground="{DynamicResource Muted}"
+                VerticalAlignment="Center" />
+              <TextBlock
+                Grid.Column="2"
+                Text="作者"
+                Foreground="{DynamicResource Muted}"
+                VerticalAlignment="Center"
+                ClipToBounds="True" />
+              <TextBlock
+                Grid.Column="3"
+                Text="日期"
+                Foreground="{DynamicResource Muted}"
+                VerticalAlignment="Center"
+                ClipToBounds="True" />
+              <TextBlock
+                Grid.Column="4"
+                Text="哈希"
+                Foreground="{DynamicResource Muted}"
+                VerticalAlignment="Center"
+                ClipToBounds="True" />
+            </Grid>
+            <ListBox
+              x:Name="CommitList"
+              Grid.Row="1"
+              Background="Transparent"
+              BorderThickness="0"
+              ItemContainerStyle="{StaticResource GitListItem}"
+              PreviewMouseLeftButtonDown="CommitList_LeftButtonDown"
+              PreviewMouseRightButtonDown="CommitList_RightButtonDown"
+              SelectionChanged="CommitList_SelectionChanged"
+              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+              VirtualizingPanel.IsVirtualizing="True"
+              VirtualizingPanel.VirtualizationMode="Recycling">
+              <ListBox.ItemTemplate>
+                <DataTemplate>
+                  <Grid
+                    Height="38"
+                    MinWidth="300">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition
+                        Width="126" />
+                      <ColumnDefinition
+                        Width="*" />
+                      <ColumnDefinition
+                        Width="{DynamicResource GitAuthorWidth}" />
+                      <ColumnDefinition
+                        Width="{DynamicResource GitDateWidth}" />
+                      <ColumnDefinition
+                        Width="96" />
+                    </Grid.ColumnDefinitions>
+                    <local:GitGraphGlyph
+                      Row="{Binding GraphRow}"
+                      Width="126"
+                      Height="38" />
+                    <Grid
+                      Grid.Column="1"
+                      VerticalAlignment="Center"
+                      ClipToBounds="True">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition
+                          Width="*" />
+                        <ColumnDefinition
+                          Width="Auto" />
+                      </Grid.ColumnDefinitions>
+                      <TextBlock
+                        Text="{Binding Subject}"
+                        TextTrimming="CharacterEllipsis"
+                        VerticalAlignment="Center"
+                        ToolTip="{Binding Subject}" />
+                      <Border
+                        Grid.Column="1"
+                        MaxWidth="210"
+                        Background="{DynamicResource Panel}"
+                        BorderBrush="{DynamicResource Border}"
+                        BorderThickness="1"
+                        CornerRadius="3"
+                        Padding="4,1"
+                        Margin="8,0"
+                        VerticalAlignment="Center"
+                        ToolTip="{Binding RefText}">
+                        <Border.Style>
+                          <Style
+                            TargetType="Border">
+                            <Style.Triggers>
+                              <DataTrigger
+                                Binding="{Binding Refs.Count}"
+                                Value="0">
+                                <Setter
+                                  Property="Visibility"
+                                  Value="Collapsed" />
+                              </DataTrigger>
+                            </Style.Triggers>
+                          </Style>
+                        </Border.Style>
+                        <TextBlock
+                          Text="{Binding RefText}"
+                          TextTrimming="CharacterEllipsis"
+                          Foreground="{DynamicResource Accent}"
+                          FontSize="11" />
+                      </Border>
+                    </Grid>
+                    <TextBlock
+                      Grid.Column="2"
+                      Text="{Binding Author}"
+                      Foreground="{DynamicResource Muted}"
+                      TextTrimming="CharacterEllipsis"
+                      ToolTip="{Binding Author}"
+                      VerticalAlignment="Center"
+                      ClipToBounds="True" />
+                    <TextBlock
+                      Grid.Column="3"
+                      Text="{Binding DateText}"
+                      Foreground="{DynamicResource Muted}"
+                      VerticalAlignment="Center"
+                      ClipToBounds="True" />
+                    <TextBlock
+                      Grid.Column="4"
+                      Text="{Binding ShortHash}"
+                      Foreground="{DynamicResource Muted}"
+                      FontFamily="Consolas"
+                      VerticalAlignment="Center"
+                      ClipToBounds="True" />
+                  </Grid>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+            <StackPanel
+              x:Name="EmptyHistory"
+              Grid.Row="1"
+              HorizontalAlignment="Center"
+              VerticalAlignment="Center"
+              MaxWidth="420"
+              Margin="24">
+              <local:Icon
+                Kind="git-branch"
+                Foreground="{DynamicResource Muted}"
+                Width="28"
+                Height="28"
+                Margin="0,0,0,12" />
+              <TextBlock
+                x:Name="EmptyHistoryTitle"
+                Text="打开工程以查看 Git 历史"
+                FontWeight="SemiBold"
+                TextAlignment="Center"
+                TextWrapping="Wrap" />
+              <TextBlock
+                x:Name="EmptyHistoryHint"
+                Text="工作区更改与提交记录会显示在这里。"
+                Foreground="{DynamicResource Muted}"
+                TextAlignment="Center"
+                TextWrapping="Wrap"
+                Margin="0,8,0,0" />
+            </StackPanel>
+          </Grid>
+          <GridSplitter
+            x:Name="DetailSplitter"
+            Grid.Row="1"
+            Visibility="Collapsed"
+            HorizontalAlignment="Stretch"
+            Background="{DynamicResource Border}"
+            ResizeDirection="Rows"
+            ResizeBehavior="PreviousAndNext" />
+          <Border
+            x:Name="DetailPane"
+            Grid.Row="2"
+            Visibility="Collapsed"
+            Background="{DynamicResource ToolSurface}">
+            <Grid>
+              <Grid.RowDefinitions>
+                <RowDefinition
+                  Height="Auto" />
+                <RowDefinition
+                  Height="*" />
+              </Grid.RowDefinitions>
+              <Border
+                BorderBrush="{DynamicResource Border}"
+                BorderThickness="0,0,0,1"
+                Padding="12,8">
+                <DockPanel>
+                  <Button
+                    x:Name="CompareButton"
+                    DockPanel.Dock="Right"
+                    Content="比较提交"
+                    VerticalAlignment="Top"
+                    Click="Compare_Click"
+                    Style="{StaticResource LinkButton}"
+                    ToolTip="先选中一条提交，再按住 Ctrl 选另一条提交"
+                    Margin="12,0,0,0" />
+                  <StackPanel>
+                    <DockPanel>
+                      <TextBlock
+                        x:Name="DetailKind"
+                        Text="提交详情"
+                        Foreground="{DynamicResource Muted}"
+                        Margin="0,0,12,0" />
+                      <TextBlock
+                        x:Name="DetailTitle"
+                        FontWeight="SemiBold"
+                        TextTrimming="CharacterEllipsis"
+                        ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                    </DockPanel>
+                    <TextBlock
+                      x:Name="DetailMetadata"
+                      Foreground="{DynamicResource Muted}"
+                      TextTrimming="CharacterEllipsis"
+                      ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
+                      Margin="0,4,0,0" />
+                  </StackPanel>
+                </DockPanel>
+              </Border>
               <Grid
-                x:Name="DiffPane"
-                Grid.Column="2">
-                <Grid.RowDefinitions>
-                  <RowDefinition
-                    Height="Auto" />
-                  <RowDefinition
-                    Height="*" />
-                </Grid.RowDefinitions>
-                <TextBlock
-                  Text="差异"
-                  FontWeight="SemiBold"
-                  Margin="12,8,12,6" />
-                <TextBox
-                  x:Name="DiffBox"
-                  Grid.Row="1"
-                  IsReadOnly="True"
-                  Text="选择文件查看差异"
-                  FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"
-                  FontSize="{DynamicResource WorkbenchFontSize}"
-                  AcceptsReturn="True"
-                  TextWrapping="NoWrap"
-                  HorizontalScrollBarVisibility="Auto"
-                  VerticalScrollBarVisibility="Auto"
-                  BorderThickness="0"
-                  Padding="12,7"
-                  Background="{DynamicResource Background}" />
+                Grid.Row="1">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition
+                    x:Name="ChangedFilesColumn"
+                    Width="230" />
+                  <ColumnDefinition
+                    x:Name="ChangedFilesSplitterColumn"
+                    Width="4" />
+                  <ColumnDefinition
+                    Width="*"
+                    MinWidth="180" />
+                </Grid.ColumnDefinitions>
+                <Grid
+                  x:Name="ChangedFilesPane">
+                  <Grid.RowDefinitions>
+                    <RowDefinition
+                      Height="Auto" />
+                    <RowDefinition
+                      Height="*" />
+                  </Grid.RowDefinitions>
+                  <TextBlock
+                    Text="更改的文件"
+                    FontWeight="SemiBold"
+                    Margin="12,8,12,6" />
+                  <ListBox
+                    x:Name="ChangedFilesList"
+                    Grid.Row="1"
+                    SelectionChanged="ChangedFiles_SelectionChanged"
+                    ItemContainerStyle="{StaticResource GitListItem}"
+                    Background="Transparent"
+                    BorderThickness="0"
+                    ScrollViewer.HorizontalScrollBarVisibility="Auto">
+                    <ListBox.ItemTemplate>
+                      <DataTemplate>
+                        <Grid
+                          MinHeight="28"
+                          Margin="11,0">
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition
+                              Width="30" />
+                            <ColumnDefinition />
+                          </Grid.ColumnDefinitions>
+                          <TextBlock
+                            Text="{Binding Status}"
+                            Foreground="{DynamicResource Accent}"
+                            FontFamily="Consolas"
+                            VerticalAlignment="Center" />
+                          <TextBlock
+                            Grid.Column="1"
+                            Text="{Binding Path}"
+                            ToolTip="{Binding Path}"
+                            TextTrimming="CharacterEllipsis"
+                            VerticalAlignment="Center" />
+                        </Grid>
+                      </DataTemplate>
+                    </ListBox.ItemTemplate>
+                  </ListBox>
+                </Grid>
+                <GridSplitter
+                  x:Name="ChangedFilesSplitter"
+                  Grid.Column="1"
+                  HorizontalAlignment="Stretch"
+                  Background="{DynamicResource Border}"
+                  ResizeDirection="Columns"
+                  ResizeBehavior="PreviousAndNext" />
+                <Grid
+                  x:Name="DiffPane"
+                  Grid.Column="2">
+                  <Grid.RowDefinitions>
+                    <RowDefinition
+                      Height="Auto" />
+                    <RowDefinition
+                      Height="*" />
+                  </Grid.RowDefinitions>
+                  <TextBlock
+                    Text="差异"
+                    FontWeight="SemiBold"
+                    Margin="12,8,12,6" />
+                  <TextBox
+                    x:Name="DiffBox"
+                    Grid.Row="1"
+                    IsReadOnly="True"
+                    Text="选择文件查看差异"
+                    FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"
+                    FontSize="{DynamicResource WorkbenchFontSize}"
+                    AcceptsReturn="True"
+                    TextWrapping="NoWrap"
+                    HorizontalScrollBarVisibility="Auto"
+                    VerticalScrollBarVisibility="Auto"
+                    BorderThickness="0"
+                    Padding="12,7"
+                    Background="{DynamicResource Background}" />
+                </Grid>
               </Grid>
             </Grid>
-          </Grid>
-        </Border>
+          </Border>
+        </Grid>
       </Grid>
-    </Grid>
-    <Border
-      Grid.Row="2"
-      Background="{DynamicResource ChromeSurface}"
-      BorderBrush="{DynamicResource Border}"
-      BorderThickness="0,1,0,0">
-      <TextBlock
-        x:Name="GitStatus"
-        Text="就绪"
-        Foreground="{DynamicResource Muted}"
-        VerticalAlignment="Center"
-        Margin="11,4"
-        TextTrimming="CharacterEllipsis" />
-    </Border>
-  </Grid>
+      <Border
+        Grid.Row="2"
+        Background="{DynamicResource ChromeSurface}"
+        BorderBrush="{DynamicResource Border}"
+        BorderThickness="0,1,0,0">
+        <TextBlock
+          x:Name="GitStatus"
+          ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
+          Text="就绪"
+          Foreground="{DynamicResource Muted}"
+          VerticalAlignment="Center"
+          Margin="11,4"
+          TextTrimming="CharacterEllipsis" />
+      </Border>
+    </local:ToolPageGrid>
+  </ScrollViewer>
 </UserControl>

@@ -27,6 +27,21 @@ internal static class Ag32InterconnectGenerator
     {
         var plan = snapshot.Interconnect ?? throw new StudioXException("AG32_INTERCONNECT", "请先读取自定义逻辑工程。");
         ips ??= plan.Ips;
+        var declarations = Validate(snapshot, plan, links, ips);
+        var api = new StringBuilder();
+        var init = new StringBuilder();
+        SystemCode(links, api, init);
+        api.Append(Ag32SoftIpGenerator.Header(ips));
+        var adapter = new StringBuilder();
+        var connections = new List<string>();
+        Bridge(links, adapter, connections);
+        return new(Ag32Interconnect.Mapping(links), api.ToString(), init.ToString(),
+            adapter + string.Join(",\n", connections), declarations);
+    }
+
+    // 拖过每个候选端子都需要同一套校验，但不应为每次悬停生成整套 IP 驱动和适配代码。
+    internal static string Validate(Ag32PinPlanSnapshot snapshot, Ag32InterconnectPlan plan, Ag32InterconnectLink[] links, Ag32SoftIp[] ips)
+    {
         var ports = snapshot.VerilogPorts.Except(Ag32SoftIpDesign.Ports(plan.Ips)).Concat(Ag32SoftIpDesign.Ports(ips)).ToArray();
         var additions = links.Where(l => ports.All(p => p.Name != l.Port.Name)).Select(l => l.Port).ToArray();
         if (additions.Any(p => plan.Links.Any(l => l.Port.Name == p.Name)))
@@ -56,15 +71,7 @@ internal static class Ag32InterconnectGenerator
             var range = port.IsBus ? $"[{port.Left}:{port.Right}] " : "";
             declarations.AppendLine($"    {port.Direction.ToLowerInvariant()} wire {range}{port.Name},");
         }
-        var api = new StringBuilder();
-        var init = new StringBuilder();
-        SystemCode(links, api, init);
-        api.Append(Ag32SoftIpGenerator.Header(ips));
-        var adapter = new StringBuilder();
-        var connections = new List<string>();
-        Bridge(links, adapter, connections);
-        return new(Ag32Interconnect.Mapping(links), api.ToString(), init.ToString(),
-            adapter + string.Join(",\n", connections), declarations.ToString());
+        return declarations.ToString();
     }
 
     internal static void SystemCode(IEnumerable<Ag32InterconnectLink> links, StringBuilder api, StringBuilder init)

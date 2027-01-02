@@ -120,7 +120,7 @@ internal sealed class PluginMcuDiagramViewport : Canvas
 
     internal void SetZoom(double value, Point? anchor = null)
     {
-        var next = Math.Clamp(value, minimumZoom, 2.5);
+        var next = Math.Clamp(value, Math.Min(minimumZoom, FitScale()), 2.5);
         var center = new Point(ActualWidth / 2, ActualHeight / 2);
         var point = anchor ?? center;
         // 保持指针下的图形坐标不动，避免滚轮缩放时跳向左上角。
@@ -132,11 +132,14 @@ internal sealed class PluginMcuDiagramViewport : Canvas
 
     internal void ResetView()
     {
-        Zoom = Math.Clamp(Math.Min((ActualWidth - 32) / diagram.Width, (ActualHeight - 32) / diagram.Height), minimumZoom, 1);
+        Zoom = FitScale();
         Pan = new Vector();
         TransformDiagram();
         ViewChanged?.Invoke();
     }
+
+    // 左右工具栏同时展开时，完整封装或时钟树可能需要低于通常下限的缩放比例。
+    private double FitScale() => Math.Clamp(Math.Min((ActualWidth - 20) / diagram.Width, (ActualHeight - 20) / diagram.Height), 0.01, 1);
 
     private void TransformDiagram() => diagram.RenderTransform = new MatrixTransform(Zoom, 0, 0, Zoom,
         (ActualWidth - diagram.Width * Zoom) / 2 + Pan.X, (ActualHeight - diagram.Height * Zoom) / 2 + Pan.Y);

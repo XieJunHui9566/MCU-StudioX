@@ -1,5 +1,7 @@
 namespace StudioX.Engine.Zephyr;
 
+using System.Security.Cryptography;
+using System.Text;
 using StudioX.Foundation;
 
 /// <summary>对 Zephyr 的 DTS、Kconfig、源文件和资源统一取快照，避免只检查 C 文件漏掉板级变化。</summary>
@@ -42,8 +44,24 @@ internal static class ZephyrSourceSnapshot
     internal static Task<string> HashAsync(string root, CancellationToken token)
         => Task.Run(() =>
         {
-            var files = Enumerate(root, ordered: false, token).Order(StringComparer.Ordinal)
-                .Select(relative => (relative, PathBoundary.Resolve(root, relative)));
-            return SourceFingerprint.Compute(files, token);
+            var files = Enumerate(root, ordered: false, token).Order(StringComparer.Ordinal);
+            return SourceFingerprint.ComputeRelative(root, files, token);
         }, token);
+
+    internal sealed record Snapshot(string[] Files, string Stamp, string Configuration);
+
+    internal static Task<Snapshot> CaptureAsync(string root, CancellationToken token) => Task.Run(() =>
+    {
+        // 新增、删除或改名可能改变 include 的解析顺序。只有文件集合不变时才交给原有 Ninja 依赖图。
+        var files = Enumerate(root, ordered: false, token).Order(StringComparer.Ordinal).ToArray();
+        using var configuration = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        foreach (var file in files)
+        {
+            configuration.AppendData(Encoding.UTF8.GetBytes(file + "\0"));
+        }
+        var stamp = SourceFingerprint.ComputeRelative(root, files, token,
+            configuration, includeInSubset: file => Path.GetExtension(file).ToLowerInvariant() is not
+                (".c" or ".h" or ".cpp" or ".cc" or ".cxx" or ".hpp" or ".hh" or ".hxx" or ".s" or ".inc"));
+        return new Snapshot(files, stamp, Convert.ToHexString(configuration.GetHashAndReset()));
+    }, token);
 }

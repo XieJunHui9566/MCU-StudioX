@@ -108,7 +108,10 @@ public sealed class GitHubAuthenticationService(GitRepositoryService git)
     {
         git.RequireCredentialManagerAvailable();
         return runner.RunAsync(new(git.CredentialManagerExecutable, args, git.RootDirectory, timeout,
-            SafeEnvironment(interactive: true)), token);
+            SafeEnvironment(interactive: true))
+        {
+            RequiresUserAccess = true
+        }, token);
     }
 
     private ProcessStartInfo NewStartInfo(IReadOnlyList<string> args, bool redirectInput)

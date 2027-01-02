@@ -168,7 +168,8 @@ public sealed class GitHubPackSyncService : IDisposable
     private async Task<RemotePackIndexEntry[]> GetPublishedEntriesAsync(string commit, CancellationToken token)
     {
         var entries = await GetIndexAsync(commit, token);
-        return entries.GroupBy(entry => entry.Id, StringComparer.OrdinalIgnoreCase)
+        return entries.Where(entry => !EspressifPackProfile.IsRetiredPack(entry.Id))
+            .GroupBy(entry => entry.Id, StringComparer.OrdinalIgnoreCase)
             .SelectMany(group =>
             {
                 var latest = group.MaxBy(entry => entry.Version, Comparer<string>.Create(CompareVersions))!;

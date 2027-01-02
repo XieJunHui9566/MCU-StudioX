@@ -73,6 +73,14 @@ public partial class MainWindow
             throw new InvalidOperationException("HAL declaration lookup failed.");
         }
         await CloseProjectAsync(CancellationToken.None);
+        await Measure("reopen-configure-index", () => OpenFromCommandLineAsync(fixture));
+        if (activeDocument?.RelativePath != "Core/Src/main.c" || !services.Intelligence.IsReady ||
+            (await services.Intelligence.NavigateAsync("Core/Src/main.c", SourceEditor.Text, offset, true)).Count == 0)
+
+        {
+            throw new InvalidOperationException("Reopened analysis or HAL navigation unavailable: " + Status.Text);
+        }
+        await CloseProjectAsync(CancellationToken.None);
         await Measure("cancel-from-ui", async () =>
         {
             var stopped = false;

@@ -5,6 +5,7 @@ using StudioX.Foundation;
 /// <summary>合并重复磁盘通知，限制积压并报告丢失；停止后不再发布旧工程回调。</summary>
 public sealed class ProjectChangeSession : IDisposable
 {
+    internal const int MaximumChanges = 2048;
     private readonly object gate = new();
     private readonly FileSystemWatcher watcher;
     private readonly Timer timer;
@@ -119,7 +120,7 @@ public sealed class ProjectChangeSession : IDisposable
             {
                 return;
             }
-            if (pending.Count + renames.Count >= 2048)
+            if (pending.Count + renames.Count >= MaximumChanges)
             {
                 rescan = true;
                 diagnostic = "工程变化队列超过 2,048 项，已合并为完整重新核对。";

@@ -20,6 +20,10 @@ internal static class AiChatRequestWriter
             writer.WriteStartObject();
             writer.WriteString("model", model);
             writer.WriteBoolean("stream", streaming);
+            if (conversation.MaxTokens is { } limit)
+            {
+                writer.WriteNumber("max_tokens", limit);
+            }
             if (streaming)
             {
                 writer.WritePropertyName("stream_options");

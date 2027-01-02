@@ -86,19 +86,40 @@ internal static class InterconnectChecks
         var bridge = await File.ReadAllTextAsync(Path.Combine(savedClocked.ConstraintDirectory, "pins.vx"));
         Check(bridge.Contains("always @(posedge sys_gck)") && bridge.Contains("sys_resetn & sx_link_command_0_out_data & sx_link_command_0_out_en") &&
             await File.ReadAllTextAsync(top) == custom, "registered wrapper keeps the user module untouched");
-        var legacy = Path.Combine(output, "混合回环");
+        var legacy = Path.Combine(output, "FreeRTOS逻辑");
         await new ProjectService().CreateAsync(pack, project.DeviceId, "freertos-mcu", "legacy_test", legacy, enableAg32Logic: true);
+        // 新包使用空逻辑骨架。旧版回环仅作回归对照，不能覆盖新建工程的实际输入。
+        var template = pack.Manifest.Devices.Single(d => d.Id == project.DeviceId).Templates.Single(t => t.Id == "freertos-mcu");
+        var loop = Path.Combine(legacy, "logic/user_logic.v");
+        var created = await File.ReadAllTextAsync(loop);
         var old = await planner.ReadAsync(legacy);
-        Check(old.Interconnect?.Manual.Length == 2, "existing FreeRTOS manual links visible");
-        Check(Ag32PinPlanService.FindInterconnectSpace(old, [], "GPIO4", 2) == "GPIO4_2", "space excludes manual links");
-        Reject(() => Ag32PinPlanService.PreviewInterconnect(old, [tx with { Gpio = "GPIO4_0" }]), "reserved manual GPIO");
+        if (template.Ag32Sources is { } source)
+        {
+            var packaged = await File.ReadAllTextAsync(PathBoundary.Resolve(pack.RootDirectory, source.VerilogFile));
+            var expected = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "fixtures/freertos-loop.v"));
+            const string direct = "assign logic_rx_in = resetn & logic_tx_out_en & logic_tx_out_data;";
+            Check(created.ReplaceLineEndings("\n").EndsWith(expected.ReplaceLineEndings("\n"), StringComparison.Ordinal) &&
+                created.Contains("always @(posedge sys_clock) rx_level <=") && created.Contains("assign logic_rx_in = rx_level;") &&
+                !created.Contains(direct), packaged.Contains(direct)
+                    ? "legacy FreeRTOS direct loop upgraded to one cycle on creation"
+                    : "registered FreeRTOS loop preserved on creation");
+            Check((await File.ReadAllTextAsync(Path.Combine(legacy, Ag32SystemSupport.SourcePath))).Contains("STUDIOX_AG32_LOGIC_LOOPBACK"),
+                "legacy initialization preserved");
+            Check(old.Interconnect?.Manual.Length == 2, "existing FreeRTOS manual links visible");
+            Check(Ag32PinPlanService.FindInterconnectSpace(old, [], "GPIO4", 2) == "GPIO4_2", "space excludes manual links");
+            Reject(() => Ag32PinPlanService.PreviewInterconnect(old, [tx with { Gpio = "GPIO4_0" }]), "reserved manual GPIO");
+        }
+        else
+        {
+            Check(created == original && old.Interconnect is { Manual.Length: 0, Links.Length: 0, Ips.Length: 0, CanDeclare: true },
+                "empty FreeRTOS logic accepts new ports without preconfigured IP");
+            Check(Ag32PinPlanService.FindInterconnectSpace(old, [], "GPIO4", 2) == "GPIO4_0", "GPIO4 is fully available");
+        }
         if (!build)
         {
             return;
         }
         Check(ready.Clocks is { SysMhz: 200, BusMhz: 100 } && old.Clocks == ready.Clocks, "template default 200/100 MHz preserved");
-        // 已安装的旧器件包仍包含旧回环。仅在新建的验收副本使用仓库中的新版模板。
-        File.Copy(Path.Combine(AppContext.BaseDirectory, "fixtures/freertos-loop.v"), Path.Combine(legacy, "logic/user_logic.v"), true);
         await File.WriteAllTextAsync(main, """
             #include "StudioX_System.h"
             volatile uint8_t result;
@@ -114,16 +135,22 @@ internal static class InterconnectChecks
         var native = new StudioX.Engine.Hdl.Ag32NativeBuildService(catalog);
         foreach (var folder in new[] { root, legacy })
         {
+            if (folder == legacy)
+            {
+                Check(await File.ReadAllTextAsync(loop) == created, "first FreeRTOS joint build uses unmodified generated Verilog");
+            }
             var result = await new BuildService(catalog).BuildAsync(folder);
             await File.WriteAllTextAsync(Path.Combine(output, folder == root ? "joint.log" : "rtos.log"), result.Log);
             Check(result.Success && result.Log.Contains("片内逻辑时序"), Path.GetFileName(folder) + " MCU + FPGA joint build");
             var routed = Path.Combine(folder, ".build/ag32-logic/latest");
             var sdc = await File.ReadAllTextAsync(Path.Combine(routed, "studiox-clocks.sdc"));
             var report = await File.ReadAllTextAsync(Path.Combine(routed, "coverage.rpt"));
+            var blank = folder == legacy && template.Ag32Sources is null;
+            var timing = await File.ReadAllTextAsync(Path.Combine(routed, "fmax.rpt"));
             Check(report.Contains("coverage: 100.0%") && !report.Contains("Uncovered connection:") &&
                 sdc.Contains("{gclksw_gen|clkin}] 5") && sdc.Contains("{pll_inst|clkfb}] 5") &&
                 !sdc.Contains("set_false_path") && !sdc.Contains("set_multicycle_path") &&
-                (await File.ReadAllTextAsync(Path.Combine(routed, "fmax.rpt"))).Contains("200.000MHz"),
+                (blank ? timing.Contains("PIN_HSE to gclksw_gen") : timing.Contains("200.000MHz")),
                 Path.GetFileName(folder) + " 200 MHz fixed clock routing and full coverage");
             _ = await native.RequireImageAsync(folder);
             Check(true, "verified native timing and image receipt");

@@ -147,17 +147,59 @@ internal static class SandboxRuntimeChecks
         Task<ProcessResult> Run(string file) => WindowsOfflineTool.RunAsync(work, new(executable,
             ["-I", "-B", "-c", "import os,sys; assert os.getenv('HOME') == os.getcwd(); open(sys.argv[1], 'w').write('result')", file],
             root, TimeSpan.FromSeconds(20)), default);
-        var allowed = await Run("inside.json");
-        if (!allowed.Success || !File.Exists(Path.Combine(root, "inside.json")))
+        Directory.CreateDirectory(Path.Combine(root, "run"));
+        var allowed = await Run("run/inside.json");
+        if (!allowed.Success || !File.Exists(Path.Combine(root, "run/inside.json")))
         {
             throw new InvalidOperationException($"Private write failed {allowed.ExitCode:X} {allowed.StandardError} {allowed.StandardOutput}");
         }
+        var protectedFile = Path.Combine(root, "tool.txt");
+        File.WriteAllText(protectedFile, "original");
+        var change = await Run("tool.txt");
+        if (change.Success || File.ReadAllText(protectedFile) != "original" ||
+            !change.StandardError.Contains("PermissionError", StringComparison.Ordinal))
+
+        {
+            throw new InvalidOperationException("AppContainer modified a staged tool");
+        }
+        Console.WriteLine("PASS staged tool files are read-only");
         var outside = Path.Combine(output, "outside.json");
         var denied = await Run(outside.Replace('\\', '/'));
         if (denied.Success || File.Exists(outside) || !denied.StandardError.Contains("PermissionError", StringComparison.Ordinal))
         {
             throw new InvalidOperationException("AppContainer wrote outside its workspace");
         }
+        // 授权不能沿着工具产生的硬链接影响工作区外的文件，即使下一次调用本身只读。
+        File.WriteAllText(outside, "untouched");
+        // 让同一批包含足够多的普通文件，验证并行检查仍能原样报告 PATH_LINK。
+        for (var index = 0; index < 160; ++index)
+
+        {
+            File.WriteAllText(Path.Combine(root, "run", $"input-{index}.txt"), "input");
+        }
+        var link = Path.Combine(root, "run", "shared.txt");
+        if (!CreateHardLink(link, outside, 0))
+
+        {
+            throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastPInvokeError());
+        }
+        try
+        {
+            await Run("run/shared.txt");
+            throw new InvalidOperationException("AppContainer accepted a hard link in the private copy");
+        }
+        catch (StudioXException error) when (error.Code == "PATH_LINK")
+        {
+        }
+        finally
+        {
+            File.Delete(link);
+        }
+        if (File.ReadAllText(outside) != "untouched")
+        {
+            throw new InvalidOperationException("Shared target changed");
+        }
+        Console.WriteLine("PASS shared files rejected before granting container access");
         await File.WriteAllTextAsync(Path.Combine(output, "denied.log"), denied.StandardOutput + denied.StandardError);
         var stc = new StcIspService(new ToolsetCatalog(Path.Combine(runtime, "toolsets")), runtime, output);
         var status = await stc.GetToolStatusAsync();
@@ -242,6 +284,11 @@ internal static class SandboxRuntimeChecks
                         "-DCMAKE_MAKE_PROGRAM=" + tools.Tool("ninja"), .. ToolsetEnvironment.CMakeRegistryOptions]);
                     await Run("cmake", "--build", "build");
                     RequireArtifact("build/libfirmware.a");
+                }
+                else if (manifest.Id == "studiox.cmake")
+                {
+                    await Run("cmake", "--version");
+                    await Run("ninja", "--version");
                 }
                 else if (manifest.Id == "studiox.mx251")
                 {

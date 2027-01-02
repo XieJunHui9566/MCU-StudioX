@@ -80,13 +80,16 @@ public partial class Ag32PinPlanningView
         {
             updatingVerilog = false;
         }
-        RefreshVerilogPins();
+        if (!loading)
+        {
+            RefreshVerilogPins();
+        }
         FocusVerilogBit();
     }
 
     private void VerilogBit_Changed(object sender, SelectionChangedEventArgs e)
     {
-        if (updatingVerilog)
+        if (loading || updatingVerilog)
         {
             return;
         }
@@ -192,7 +195,6 @@ public partial class Ag32PinPlanningView
             assignments.Add(new(signal, number, direction, old.FirstOrDefault()?.Name));
         }
         selectedPin = number == 0 ? null : number;
-        MarkChanged();
-        UpdateDiagram();
+        MarkChanged(diagram: true);
     }
 }

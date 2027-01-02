@@ -11,21 +11,27 @@ public partial class MainWindow
 
     private void InitializeAg32PinPlanning()
     {
-        var bottomButton = Ag32PinMapping.Planner.BottomPaneButton;
+        Ag32PinMapping.PlannerCreated += InitializePlanner;
+        Ag32PinMapping.Unloaded += (_, _) => ag32TabRefresh?.Cancel();
         Ag32PinMapping.InterconnectButton.Click += OpenAg32Interconnect_Click;
-        Ag32PinMapping.Planner.CallbackRequested += OpenAg32Callback_Click;
+        Ag32PinMapping.ExportConfigurationRequested += ExportAg32Configuration_Click;
+        Ag32PinMapping.ImportConfigurationFileRequested += ImportAg32ConfigurationFile_Click;
+        Ag32PinMapping.ImportConfigurationProjectRequested += ImportAg32ConfigurationProject_Click;
+    }
+
+    private void InitializePlanner(Ag32PinPlanningView planner)
+    {
+        var bottomButton = planner.BottomPaneButton;
+        planner.CallbackRequested += OpenAg32Callback_Click;
         bottomButton.Click += ToggleBottom_Click;
         void UpdateBottomButton() => bottomButton.Content = BottomPanel.Visibility == System.Windows.Visibility.Visible ? "收起底栏" : "展开底栏";
         BottomPanel.IsVisibleChanged += (_, _) => UpdateBottomButton();
         UpdateBottomButton();
-        Ag32PinMapping.Planner.ReloadRequested += ReloadAg32PinPlan_Click;
-        Ag32PinMapping.Planner.SaveRequested += SaveAg32PinPlan_Click;
-        Ag32PinMapping.Planner.OpenConstraintRequested += OpenAg32PinConstraint_Click;
-        Ag32PinMapping.Planner.OpenVerilogRequested += OpenAg32PlannerVerilog_Click;
-        Ag32PinMapping.Planner.RecommendedClockRequested += ApplyAg32RecommendedClock_Click;
-        Ag32PinMapping.ExportConfigurationRequested += ExportAg32Configuration_Click;
-        Ag32PinMapping.ImportConfigurationFileRequested += ImportAg32ConfigurationFile_Click;
-        Ag32PinMapping.ImportConfigurationProjectRequested += ImportAg32ConfigurationProject_Click;
+        planner.ReloadRequested += ReloadAg32PinPlan_Click;
+        planner.SaveRequested += SaveAg32PinPlan_Click;
+        planner.OpenConstraintRequested += OpenAg32PinConstraint_Click;
+        planner.OpenVerilogRequested += OpenAg32PlannerVerilog_Click;
+        planner.RecommendedClockRequested += ApplyAg32RecommendedClock_Click;
     }
 
     private async void OpenAg32Interconnect_Click(object sender, System.Windows.RoutedEventArgs e) => await ShowAg32InterconnectAsync();
@@ -57,8 +63,11 @@ public partial class MainWindow
     private async Task LoadInterconnectDocumentAsync(string root, ProjectManifest project, CancellationToken token,
         Ag32InterconnectView? replacing = null)
     {
-        var snapshot = await services.Ag32PinPlanning.ReadAsync(root, token);
-        var locations = await Ag32InterconnectSources.ReadAsync(root, project, services.Files, token);
+        var plan = services.Ag32PinPlanning.ReadAsync(root, token);
+        var sources = Task.Run(() => Ag32InterconnectSources.ReadAsync(root, project, services.Files, token), token);
+        await Task.WhenAll(plan, sources);
+        var snapshot = await plan;
+        var locations = await sources;
         token.ThrowIfCancellationRequested();
         if (projectDirectory != root || closing || InterconnectDocument != replacing)
         {
@@ -173,29 +182,37 @@ public partial class MainWindow
     private void ClearAg32PinPlan()
     {
         ag32PinPlanProject = null;
-        Ag32PinMapping.Planner.Clear();
+        if (Ag32PinMapping.ExistingPlanner is { Snapshot: not null } view)
+        {
+            view.Clear();
+        }
     }
 
     private async Task RefreshAg32PinPlanAsync(string root, CancellationToken token, bool discardDraft = false)
     {
         var view = Ag32PinMapping.Planner;
-        var timing = await services.Ag32PinPlanning.ReadTimingAsync(root, token);
+        var timingRead = Task.Run(() => services.Ag32PinPlanning.ReadTimingAsync(root, token), token);
+        bool KeepDraft() => !discardDraft && ag32PinPlanProject == root && view.HasChanges;
+        var planRead = KeepDraft() ? null : services.Ag32PinPlanning.ReadAsync(root, token);
+        if (planRead is not null)
+        {
+            await Task.WhenAll(planRead, timingRead);
+        }
+        var timing = await timingRead;
+        token.ThrowIfCancellationRequested();
         if (projectDirectory != root)
         {
             return;
         }
-        var hasUnsavedText = currentProjectManifest?.PinMapping is { } mapping && FindEditor(mapping.PinMapFile)?.IsDirty == true;
-        if (!discardDraft && ag32PinPlanProject == root && view.HasChanges)
+        var path = currentProjectManifest?.PinMapping?.PinMapFile ?? currentProjectManifest?.Logic?.PinMapFile;
+        var hasUnsavedText = path is not null && FindEditor(path)?.IsDirty == true;
+        if (planRead is null || KeepDraft())
         {
-            // 窗口激活与工具状态刷新不能丢弃尚未保存的图形草稿。
+            // 即使草稿是在磁盘读取期间创建的，也只更新时序提示，不覆盖用户编辑。
             view.SetTiming(timing, hasUnsavedText);
             return;
         }
-        var snapshot = await services.Ag32PinPlanning.ReadAsync(root, token);
-        if (projectDirectory != root)
-        {
-            return;
-        }
+        var snapshot = await planRead;
         if (!discardDraft && ag32PinPlanProject == root && view.Snapshot is { } previous &&
             previous.SourceSha256 == snapshot.SourceSha256 && previous.SourcePath == snapshot.SourcePath &&
             previous.DeviceId == snapshot.DeviceId && previous.TargetDevice == snapshot.TargetDevice &&

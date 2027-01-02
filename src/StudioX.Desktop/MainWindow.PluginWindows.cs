@@ -13,9 +13,11 @@ public partial class MainWindow
         var body = pluginActivities.TryGetValue(pluginId, out var activity) ? activity.Body : PluginManager.PanelsHost;
         if (panel.Presentation == "window")
         {
+            var caption = "在独立窗口打开：" + panel.Title;
             if (pluginWindows.TryGetValue(key, out var current))
             {
                 current.Window.Title = panel.Title + " · MCU StudioX";
+                current.Launcher.Content = caption;
                 return;
             }
             if (host.Parent is Panel previous)
@@ -23,7 +25,14 @@ public partial class MainWindow
                 previous.Children.Remove(host);
             }
             var window = new PluginToolWindow(this, panel.Title, host);
-            var launcher = new Button { Content = "在独立窗口打开：" + panel.Title, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 12, 0, 8) };
+            window.IsVisibleChanged += (_, _) => RefreshPluginActivitySelection();
+            var launcher = new Button
+            {
+                Content = caption,
+                ContentTemplate = PluginPanelRenderer.CreateLabelTemplate(),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(0, 12, 0, 8)
+            };
             launcher.Click += (_, _) =>
             {
                 if (CanRunPlugin(pluginId))
@@ -47,7 +56,9 @@ public partial class MainWindow
     private void ShowPluginActivity(string pluginId, TabItem tab)
     {
         var windows = pluginWindows.Where(pair => pair.Key.StartsWith(pluginId + "/", StringComparison.Ordinal)).Select(pair => pair.Value.Window).ToArray();
-        if (windows.Length == 0)
+        // 混合布局的标签页同时包含内嵌面板和开窗按钮。直接开窗会使内嵌面板没有可用入口。
+        if (windows.Length == 0 || (pluginActivities.TryGetValue(pluginId, out var activity) &&
+            pluginPanels.Values.Any(panel => ReferenceEquals(panel.Host.Parent, activity.Body))))
         {
             ShowDocument(tab);
         }

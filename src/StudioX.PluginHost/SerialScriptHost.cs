@@ -11,7 +11,8 @@ internal static class SerialScriptHost
     {
         Engine? engine = null;
         string? source = null;
-        var requests = PluginLineReader.ForScript(Console.In);
+        using var input = Console.OpenStandardInput();
+        var requests = PluginLineReader.ForScript(input);
         while (await requests.ReadAsync() is { } line)
         {
             SerialScriptRequest? request = null;

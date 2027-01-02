@@ -68,6 +68,25 @@ public partial class MainWindow
             Render(manager, Path.Combine(output, "templates-" + theme.Id + ".png"));
             manager.Query.Text = "自定义";
             Check(manager.Templates.Items.Count == 1 && manager.Selected?.Template == saved, "template search selects personal template in " + theme.Id);
+            var originalSize = typographySettings;
+            ApplyTypography(originalSize with
+            {
+                FontSize = 24
+            });
+            manager.Width = manager.MinWidth;
+            manager.Height = manager.MinHeight;
+            await Settle();
+            var blank = new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,
+                Environment.TickCount, System.Windows.Input.MouseButton.Left)
+            {
+                RoutedEvent = System.Windows.Controls.Control.MouseDoubleClickEvent,
+                Source = manager.Templates
+            };
+            manager.Templates.RaiseEvent(blank);
+            Check(manager.IsVisible && !blank.Handled && manager.Templates.ActualHeight >= 40,
+                theme.Id + " narrow template list stays accessible and ignores a double-click on empty space");
+            Render(manager, Path.Combine(output, "templates-" + theme.Id + "-24.png"));
+            ApplyTypography(originalSize);
             manager.Close();
             var variables = new CodeTemplateVariablesWindow(template, values => CodeTemplateExpander.PrepareInsertion(CodeTemplateExpander.Expand(template.Body, values, context), original, start)) { Owner = this, ShowInTaskbar = false, ShowActivated = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000 };
             variables.Show();
@@ -82,6 +101,17 @@ public partial class MainWindow
             await Settle();
             Check(editor.BodyField.Text == saved.Body && editor.BodyField.ActualHeight > 250, theme.Id + " editor shows template body without losing dollars");
             Render(editor, Path.Combine(output, "edit-template-" + theme.Id + ".png"));
+            ApplyTypography(originalSize with
+            {
+                FontSize = 24
+            });
+            editor.Width = editor.MinWidth;
+            editor.Height = editor.MinHeight;
+            await Settle();
+            Check(editor.BodyField.ActualHeight > 50 && editor.BodyField.Text == saved.Body,
+                theme.Id + " compact editor retains an editable template body at 24");
+            Render(editor, Path.Combine(output, "edit-template-" + theme.Id + "-24.png"));
+            ApplyTypography(originalSize);
             editor.Close();
         }
         ShowSource(new("plain.txt", "sxlog", Encoding.UTF8, "fixture", false));

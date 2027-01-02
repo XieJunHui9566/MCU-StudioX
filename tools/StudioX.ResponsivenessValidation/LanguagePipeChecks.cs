@@ -10,7 +10,7 @@ internal static class LanguagePipeChecks
     private static readonly Type Connection = typeof(TextSearchService).Assembly.GetType("StudioX.Application.CodeIntelligence.LanguageServerConnection")!;
 
     public static Task<CheckResult[]> RunAsync(string output) => Task.WhenAll(
-        RunAsync(output, "write-cancel"), RunAsync(output, "queue-cancel"),
+        RunAsync(output, "write-cancel"), RunAsync(output, "typing-cancel"), RunAsync(output, "queue-cancel"),
         RunAsync(output, "queue-timeout"), RunAsync(output, "response"),
         RunAsync(output, "malformed"), RunAsync(output, "bad-header"));
 
@@ -58,6 +58,26 @@ internal static class LanguagePipeChecks
                 {
                 }
                 return new("language-" + mode, true, watch.ElapsedMilliseconds, "invalid reply reaches pending request immediately");
+            }
+            if (mode == "typing-cancel")
+            {
+                // 子进程读完头才触发下一次按键，确保取消发生在大文档正文传输期间。
+                using var nextKey = new CancellationTokenSource();
+                var change = (Task)Connection.GetMethod("NotifyAsync")!.Invoke(instance,
+                    ["textDocument/didChange", new { text = new string('x', 2 * 1024 * 1024) }, nextKey.Token])!;
+                while (!File.Exists(Path.Combine(directory, ".cache", "header")))
+                {
+                    await Task.Delay(5, ready.Token);
+                }
+                nextKey.Cancel();
+                File.WriteAllText(Path.Combine(directory, "resume"), "");
+                await change.WaitAsync(TimeSpan.FromSeconds(2));
+                var next = (Task<JsonElement>)Connection.GetMethod("RequestAsync")!.Invoke(instance, ["echo", "next", CancellationToken.None])!;
+                if ((await next.WaitAsync(TimeSpan.FromSeconds(2))).GetString() != "next")
+                {
+                    throw new InvalidOperationException("Server lost after typing over pending didChange");
+                }
+                return new("language-" + mode, true, watch.ElapsedMilliseconds, "didChange committed intact; next request used the same process");
             }
             if (mode == "response")
             {
@@ -131,7 +151,7 @@ internal static class LanguagePipeChecks
     public static void Child(string directory)
     {
         File.WriteAllText(Path.Combine(directory, ".cache", "ready"), "ready");
-        if (Path.GetFileName(directory) is not ("language-response" or "language-burst" or "language-malformed" or "language-bad-header"))
+        if (Path.GetFileName(directory) is not ("language-response" or "language-burst" or "language-malformed" or "language-bad-header" or "language-typing-cancel"))
         {
             Thread.Sleep(TimeSpan.FromSeconds(30));
             return;
@@ -151,6 +171,14 @@ internal static class LanguagePipeChecks
                 header.Append((char)b);
             }
             var length = int.Parse(header.ToString().Split(':')[1].Trim());
+            if (Path.GetFileName(directory) == "language-typing-cancel" && length > 1024 * 1024)
+            {
+                File.WriteAllText(Path.Combine(directory, ".cache", "header"), "");
+                while (!File.Exists(Path.Combine(directory, "resume")))
+                {
+                    Thread.Sleep(2);
+                }
+            }
             var body = new byte[length];
             input.ReadExactly(body);
             using var message = JsonDocument.Parse(body);

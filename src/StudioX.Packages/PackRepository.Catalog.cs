@@ -7,7 +7,22 @@ using StudioX.Foundation;
 public sealed partial class PackRepository
 {
     /// <summary>用于选择器的轻量目录；只读取安装记录、索引与清单，不遍历 SDK。创建工程前必须完整校验选中的包。</summary>
-    public Task<IReadOnlyList<InstalledPack>> ListCatalogAsync(CancellationToken cancellationToken = default) => Task.Run(async () =>
+    public Task<IReadOnlyList<InstalledPack>> ListCatalogAsync(CancellationToken cancellationToken = default) =>
+        ReadCatalogAsync(null, cancellationToken);
+
+    /// <summary>已选定包 ID 时，仅重读该目录下的各版本，仍逐一核对安装身份、索引和清单。</summary>
+    public Task<IReadOnlyList<InstalledPack>> ListCatalogVersionsAsync(string id, CancellationToken cancellationToken = default)
+    {
+        PackValidator.Token(id);
+        if (EspressifPackProfile.IsRetiredPack(id))
+        {
+            throw EspressifPackProfile.Retired();
+        }
+        return ReadCatalogAsync(id, cancellationToken);
+    }
+
+    private Task<IReadOnlyList<InstalledPack>> ReadCatalogAsync(string? selectedId, CancellationToken cancellationToken,
+        bool verifyContents = false) => Task.Run(async () =>
     {
         cancellationToken.ThrowIfCancellationRequested();
         PackFileTree.RejectLinkedAncestors(RootDirectory);
@@ -16,13 +31,36 @@ public sealed partial class PackRepository
             return (IReadOnlyList<InstalledPack>)Array.Empty<InstalledPack>();
         }
         var result = new List<InstalledPack>();
-        foreach (var id in Directory.EnumerateDirectories(RootDirectory).Where(p => !Path.GetFileName(p).StartsWith('.')))
+        IEnumerable<string> ids = selectedId is null
+            ? Directory.EnumerateDirectories(RootDirectory).Where(p => !Path.GetFileName(p).StartsWith('.'))
+            : [PathBoundary.Resolve(RootDirectory, selectedId)];
+        foreach (var id in ids)
         {
-            _ = PathBoundary.Resolve(RootDirectory, Path.GetFileName(id));
+            if (selectedId is null)
+            {
+                if (EspressifPackProfile.IsRetiredPack(Path.GetFileName(id)))
+                {
+                    continue;
+                }
+                _ = PathBoundary.Resolve(RootDirectory, Path.GetFileName(id));
+            }
+            else if (!Directory.Exists(id))
+            {
+                continue;
+            }
             foreach (var version in Directory.EnumerateDirectories(id))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                result.Add((await ReadCatalogEntryAsync(version, cancellationToken)).Pack);
+                try
+                {
+                    result.Add(verifyContents ? await OpenAsync(version, cancellationToken)
+                        : (await ReadCatalogEntryAsync(version, cancellationToken)).Pack);
+                }
+                catch (StudioXException error) when (selectedId is null && error.Code == "PACK_ESPRESSIF_RETIRED")
+                {
+                    // 自定义包 ID 也可能引用已停用的 SDK。只在全量列举时跳过，直接使用仍明确报错。
+                    continue;
+                }
             }
         }
         return result.OrderBy(p => p.Manifest.Id, StringComparer.Ordinal).ThenBy(p => p.Manifest.Version, StringComparer.Ordinal).ToArray();
@@ -46,7 +84,7 @@ public sealed partial class PackRepository
         return verified;
     }, cancellationToken);
 
-    private static async Task<(InstalledPack Pack, Dictionary<string, string> Hashes)> ReadCatalogEntryAsync(string directory, CancellationToken token)
+    internal static async Task<(InstalledPack Pack, Dictionary<string, string> Hashes)> ReadCatalogEntryAsync(string directory, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         PackFileTree.RejectLinkedAncestors(directory);
@@ -77,6 +115,10 @@ public sealed partial class PackRepository
             Path.GetFileName(directory) != manifest.Version || Path.GetFileName(Path.GetDirectoryName(directory)) != manifest.Id)
         {
             throw new StudioXException("PACK_MANIFEST", "芯片包清单与安装目录不一致或缺少器件信息。");
+        }
+        if (EspressifPackProfile.IsRetired(manifest))
+        {
+            throw EspressifPackProfile.Retired();
         }
         return (new InstalledPack(manifest, root, install.ContentHash), hashes);
     }

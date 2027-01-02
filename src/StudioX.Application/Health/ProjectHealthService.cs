@@ -27,8 +27,12 @@ public sealed partial class ProjectHealthService(ToolsetCatalog catalog, BuildSe
             root = Path.GetFullPath(directory);
             progress?.Report("核对工程清单…");
             project = await ProjectService.ReadForInspectionAsync(root, token);
+            var source = project.Vendor?.StandaloneCMake == true ? "ARM CMake · CMakeLists.txt"
+                : project.Vendor is { Generator: LegacyMdkService.Generator } mdk
+                ? $"MDK 工程：{mdk.ConfigurationFile}\n目标：{mdk.TargetName}"
+                : $"器件包：{project.PackId} / {project.PackVersion}\n模板：{project.TemplateId}";
             checks.Add(new("HEALTH_PROJECT", "工程身份与格式", HealthState.Passed,
-                $"{project.Name} · {project.Kind} · {project.DeviceId}\n器件包：{project.PackId} / {project.PackVersion}\n模板：{project.TemplateId}", "project-open"));
+                $"{project.Name} · {project.Kind} · {project.DeviceId}\n{source}", "project-open"));
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -173,6 +177,20 @@ public sealed partial class ProjectHealthService(ToolsetCatalog catalog, BuildSe
                 }
                 return "框架、SDK 与 Python 由独立组件管理，构建前完整校验内容，不使用系统 PATH。";
             });
+            try
+            {
+                var plan = await builds.PreviewConfigurationResetAsync(root, token);
+                if (plan.Entries.Count > 0)
+
+                {
+                    checks.Add(new("HEALTH_ZEPHYR_CACHE", "Zephyr 增量构建", HealthState.Information,
+                                            "已有增量构建记录。重建配置缓存会备份并移走此记录，下次编译将重新配置并完整构建。", "build", HealthAction.ResetCache));
+                }
+            }
+            catch (Exception error) when (error is not OperationCanceledException)
+            {
+                checks.Add(Failure("HEALTH_ZEPHYR_CACHE", "无法检查 Zephyr 增量构建记录", "build-errors", HealthAction.None, error));
+            }
             return Report();
         }
         if (!native)
@@ -201,6 +219,10 @@ public sealed partial class ProjectHealthService(ToolsetCatalog catalog, BuildSe
                 }
                 return $"{identity.IocFile} · {identity.Device} · " + CubeMxIdentity.DescribeTarget(identity.Device);
             });
+        }
+        // CubeMX 的 MDK 导出沿用用户代码保护，不要求项目包含 CubeMX 的 CMake 模板。
+        if (ProjectConfigurationLauncher.IocFile(project) is not null)
+        {
             var files = new ProjectFileService();
             try
             {
@@ -215,8 +237,23 @@ public sealed partial class ProjectHealthService(ToolsetCatalog catalog, BuildSe
                 checks.Add(new("HEALTH_CUBEMX_LOOP", "无法核对 CubeMX 主循环", HealthState.Warning, error.Message, "project-open"));
             }
         }
-        await CheckAsync("HEALTH_CMAKE", "工程构建入口", "project-layout", HealthAction.CMake, async () =>
+        var vendor = project.Kind == ProjectKind.Vendor;
+        await CheckAsync(vendor ? "HEALTH_VENDOR" : "HEALTH_CMAKE", "工程构建入口",
+            vendor ? "project-open" : "project-layout", vendor ? HealthAction.None : HealthAction.CMake, async () =>
         {
+            if (project.Kind == ProjectKind.Vendor)
+            {
+                if (!project.Vendor!.StandaloneCMake && ProjectConfigurationLauncher.IocFile(project) is not null)
+                {
+                    var (_, warning) = await VendorProjectService.ConfigurationForEditorAsync(root, project, token);
+                    if (warning is not null)
+
+                    {
+                        checks.Add(new("HEALTH_CUBEMX_KEEP", "CubeMX 用户代码保留选项", HealthState.Warning, warning, "project-open"));
+                    }
+                }
+                return await VendorProjectService.CheckAsync(root, project, token);
+            }
             var cmake = PathBoundary.Resolve(root, "CMakeLists.txt");
             var text = await ReadLimitedAsync(cmake, 8 * 1024 * 1024, token);
             if (text.Length == 0)
@@ -305,9 +342,9 @@ public sealed partial class ProjectHealthService(ToolsetCatalog catalog, BuildSe
             }
         }
         await InspectCacheAsync(root, project, primary, checks, token);
-        if (project.Espressif is not null || project.Kind == ProjectKind.CubeMx)
+        if (project.Espressif is not null || project.Kind is ProjectKind.CubeMx or ProjectKind.Vendor)
         {
-            var analysis = await AnalysisEnvironmentInspector.InspectAsync(root, project, primary, token);
+            var analysis = await AnalysisEnvironmentInspector.InspectAsync(root, project, primary, token, builds.UserDataDirectory);
             checks.AddRange(analysis.Issues.Select(issue => new HealthCheck(issue.Code, issue.Title, HealthState.Warning,
                 issue.Detail + "\n实时分析暂停使用这份配置；实际构建仍由原生工具验证。", "build-errors",
                 issue.NeedsToolRepair ? HealthAction.Tools : issue.NeedsCacheRepair ? HealthAction.ResetCache : HealthAction.Configure,

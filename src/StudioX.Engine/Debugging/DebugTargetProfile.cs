@@ -21,6 +21,7 @@ public sealed record DebugTargetProfile(string DeviceId, string Core, bool HasFp
         {
             return new(device.Id, "AgRV · RV32", true);
         }
-        return Rp2350DebugTarget.Find(device) ?? WchDebugTarget.Find(device) ?? Stm32DebugTarget.Find(device);
+        return Rp2350DebugTarget.Find(device) ?? WchDebugTarget.Find(device) ?? Stm32DebugTarget.Find(device)
+            ?? VendorHardware.DebugTarget(device);
     }
 }

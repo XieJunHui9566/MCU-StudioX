@@ -73,6 +73,53 @@ internal static class RegenerationChecks
             }
             return report;
         }
+        // 单独验证编辑器自动配置。真实构建与手动配置不能因快速重开而跳过。
+        var presets = FilePath("CMakePresets.json");
+        var originalPresets = await File.ReadAllTextAsync(presets);
+        await File.WriteAllTextAsync(presets, """
+            {"version":4,"configurePresets":[{"name":"Debug","generator":"Ninja","cacheVariables":{"CMAKE_BUILD_TYPE":"Debug"}}]}
+            """);
+        async Task CheckOpenAsync(bool reuse)
+        {
+            var result = await services.Builds.ConfigureForEditorAsync(root);
+            if (!result.Success || reuse != (result.ExitCode is null) || result.Artifacts.Count != 0 || File.Exists(receipt))
+
+            {
+                throw new InvalidOperationException($"Unexpected editor reuse (expected {reuse}): {result.Log}");
+            }
+        }
+        await CheckOpenAsync(false);
+        var database = FilePath(".build/compile_commands.json");
+        var priorCommands = await File.ReadAllTextAsync(database);
+        await File.WriteAllTextAsync(receipt, "invalid");
+        await CheckOpenAsync(true);
+        await File.WriteAllTextAsync(database, priorCommands.Replace("PIN=1", "PIN=7", StringComparison.Ordinal));
+        await CheckOpenAsync(false);
+        if (await File.ReadAllTextAsync(database) != priorCommands)
+        {
+            throw new InvalidOperationException("Modified database survived.");
+        }
+        var generatedTime = File.GetLastWriteTimeUtc(generated);
+        await File.WriteAllTextAsync(generated, drivers.Replace("PIN=1", "PIN=3", StringComparison.Ordinal));
+        File.SetLastWriteTimeUtc(generated, generatedTime);
+        await CheckOpenAsync(false);
+        if (!(await File.ReadAllTextAsync(database)).Contains("PIN=3", StringComparison.Ordinal))
+
+        {
+            throw new InvalidOperationException("Same-size CMake change with restored timestamp missed.");
+        }
+        await CheckOpenAsync(true);
+        var manual = await services.Builds.ConfigureAsync(root);
+        if (!manual.Success || manual.ExitCode != 0)
+        {
+            throw new InvalidOperationException("Explicit configure was skipped.");
+        }
+        // 外部通配符可能在工程完全没变时命中新增文件。跨行书写同样不能复用编译数据库。
+        await File.WriteAllTextAsync(generated, drivers + "\nfile(GLOB candidates\n    \"../../../*.sxinc\")\n");
+        await CheckOpenAsync(false);
+        await CheckOpenAsync(false);
+        await File.WriteAllTextAsync(generated, drivers);
+        await File.WriteAllTextAsync(presets, originalPresets);
         var first = await BuildAsync("first");
         var buildDirectory = CubeMxBuildWorkspace.RequiresMirror(root)
             ? Directory.EnumerateDirectories(Path.Combine(data, "cubemx"), ".build", SearchOption.AllDirectories).Single()
@@ -193,7 +240,7 @@ internal static class RegenerationChecks
         {
             throw new InvalidOperationException("Stale receipt or modified project.");
         }
-        const string result = "PASS: removed included preset variable, fresh cache, stale image exclusion, device and CMSIS mismatches, regenerated pin definitions, preserved-date HAL object, incremental C edits, concurrent regeneration, recovery and excluded target.";
+        const string result = "PASS: verified editor reuse and database repair, same-size preserved-time CMake edit, forced configure, removed included preset variable, fresh cache, stale image exclusion, device and CMSIS mismatches, regenerated pin definitions, preserved-date HAL object, incremental C edits, concurrent regeneration, recovery and excluded target.";
         await File.WriteAllTextAsync(Path.Combine(destination, "result.txt"), result);
         Console.WriteLine(result);
         return 0;

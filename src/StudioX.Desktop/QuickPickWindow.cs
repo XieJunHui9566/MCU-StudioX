@@ -7,9 +7,10 @@ using System.Windows.Input;
 /// <summary>可取消的统一检索窗口；关闭后不再接收迟到结果。</summary>
 internal sealed class QuickPickWindow : Window
 {
-    internal TextBox Query { get; } = new() { Margin = new(0, 0, 0, 10), MinHeight = 32 };
-    internal ListBox Results { get; } = new() { MinHeight = 260 };
-    private readonly TextBlock status = new() { Margin = new(0, 7, 0, 0) };
+    internal TextBox Query { get; } = new() { Margin = new(12, 12, 12, 8), MinHeight = 36, VerticalContentAlignment = VerticalAlignment.Center };
+    internal ListBox Results { get; } = new();
+    private readonly TextBlock status = new() { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Control shortcuts = new() { Focusable = false, Visibility = Visibility.Collapsed };
     private CancellationTokenSource? cancellation;
     private bool finished;
     private readonly Func<string, CancellationToken, Task<IReadOnlyList<QuickPickItem>>> search;
@@ -27,12 +28,17 @@ internal sealed class QuickPickWindow : Window
         SetResourceReference(BackgroundProperty, "Surface");
         SetResourceReference(ForegroundProperty, "Text");
         Query.SetResourceReference(BackgroundProperty, "EditorSurface");
-        Query.SetResourceReference(ForegroundProperty, "Text");
-        Results.SetResourceReference(BackgroundProperty, "ToolSurface");
-        Results.SetResourceReference(ForegroundProperty, "Text");
+        Query.SetResourceReference(TemplateProperty, "QuickPickQuery");
+        Results.SetResourceReference(StyleProperty, "QuickPickResults");
+        status.SetResourceReference(TextBlock.FontSizeProperty, "WorkbenchDetailSize");
+        shortcuts.SetResourceReference(TemplateProperty, "QuickPickShortcuts");
         System.Windows.Automation.AutomationProperties.SetName(Query, title + " 搜索");
         System.Windows.Automation.AutomationProperties.SetName(Results, title + " 结果");
-        var grid = new Grid { Margin = new(18) };
+        var footer = new DockPanel { Margin = new(16, 8, 16, 10) };
+        DockPanel.SetDock(shortcuts, Dock.Right);
+        footer.Children.Add(shortcuts);
+        footer.Children.Add(status);
+        var grid = new Grid();
         grid.RowDefinitions.Add(new()
         {
             Height = GridLength.Auto
@@ -43,13 +49,22 @@ internal sealed class QuickPickWindow : Window
             Height = GridLength.Auto
         });
         Grid.SetRow(Results, 1);
-        Grid.SetRow(status, 2);
+        Grid.SetRow(footer, 2);
         grid.Children.Add(Query);
         grid.Children.Add(Results);
-        grid.Children.Add(status);
+        grid.Children.Add(footer);
         Content = grid;
         Query.TextChanged += async (_, _) => await RefreshAsync();
-        Results.MouseDoubleClick += (_, _) => Accept();
+        Results.MouseDoubleClick += (_, e) =>
+        {
+            // 首项默认选中。双击列表留白或滚动条不能执行该命令。
+            if (e.ChangedButton == MouseButton.Left && e.OriginalSource is DependencyObject source &&
+                ItemsControl.ContainerFromElement(Results, source) is ListBoxItem { IsSelected: true })
+            {
+                e.Handled = true;
+                Accept();
+            }
+        };
         PreviewKeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape)
@@ -64,8 +79,11 @@ internal sealed class QuickPickWindow : Window
             }
             else if (Query.IsKeyboardFocusWithin && e.Key is Key.Down or Key.Up)
             {
-                Results.SelectedIndex = Math.Clamp(Results.SelectedIndex + (e.Key == Key.Down ? 1 : -1), 0, Math.Max(0, Results.Items.Count - 1));
-                Results.ScrollIntoView(Results.SelectedItem);
+                if (Results.Items.Count > 0)
+                {
+                    Results.SelectedIndex = Math.Clamp(Results.SelectedIndex + (e.Key == Key.Down ? 1 : -1), 0, Results.Items.Count - 1);
+                    Results.ScrollIntoView(Results.SelectedItem);
+                }
                 e.Handled = true;
             }
         };
@@ -95,7 +113,10 @@ internal sealed class QuickPickWindow : Window
         cancellation = current;
         try
         {
+            status.ToolTip = null;
+            status.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
             status.Text = "正在查找…";
+            shortcuts.Visibility = Visibility.Collapsed;
             Results.ItemsSource = null;
             await Task.Delay(120, current.Token);
             var items = await search(Query.Text, current.Token);
@@ -105,7 +126,12 @@ internal sealed class QuickPickWindow : Window
             }
             Results.ItemsSource = items;
             Results.SelectedIndex = items.Count > 0 ? 0 : -1;
-            status.Text = items.Count == 0 ? "没有匹配项" : $"{items.Count} 项 · Enter 打开 · Esc 取消";
+            if (items.Count > 0)
+            {
+                Results.ScrollIntoView(items[0]);
+            }
+            status.Text = items.Count == 0 ? "没有匹配项" : $"{items.Count} 项";
+            shortcuts.Visibility = items.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         }
         catch (OperationCanceledException) when (current.IsCancellationRequested)
         {
@@ -114,8 +140,9 @@ internal sealed class QuickPickWindow : Window
         {
             if (!finished && !current.IsCancellationRequested)
             {
+                status.SetResourceReference(TextBlock.ForegroundProperty, "DiagnosticError");
                 status.Text = ex.Message;
-                status.ToolTip = ex.ToString();
+                status.ToolTip = new TextBlock { Text = ex.ToString(), TextWrapping = TextWrapping.Wrap, MaxWidth = 640 };
             }
         }
         finally

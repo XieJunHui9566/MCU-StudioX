@@ -76,15 +76,22 @@ internal static class SdccBuildOptions
 
         // Ninja 展开的是最终规则，覆盖自定义链接模板、全局 flags 与目标 link options。
         // 仅看 compile_commands 不能证明链接时选中了相同模型的 SDCC 运行库。
-        var result = await new ProcessRunner().RunAsync(new(tools.Tool("ninja"), ["-C", build, "-t", "commands", "firmware.ihx"],
-            build, TimeSpan.FromSeconds(30), environment, RemoveEnvironment: ToolsetEnvironment.AmbientVariables)
+        ProcessResult result;
+        try
         {
-            WriteDirectories = []
-        }, token);
+            result = await ReadCommandsAsync(build, tools, environment, token);
+        }
+        catch (Exception cause) when (cause is StudioXException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            throw new StudioXException((cause as StudioXException)?.Code ?? "SDCC_MEMORY_MODEL_COMMANDS",
+                "无法安全读取 SDCC 的 Ninja 构建规则。" + cause.Message, cause);
+        }
         await File.WriteAllTextAsync(Path.Combine(build, "studiox-sdcc-commands.txt"), result.StandardOutput + result.StandardError, token);
         if (!result.Success || result.OutputTruncated)
         {
-            throw new StudioXException("SDCC_MEMORY_MODEL_COMMANDS", "无法完整核对 Ninja 的 SDCC 编译和链接命令，请检查 studiox-sdcc-commands.txt。");
+            var reason = result.TimedOut ? "命令超时" : result.OutputTruncated ? "输出被截断" : $"退出码 {result.ExitCode}";
+            throw new StudioXException("SDCC_MEMORY_MODEL_COMMANDS",
+                $"无法完整核对 Ninja 的 SDCC 编译和链接命令（{reason}），请检查 studiox-sdcc-commands.txt。");
         }
         var compiler = tools.Tool("sdcc").Replace('\\', '/');
         var links = 0;
@@ -122,6 +129,77 @@ internal static class SdccBuildOptions
         {
             throw new StudioXException("SDCC_MEMORY_MODEL_COMMANDS", "未找到唯一的 SDCC 固件链接及对应编译命令；不接受无法核对模型的自定义构建规则。");
         }
+    }
+
+    private static async Task<ProcessResult> ReadCommandsAsync(string build, ResolvedToolset tools,
+        IReadOnlyDictionary<string, string> environment, CancellationToken token)
+    {
+        var ninja = tools.Tool("ninja");
+        var timeout = TimeSpan.FromSeconds(30);
+        if (!OperatingSystem.IsWindows())
+
+        {
+            return await new ProcessRunner().RunAsync(new(ninja, ["-C", build, "-t", "commands", "firmware.ihx"],
+                            build, timeout, environment, RemoveEnvironment: ToolsetEnvironment.AmbientVariables)
+            {
+                WriteDirectories = []
+            }, token);
+        }
+
+        // -t commands 只解析规则，不需要正式构建使用的编译器、源码、管道及输出目录。
+        using var lease = ToolUsageLease.ForExecutable(ninja);
+        using var work = new ToolWorkspace();
+        var program = await OfflineToolFiles.StageAsync(work, tools, ninja, token);
+        var rules = Directory.CreateDirectory(Path.Combine(work.DirectoryPath, "rules")).FullName;
+        var pending = new Queue<string>();
+        var staged = new HashSet<string>(HostPlatform.PathComparer);
+        pending.Enqueue("build.ninja");
+        while (pending.TryDequeue(out var relative))
+        {
+            token.ThrowIfCancellationRequested();
+            if (!staged.Add(relative))
+            {
+                continue;
+            }
+            var source = PathBoundary.Resolve(Path.GetDirectoryName(build)!, Path.GetFileName(build) + "/" + relative);
+            if (!File.Exists(source))
+            {
+                continue;
+            } // 由 Ninja 在原始规则行上诊断缺失的包含文件。
+            var target = PathBoundary.Resolve(rules, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            await using (var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read, 1,
+                FileOptions.Asynchronous | FileOptions.SequentialScan))
+            {
+                WindowsFileIdentity.RequireSingleLink(input.SafeFileHandle, source);
+                await using var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, true);
+                await input.CopyToAsync(output, token);
+            }
+            // Ninja 的 include/subninja 相对于构建根目录，也允许非 .ninja 后缀。
+            // 只追踪 CMake 输出的显式路径，不枚举其他构建产物，也不让工程变量指定宿主读取范围。
+            await foreach (var line in File.ReadLinesAsync(target, token))
+            {
+                if (!line.StartsWith("include ", StringComparison.Ordinal) &&
+                    !line.StartsWith("subninja ", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                var path = line[(line.IndexOf(' ') + 1)..].Trim();
+                var name = Regex.Replace(path, @"\$(.?)", match => match.Groups[1].Value switch
+                {
+                    "$" or " " or ":" => match.Groups[1].Value,
+                    _ => throw new StudioXException("SDCC_MEMORY_MODEL_COMMANDS",
+                        $"无法在隔离环境核对 {relative} 的动态规则路径，请使用构建目录内的相对路径：{path}")
+                }).Replace('\\', '/');
+                var start = 0;
+                while (name.AsSpan(start).StartsWith("./", StringComparison.Ordinal))
+                {
+                    start += 2;
+                }
+                pending.Enqueue(name[start..]);
+            }
+        }
+        return await WindowsOfflineTool.RunAsync(work, new(program, ["-t", "commands", "firmware.ihx"], rules, timeout), token);
     }
 
     private static SdccMemoryModel ReadModel(string[] arguments, SdccMemoryModel selected, string source)

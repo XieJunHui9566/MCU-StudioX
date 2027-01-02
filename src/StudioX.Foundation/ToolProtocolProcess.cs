@@ -73,12 +73,12 @@ public sealed class ToolProtocolProcess : IDisposable
 
     [SupportedOSPlatform("windows")]
     internal static ToolProtocolProcess Start(ToolWorkspace workspace, ProcessRequest request, string executable,
-        string directory, nint sid, WindowsToolWriteAccess? access)
+        string directory, nint sid, WindowsToolWriteAccess? access, IReadOnlyList<SecurityIdentifier>? toolAccess)
     {
         var result = new ToolProtocolProcess();
         try
         {
-            result.StartWindows(workspace, request, executable, directory, sid, access);
+            result.StartWindows(workspace, request, executable, directory, sid, access, toolAccess: toolAccess);
             return result;
         }
         catch
@@ -90,7 +90,8 @@ public sealed class ToolProtocolProcess : IDisposable
 
     [SupportedOSPlatform("windows")]
     private void StartWindows(ToolWorkspace workspace, ProcessRequest request, string executable,
-        string directory, nint sid, WindowsToolWriteAccess? access, ProcessJob? deviceJob = null)
+        string directory, nint sid, WindowsToolWriteAccess? access, ProcessJob? deviceJob = null,
+        IReadOnlyList<SecurityIdentifier>? toolAccess = null)
     {
         // 父端使用可取消的重叠 I/O，子端保持普通同步标准句柄，调试器不消费输入时也能按期限退出。
         using var stdin = Connect(PipeDirection.Out, out var input);
@@ -100,9 +101,14 @@ public sealed class ToolProtocolProcess : IDisposable
         StandardError = Own(new StreamReader(error, request.OutputEncoding ?? Encoding.UTF8));
         StandardInput = Own(new StreamWriter(input, new UTF8Encoding(false)) { AutoFlush = true });
         var environment = ToolProcessEnvironment.Create(workspace, executable, request.Environment, request.RemoveEnvironment);
-        Job = deviceJob ?? Own(new ProcessJob());
-        Child = Own(WindowsOfflineTool.Launch(sid, access, workspace.DirectoryPath, executable, request.Arguments, directory,
-            environment, Job.Handle, stdin.SafePipeHandle, stdout.SafePipeHandle, stderr.SafePipeHandle));
+        if (toolAccess != null || access is { DeviceAccess: false } && !request.IsPackageDownload)
+
+        {
+            ToolProcessEnvironment.ApplyOfflineDefaults(environment, workspace);
+        }
+        Job = deviceJob ?? Own(new ProcessJob(isolatedTool: !request.RequiresDeviceAccess));
+        Child = Own(WindowsOfflineTool.Launch(sid, access, executable, request.Arguments, directory,
+            environment, Job.Handle, stdin.SafePipeHandle, stdout.SafePipeHandle, stderr.SafePipeHandle, toolAccess));
     }
 
     [SupportedOSPlatform("windows")]

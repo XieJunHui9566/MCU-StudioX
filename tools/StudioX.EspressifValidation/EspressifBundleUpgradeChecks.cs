@@ -1,6 +1,7 @@
 namespace StudioX.EspressifValidation;
 
 using System.Security.Cryptography;
+using System.Text.Json;
 using StudioX.Engine;
 using StudioX.Packages;
 
@@ -16,8 +17,8 @@ internal static class EspressifBundleUpgradeChecks
         Directory.CreateDirectory(outputDirectory);
         var repository = new PackRepository(Path.Combine(outputDirectory, "repository"));
         var original = await repository.ImportBundledMissingAsync(previousPacks);
-        Check(original.Imported == 7 && original.Skipped == 0 && original.Failures.Count == 0,
-            "previous seven bundled packs install without alteration");
+        Check(original.Imported == 6 && original.Skipped == await RetiredEntriesAsync(previousPacks) && original.Failures.Count == 0,
+            "previous six ESP32 packs install without alteration");
         var oldPacks = await repository.ListAsync();
         var oldC3 = oldPacks.Single(pack => pack.Manifest.Id == "espressif.esp32c3");
         var existingProject = Path.Combine(outputDirectory, "existing-project");
@@ -25,26 +26,34 @@ internal static class EspressifBundleUpgradeChecks
         var originalFiles = HashFiles(existingProject);
 
         var upgrade = await repository.ImportBundledMissingAsync(currentPacks);
-        Check(upgrade.Imported == 6 && upgrade.Skipped == 1 && upgrade.Failures.Count == 0,
-            "six newer official templates import while unchanged ESP8266 is skipped");
+        var retired = await RetiredEntriesAsync(currentPacks);
+        Check(upgrade.Imported == 6 && upgrade.Skipped == retired && upgrade.Failures.Count == 0,
+            "all six newer official ESP32 packs import");
         var installed = await repository.ListAsync();
-        Check(installed.Count == 13 && oldPacks.All(old => installed.Any(current =>
+        Check(installed.Count == 12 && oldPacks.All(old => installed.Any(current =>
                 current.Manifest.Id == old.Manifest.Id && current.Manifest.Version == old.Manifest.Version && current.ContentHash == old.ContentHash)),
             "upgrade does not overwrite the same version or delete original installed evidence");
         var currentCatalog = PackCatalogPolicy.SelectCurrentVersions(installed);
-        Check(currentCatalog.Count == 7 && currentCatalog.All(pack =>
-                pack.Manifest.Version == (pack.Manifest.Id == "espressif.esp8266" ? "0.1.0" : "0.1.1")),
-            "device catalog selects official 0.1.1 templates and unchanged legacy 0.1.0");
-        Check(currentCatalog.Where(pack => pack.Manifest.Id != "espressif.esp8266").All(pack =>
+        Check(currentCatalog.Count == 6 && currentCatalog.All(pack =>
+                pack.Manifest.Version == "0.1.1" && pack.Manifest.Devices.Single().Espressif?.Framework == "esp-idf"),
+            "device catalog selects only current ESP32 templates");
+        Check(currentCatalog.All(pack =>
                 pack.Manifest.Devices.Single().Templates.All(template => template.EspressifExample is not null)),
             "every current ESP32 template declares its native official example layout");
         var repeated = await repository.ImportBundledMissingAsync(currentPacks);
-        Check(repeated.Imported == 0 && repeated.Skipped == 7 && repeated.Failures.Count == 0,
+        Check(repeated.Imported == 0 && repeated.Skipped == 6 + retired && repeated.Failures.Count == 0,
             "repeated startup skips all verified current package identities");
         Check(await ProjectService.ReadAsync(existingProject) == project && originalFiles.OrderBy(file => file.Key, StringComparer.Ordinal)
                 .SequenceEqual(HashFiles(existingProject).OrderBy(file => file.Key, StringComparer.Ordinal)),
             "existing user project retains its source, metadata and locked device evidence");
         await File.WriteAllTextAsync(Path.Combine(outputDirectory, "result.txt"), "PASS 7; isolated bundled upgrade; no user projects or global repository changed.\n");
+    }
+
+    private static async Task<int> RetiredEntriesAsync(string directory)
+    {
+        using var index = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(directory, "index.json")));
+        return index.RootElement.EnumerateArray().Count(entry =>
+            string.Equals(entry.GetProperty("id").GetString(), "espressif.esp8266", StringComparison.OrdinalIgnoreCase));
     }
 
     private static Dictionary<string, string> HashFiles(string directory) => Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)

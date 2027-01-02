@@ -26,16 +26,21 @@ public sealed class EditorSessionStore : IDisposable
 
     public async Task SaveAsync(EditorWorkspaceSnapshot snapshot, CancellationToken token = default)
     {
-        Validate(snapshot);
         await gate.WaitAsync(token).ConfigureAwait(false);
         try
         {
             // 恢复尚未成功时，临时空窗口不能被误记成用户主动关闭工程。
-            if (pendingRecoveryLease is not null && snapshot.Project is null)
+            var preserve = pendingRecoveryLease is not null && snapshot.Project is null;
+            // 先取得写入顺序，再在后台核对路径、校验正文与序列化，避免定时备份阻塞输入或旧快照晚写。
+            await Task.Run(async () =>
             {
-                return;
-            }
-            await JsonStore.WriteAsync(Path.Combine(directory, "state.json"), snapshot, token).ConfigureAwait(false);
+                Validate(snapshot, token);
+                if (!preserve)
+
+                {
+                    await JsonStore.WriteAsync(Path.Combine(directory, "state.json"), snapshot, token).ConfigureAwait(false);
+                }
+            }, token).ConfigureAwait(false);
         }
         finally
         {
@@ -79,7 +84,7 @@ public sealed class EditorSessionStore : IDisposable
                     throw new StudioXException("SESSION_SIZE", "编辑现场文件过大，原恢复记录已保留。");
                 }
                 var snapshot = await JsonStore.ReadAsync<EditorWorkspaceSnapshot>(state, token).ConfigureAwait(false);
-                Validate(snapshot);
+                Validate(snapshot, token);
                 HasPreviousSession = true;
                 if (snapshot.Project is null)
                 {
@@ -124,7 +129,7 @@ public sealed class EditorSessionStore : IDisposable
         var state = pendingRecoveryState
             ?? throw new StudioXException("SESSION_PENDING", "没有待保留的编辑现场。");
         var snapshot = await JsonStore.ReadAsync<EditorWorkspaceSnapshot>(state, token).ConfigureAwait(false);
-        Validate(snapshot);
+        Validate(snapshot, token);
         var archive = Path.Combine(root, "unavailable-projects", Guid.NewGuid().ToString("N") + ".json");
         // 先保留完整草稿，再写入无工程现场；归档不参与自动恢复，后续启动也不回退到旧工程。
         await JsonStore.WriteAsync(archive, snapshot, token).ConfigureAwait(false);
@@ -135,7 +140,7 @@ public sealed class EditorSessionStore : IDisposable
 
     public async Task<IReadOnlyList<RecoveredEditorDocument>> RestoreDocumentsAsync(EditorWorkspaceSnapshot snapshot, CancellationToken token = default)
     {
-        Validate(snapshot);
+        Validate(snapshot, token);
         if (snapshot.Project is null)
         {
             return [];
@@ -144,6 +149,7 @@ public sealed class EditorSessionStore : IDisposable
         var files = new ProjectFileService();
         foreach (var document in snapshot.Documents)
         {
+            token.ThrowIfCancellationRequested();
             var path = PathBoundary.Resolve(snapshot.Project, document.Path);
             var exists = File.Exists(path);
             SourceDocument? disk = null;
@@ -189,8 +195,9 @@ public sealed class EditorSessionStore : IDisposable
         return result;
     }
 
-    private static void Validate(EditorWorkspaceSnapshot snapshot)
+    private static void Validate(EditorWorkspaceSnapshot snapshot, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         if (snapshot.FormatVersion != 1 || snapshot.Documents.Count > 1000 ||
             snapshot.Documents.Sum(d => (long)(d.Draft?.Length ?? 0) + (d.Baseline?.Length ?? 0)) > 32L * 1024 * 1024)
         {
@@ -208,6 +215,7 @@ public sealed class EditorSessionStore : IDisposable
             }
             foreach (var document in snapshot.Documents)
             {
+                token.ThrowIfCancellationRequested();
                 _ = PathBoundary.Resolve(snapshot.Project, document.Path);
                 if (document.Draft is not null && document.Baseline is null)
                 {
@@ -216,11 +224,11 @@ public sealed class EditorSessionStore : IDisposable
                 // 恢复记录也会直接建立编辑缓冲区；不能绕过磁盘读取的排版保护。
                 if (document.Draft is not null)
                 {
-                    EditorTextSafety.Validate(document.Draft);
+                    EditorTextSafety.Validate(document.Draft, token);
                 }
                 if (document.Baseline is not null)
                 {
-                    EditorTextSafety.Validate(document.Baseline);
+                    EditorTextSafety.Validate(document.Baseline, token);
                 }
             }
         }

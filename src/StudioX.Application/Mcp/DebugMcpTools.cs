@@ -205,7 +205,10 @@ internal sealed class DebugMcpTools(McpSessionContext context) : StudioXMcpToolP
 
     [McpServerTool(Name = "debug_start_hardware")]
     [Description("经用户明确批准后使用当前工程的 OpenOCD/GDB 配置附加实机，并校验板上固件与 ELF；不编译、不下载、不烧录。")]
-    public async Task<string> DebugStartHardwareAsync(CancellationToken cancellationToken = default)
+    public async Task<string> DebugStartHardwareAsync(
+        [Description("仅当 STM32 的 ST-Link 固件需要旧版 HLA 接口时选择，仅对本次附加生效。")]
+        bool useStLinkHla = false,
+        CancellationToken cancellationToken = default)
     {
         await mcpDebugGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -215,15 +218,33 @@ internal sealed class DebugMcpTools(McpSessionContext context) : StudioXMcpToolP
             EnsureDebugCanStart();
             var configuration = await Services.Downloads.ConfigurationAsync(Project, cancellationToken).ConfigureAwait(false)
                 ?? throw new StudioXException("DEBUG_TARGET", "当前工程缺少调试配置。");
+            if (configuration.NeedsBoardBinding)
+
+            {
+                throw new StudioXException("VENDOR_BINDING", "请先在 IDE 下载设置中核对实物并绑定芯片。");
+            }
             var probe = OpenOcdDebugPlanner.ResolveProbe(configuration);
+            if (useStLinkHla && !Stm32SwdPolicy.SupportsHla(configuration))
+
+            {
+                throw new StudioXException("DEBUG_STLINK_HLA", "旧版兼容模式需要已核对的 STM32 目标与 ST-Link 探针。");
+            }
+            var driver = useStLinkHla ? " HLA" : "";
+            var serial = string.IsNullOrEmpty(configuration.Options.Serial) ? "" : $" / 序列号 {configuration.Options.Serial}";
+            var binding = configuration.BoundBoard is { } board ? $" / 绑定芯片 {board}" : "";
             await RequireApprovalAsync("debug_start_hardware",
-                $"附加 {configuration.Device.Id} / {probe.DisplayName} 实机调试，并只读校验板上固件与 ELF；不下载或烧录。",
+                $"附加 {configuration.Device.Id} / {probe.DisplayName}{driver} / {Stm32SwdPolicy.SpeedKhz(configuration)} kHz{serial}{binding} 实机调试，只读校验板上固件与 ELF，不下载或烧录。",
                 StudioXMcpPermission.HardwareConnect, cancellationToken).ConfigureAwait(false);
             await BindDebugProjectAsync(cancellationToken).ConfigureAwait(false);
             EnsureDebugCanStart();
             // 准备阶段会校验锁定工具、源码快照与 ELF，仅复制受校验产物，不接触硬件。
             var preparation = await HardwareDebugPreparer.PrepareAsync(Project, Services.Downloads, cancellationToken)
                 .ConfigureAwait(false);
+            preparation.CheckSelection(configuration);
+            preparation = preparation with
+            {
+                UseStLinkHla = useStLinkHla
+            };
             EnsureDebugCanStart();
             TrackOwnedDebugSession();
             try

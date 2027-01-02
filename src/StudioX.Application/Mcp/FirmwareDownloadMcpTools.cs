@@ -37,6 +37,10 @@ internal sealed partial class FirmwareDownloadMcpTools(McpSessionContext context
         return JsonSerializer.Serialize(new
         {
             deviceId = preview.Configuration.Device.Id,
+            boundBoard = preview.Configuration.BoundBoard,
+            partition = preview.Configuration.PartitionDescription,
+            targetCheck = project.Kind == ProjectKind.Vendor || configuration.RequiresBoardBinding
+                ? "芯片标识可能由多个型号共用，请按完整料号核对实物丝印。" : null,
             image = Path.GetRelativePath(Project, preview.SourceImage).Replace('\\', '/'),
             imageFormat = preview.Format,
             imageSha256 = preview.ApprovalSha256,
@@ -51,7 +55,9 @@ internal sealed partial class FirmwareDownloadMcpTools(McpSessionContext context
                 image.Role
             }),
             probeId = selected.ProbeId,
-            speedKhz = selected.SpeedKhz,
+            speedKhz = Stm32SwdPolicy.SpeedKhz(preview.Configuration),
+            requestedSpeedKhz = selected.SpeedKhz,
+            useStLinkHla = selected.UseStLinkHla,
             serial = selected.Serial,
             probes = configuration.OpenOcd.Probes.Select(probe => new
             {
@@ -83,6 +89,10 @@ internal sealed partial class FirmwareDownloadMcpTools(McpSessionContext context
         string? port = null,
         [Description("ESP 必须复述预检返回的 baudRate；OpenOCD 留空。")]
         int? baudRate = null,
+        [Description("预检返回 useStLinkHla 为 true 时必须传 true，使用工程明确保存的旧版 ST-Link 驱动。")]
+        bool useStLinkHla = false,
+        [Description("若预检返回 boundBoard，必须复述这个短指纹。绑定只能在 IDE 下载设置中完成。")]
+        string? boundBoard = null,
         CancellationToken cancellationToken = default)
     {
         var project = await RequireWorkspaceProjectAsync(cancellationToken).ConfigureAwait(false);
@@ -100,8 +110,25 @@ internal sealed partial class FirmwareDownloadMcpTools(McpSessionContext context
         }
         var configuration = await Services.Downloads.ConfigurationAsync(Project, cancellationToken).ConfigureAwait(false)
             ?? throw new StudioXException("DOWNLOAD_UNSUPPORTED", OpenOcdService.UnavailableMessage(project));
-        var selected = new DownloadOptions(probeId, speedKhz, serial);
+        if (configuration.NeedsBoardBinding || configuration.BoundBoard != boundBoard)
+
+        {
+            throw new StudioXException("DOWNLOAD_APPROVAL_CHANGED", "绑定芯片与预检不符，请在 IDE 下载设置中核对绑定并重新读取下载计划。");
+        }
+        var selected = configuration.Options with
+        {
+            ProbeId = probeId,
+            SpeedKhz = speedKhz,
+            Serial = serial,
+            UseStLinkHla = useStLinkHla
+        };
         var preview = await Services.Downloads.PreviewAsync(Project, selected, cancellationToken).ConfigureAwait(false);
+        if (speedKhz != Stm32SwdPolicy.SpeedKhz(preview.Configuration) ||
+            useStLinkHla != (probeId == "stlink" && configuration.Options.UseStLinkHla))
+
+        {
+            throw new StudioXException("DOWNLOAD_APPROVAL_CHANGED", "接口速度或 ST-Link 驱动与当前配置不符，请重新读取下载计划。");
+        }
         if (!string.Equals(preview.Configuration.Device.Id, deviceId, StringComparison.Ordinal) ||
             !string.Equals(preview.ApprovalSha256, imageSha256, StringComparison.OrdinalIgnoreCase))
         {
@@ -114,7 +141,11 @@ internal sealed partial class FirmwareDownloadMcpTools(McpSessionContext context
             : $"固件：{Path.GetRelativePath(Project, preview.SourceImage)} · {preview.ImageBytes} 字节 · SHA-256 {preview.Sha256}";
         await RequireApprovalAsync("firmware_download",
             $"写入 {deviceId}：\n{imageDetails}\n布局 SHA-256 {preview.ApprovalSha256}\n烧录器 {probe.DisplayName}"
-                + $" / {selected.SpeedKhz} kHz" + (string.IsNullOrEmpty(serial) ? "" : $" / 序列号 {serial}")
+                + (selected.UseStLinkHla ? " HLA" : "") + $" / {Stm32SwdPolicy.SpeedKhz(preview.Configuration)} kHz" + (string.IsNullOrEmpty(serial) ? "" : $" / 序列号 {serial}")
+                + (configuration.BoundBoard is { } board ? $" / 绑定芯片 {board}" : "")
+                + (preview.Configuration.PartitionDescription is { } range ? "\n" + range : "")
+                + (project.Kind == ProjectKind.Vendor || configuration.RequiresBoardBinding
+                    ? "。芯片标识可能由多个型号共用，请先按完整料号核对实物丝印" : "")
                 + "。将核对目标、按映像范围擦写、校验并复位运行；不执行整片擦除或选项字节修改。",
             StudioXMcpPermission.FirmwareDownload, cancellationToken).ConfigureAwait(false);
         Context.Debug.EnsureCanStart();
@@ -133,7 +164,18 @@ internal sealed partial class FirmwareDownloadMcpTools(McpSessionContext context
     }
 
     private static DownloadOptions SelectDownloadOptions(DownloadConfiguration configuration,
-        string? probeId, int? speedKhz, string? serial) =>
-        new(probeId ?? configuration.Options.ProbeId, speedKhz ?? configuration.Options.SpeedKhz,
-            serial ?? configuration.Options.Serial);
+        string? probeId, int? speedKhz, string? serial)
+    {
+        var saved = configuration.Options;
+        if (probeId is not null && probeId != saved.ProbeId)
+        {
+            var probe = configuration.OpenOcd.Probes.FirstOrDefault(p => p.Id == probeId);
+            return new(probeId, speedKhz ?? probe?.DefaultSpeedKhz ?? saved.SpeedKhz, serial);
+        }
+        return saved with
+        {
+            SpeedKhz = speedKhz ?? saved.SpeedKhz,
+            Serial = serial ?? saved.Serial
+        };
+    }
 }

@@ -46,6 +46,11 @@ if (args is ["--cmake", var cmakeEvidence, var cmakeRuntime, var cmakePack])
     await CMakeChecks.RunAsync(Path.GetFullPath(cmakeEvidence), Path.GetFullPath(cmakeRuntime), Path.GetFullPath(cmakePack));
     return;
 }
+if (OperatingSystem.IsWindows() && args is ["--sandbox", var sandboxEvidence, var sandboxRuntime, var sandboxPack])
+{
+    await SandboxChecks.RunAsync(Path.GetFullPath(sandboxEvidence), Path.GetFullPath(sandboxRuntime), Path.GetFullPath(sandboxPack));
+    return;
+}
 
 if (args is ["--build-lcd", var lcdBuildEvidence, var lcdBuildRuntime, var lcdBuildProject])
 {

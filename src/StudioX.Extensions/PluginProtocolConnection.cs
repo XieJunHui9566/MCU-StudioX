@@ -26,6 +26,16 @@ public sealed class PluginProtocolConnection : IAsyncDisposable
     private Exception? terminationError;
     private int disposed;
 
+    /// <summary>直接从尚未读取的 UTF-8 管道接收消息，输入流由调用方持有。</summary>
+    public PluginProtocolConnection(
+        Stream input,
+        TextWriter output,
+        Func<string, JsonElement, CancellationToken, Task<JsonElement>> onRequest,
+        Func<string, JsonElement, CancellationToken, Task> onEvent)
+        : this(new PluginPipeReader(input), output, onRequest, onEvent)
+    {
+    }
+
     /// <summary>构建后立即读取；所有输出由同一信号量串行写入。</summary>
     public PluginProtocolConnection(
         TextReader input,

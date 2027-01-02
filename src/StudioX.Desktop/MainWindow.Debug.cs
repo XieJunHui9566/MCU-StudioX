@@ -3,6 +3,7 @@ namespace StudioX.Desktop;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Threading;
 using ICSharpCode.AvalonEdit.Document;
@@ -29,6 +30,7 @@ public partial class MainWindow
         debugMargin.ToggleRequested += line => _ = ToggleBreakpointAsync(line);
         debugMargin.SettingsRequested += line => EditCurrentBreakpoint(line);
         debugMargin.RunToCursorRequested += line => RunToCursor(line);
+        SourceEditor.TextArea.Caret.PositionChanged += (_, _) => UpdateCurrentBreakpointCommand();
         services.Debugger.Changed += QueueDebugUpdate;
         services.Debugger.Output += message => _ = Dispatcher.BeginInvoke(() =>
         {
@@ -128,11 +130,11 @@ public partial class MainWindow
                     SourceEditor.TextArea.Caret.Position = p;
                 }
             };
-            menu.Opened += (_, _) =>
-            {
-                toggle.IsEnabled = enable.IsEnabled = settings.IsEnabled = CanEditBreakpoints;
-                runTo.IsEnabled = CanEditBreakpoints && services.Debugger.State == DebugState.Stopped;
-            };
+            // 菜单打开期间也可能收到运行、暂停或断开通知。
+            toggle.SetBinding(IsEnabledProperty, new Binding(nameof(IsEnabled)) { Source = DebugSourceBreakpointMenu });
+            enable.SetBinding(IsEnabledProperty, new Binding(nameof(IsEnabled)) { Source = DebugSourceEnableMenu });
+            settings.SetBinding(IsEnabledProperty, new Binding(nameof(IsEnabled)) { Source = DebugSourceSettingsMenu });
+            runTo.SetBinding(IsEnabledProperty, new Binding(nameof(IsEnabled)) { Source = DebugRunToMenu });
         }
         breakpointSaveTimer.Tick += async (_, _) =>
         {
@@ -236,19 +238,23 @@ public partial class MainWindow
         {
             DebugTools.Refresh(debug.Snapshot, debug.Breakpoints, debug.Watches, state, debug.IsHardware);
         }
-        UpdateDebugControls();
         UpdateBreakpointAnchors();
+        UpdateDebugControls();
         RefreshDebugMarkers();
         if (activeEditor is not null)
         {
             SourceEditor.IsReadOnly = activeEditor.Source.IsReadOnly || debug.IsActive;
         }
     }
-    private string? CubeMxDebugUnavailable => currentProjectManifest is { Kind: ProjectKind.CubeMx } project
+    private string? HardwareDebugUnavailable => downloadConfiguration?.NeedsBoardBinding == true ? BoardBindingHint
+        : currentProjectManifest is { Kind: ProjectKind.CubeMx or ProjectKind.Vendor } project
         ? downloadConfiguration is { } configuration
             ? OpenOcdDebugPlanner.Stm32ProbeUnavailableMessage(configuration.Options)
             : OpenOcdService.UnavailableMessage(project)
         : null;
+
+    private bool SourceDebugUnsupported => currentProjectManifest is not null && (!ProjectCapabilities.For(currentProjectManifest).Debug ||
+        downloadConfiguration is { NeedsBoardBinding: false } config && DebugTargetProfile.Find(config.Device) is null);
 
     private void UpdateDebugControls()
     {
@@ -258,9 +264,8 @@ public partial class MainWindow
         }
         var debug = services.Debugger;
         var idle = !projectActionsBusy;
-        var cubeMxUnavailable = debug.IsActive ? null : CubeMxDebugUnavailable;
-        var sourceDebugUnsupported = currentProjectManifest is not null && (!ProjectCapabilities.For(currentProjectManifest).Debug ||
-            downloadConfiguration is { } config && DebugTargetProfile.Find(config.Device) is null);
+        var hardwareUnavailable = debug.IsActive ? null : HardwareDebugUnavailable;
+        var sourceDebugUnsupported = SourceDebugUnsupported;
         var mon51Unsupported = IsStcSdccProject && sourceDebugUnsupported;
         var addressDebug = IsStcSdccProject || debug.MonitorSession is not null;
         DebugTopMenu.Visibility = DebugStartButton.Visibility = sourceDebugUnsupported && !mon51Unsupported && !debug.IsActive ? Visibility.Collapsed : Visibility.Visible;
@@ -270,7 +275,7 @@ public partial class MainWindow
         }
         var stopped = debug.State == DebugState.Stopped && idle;
         DebugStartButton.IsEnabled = DebugStartMenu.IsEnabled = idle &&
-            (debug.IsActive || cubeMxUnavailable is null && !sourceDebugUnsupported && (debug.State == DebugState.Faulted ||
+            (debug.IsActive || hardwareUnavailable is null && !sourceDebugUnsupported && (debug.State == DebugState.Faulted ||
              (projectDirectory is not null && (supportsDownload || IsStcSdccProject || IsPicProject))));
         ShowDebugMenu.IsEnabled = debug.IsActive;
         ShowFreeRtosMenu.IsEnabled = debug.IsActive && !addressDebug;
@@ -281,17 +286,14 @@ public partial class MainWindow
         DebugPauseButton.IsEnabled = DebugPauseMenu.IsEnabled = debug.State == DebugState.Running && (idle || addressDebug);
         DebugResetButton.IsEnabled = DebugRefreshButton.IsEnabled = stopped;
         DebugStopButton.IsEnabled = IsPicProject && debug.State == DebugState.Starting || idle && (debug.IsActive || debug.State == DebugState.Faulted);
-        DebugSourceBreakpointMenu.IsEnabled = DebugSourceEnableMenu.IsEnabled = DebugSourceSettingsMenu.IsEnabled = idle && !sourceDebugUnsupported;
-        if (debugMargin is not null)
-        {
-            debugMargin.CanEdit = idle && CanEditBreakpoints;
-            debugMargin.CanRunToCursor = idle && CanEditBreakpoints && debug.State == DebugState.Stopped;
-        }
-        DebugRunToMenu.IsEnabled = stopped && (!addressDebug || debug.MonitorSession is { HasSymbols: true });
-        foreach (var item in new[] { ShowFreeRtosMenu, DebugPlotMenu, DebugPeripheralMenu })
+        UpdateBreakpointCommands();
+        foreach (var item in new[] { ShowFreeRtosMenu, DebugPeripheralMenu })
         {
             item.Visibility = addressDebug || IsPicProject ? Visibility.Collapsed : Visibility.Visible;
         }
+        // 侧栏和“更多”不在调试菜单内，需要同步上级菜单和绘图项的可见性。
+        DebugPlotMenu.Visibility = OpenOcdPlotRailButton.Visibility = MoreOpenOcdPlotMenu.Visibility =
+            addressDebug || IsPicProject ? Visibility.Collapsed : DebugTopMenu.Visibility;
         DebugOverButton.Visibility = DebugOutButton.Visibility = DebugOverMenu.Visibility = DebugOutMenu.Visibility = Visibility.Visible;
         var sourceSteps = debug.MonitorSession is { HasSymbols: true, SourceStepping: true };
         DebugIntoLabel.Text = addressDebug && !sourceSteps ? "指令单步" : "进入";
@@ -304,15 +306,20 @@ public partial class MainWindow
         DebugStartMenu.Header = teaching ? "启动 / 结束示教平台调试（需运行示教平台）" : "启动 / 结束调试";
         DebugStartButton.ToolTip = DebugStartMenu.ToolTip = teaching ? "需要在本电脑运行单片机示教平台；调试 STC89C52RC 软件模型，不连接实物串口 (Ctrl+F5)"
             : mon51Unsupported ? Mon51UnavailableMessage
-            : cubeMxUnavailable is not null ? cubeMxUnavailable
-            : !debug.IsActive && currentProjectManifest?.Kind == ProjectKind.CubeMx ? "保存并编译，使用 GDB 检查源码符号，再连接探针并校验板上固件。调试不会自动下载 (Ctrl+F5)"
+            : hardwareUnavailable is not null ? hardwareUnavailable
+            : !debug.IsActive && currentProjectManifest?.Kind is ProjectKind.CubeMx or ProjectKind.Vendor ? "保存并编译，使用 GDB 检查源码符号，再连接探针并校验板上固件。调试不会自动下载 (Ctrl+F5)"
             : addressDebug ? "使用下载串口和波特率，先握手；成功后编译并更新用户程序，失败则制作仿真监控；再次点击结束调试" : "启动 / 结束调试";
         ToolTipService.SetShowOnDisabled(DebugStartButton, true);
         ToolTipService.SetShowOnDisabled(DebugStartMenu, true);
         var available = projectDirectory is not null && idle && !debug.IsActive;
-        OpenCubeMxButton.IsEnabled = available && currentProjectManifest?.Kind == ProjectKind.CubeMx;
+        OpenConfigurationButton.IsEnabled = available && OpenConfigurationButton.Visibility == Visibility.Visible;
+        GitGraph.SnapshotsButton.IsEnabled = GitSnapshotsMenu.IsEnabled = idle && graphicalRoot != null;
+        GitSnapshotsHost.IsEnabled = idle;
         BuildButton.IsEnabled = BuildMenu.IsEnabled = available && ProjectCapabilities.For(currentProjectManifest).Build;
-        DownloadButton.IsEnabled = DownloadMenu.IsEnabled = available && supportsDownload;
+        VerilogSynthesisButton.IsEnabled = VerilogSynthesisMenu.IsEnabled = available && currentProjectManifest?.Logic is not null;
+        // 工程状态与调试状态都会刷新这里。未绑定时仍允许进入设置，不能启动下载。
+        DownloadButton.IsEnabled = DownloadMenu.IsEnabled = available && supportsDownload && downloadConfiguration?.NeedsBoardBinding != true &&
+            (!IsMicroPythonProject || !MicroPythonPanel.IsBusy);
         DownloadProbePicker.IsEnabled = DownloadSettingsButton.IsEnabled = DownloadSettingsMenu.IsEnabled = available && supportsDownload;
         UpdateBuildSettingsControls();
         UpdateEspressifModuleControls();
@@ -322,10 +329,7 @@ public partial class MainWindow
         RegistersTab.Visibility = Visibility.Visible;
         DebugTab.Visibility = Visibility.Visible;
         DebugToolbar.Visibility = Visibility.Visible;
-        if (ProjectPanel.Visibility != Visibility.Visible)
-        {
-            ToggleProject_Click(this, new RoutedEventArgs());
-        }
+        ShowLeftPanel(search: false);
         LeftToolTabs.SelectedItem = RegistersTab;
         ShowBottom(2, Math.Clamp(ActualHeight * .31, 220, 300));
     }
@@ -385,10 +389,15 @@ public partial class MainWindow
             throw new StudioXException("DEBUG_PROJECT", "请先打开支持调试的工程并选择烧录器。目录内 STM32 使用 ST-Link 或 DAP，AG32 使用 DAP-Link 或 J-Link（V9 及以上），CH32V203 / V307 与 CH592 / CH595 使用 WCH-Link，RP2350 使用 DAP 和包含调试配置的器件包。");
         }
         var configuration = await services.Downloads.ConfigurationAsync(RequireProject(), token)
-            ?? throw new StudioXException("DEBUG_TARGET", currentProjectManifest is { Kind: ProjectKind.CubeMx } cube
-                ? OpenOcdService.UnavailableMessage(cube) : "当前工程缺少调试配置。");
-        var selectedProbe = OpenOcdDebugPlanner.ResolveProbe(configuration);
+            ?? throw new StudioXException("DEBUG_TARGET", currentProjectManifest is { Kind: ProjectKind.CubeMx or ProjectKind.Vendor } imported
+                ? OpenOcdService.UnavailableMessage(imported) : "当前工程缺少调试配置。");
         ApplyDownloadConfiguration(configuration);
+        if (configuration.NeedsBoardBinding)
+        {
+            Status.Text = BoardBindingHint;
+            return;
+        }
+        var selectedProbe = OpenOcdDebugPlanner.ResolveProbe(configuration);
         await SaveAllSourcesAsync(RequireProject(), token);
         await PersistBreakpointLinesAsync();
         var build = await BuildWithSummaryAsync(RequireProject(), token);
@@ -397,20 +406,34 @@ public partial class MainWindow
             Status.Text = "编译失败，未连接调试目标。";
             return;
         }
+        if (!await EnsureVendorDriverAsync(configuration, token))
+        {
+            return;
+        }
         Status.Text = "准备实机调试：核对源码、ELF 与内置工具…";
         var project = RequireProject();
         var allowHla = OpenOcdDebugPlanner.SupportsStLinkHla(configuration);
         var target = configuration.Device.Id + " · " + selectedProbe.DisplayName;
-        if (allowHla)
+        if (configuration.BoundBoard is { } board)
+
+        {
+            target += " · 绑定芯片 " + board;
+        }
+        else if (currentProjectManifest?.Kind == ProjectKind.Vendor)
+
+        {
+            target += " · 连接前请核对完整丝印，芯片标识可能由多个型号共用";
+        }
+        if (Stm32SwdPolicy.Applies(configuration))
         {
             target += $" · SWD {OpenOcdDebugPlanner.DebugSpeedKhz(configuration)} kHz";
         }
         var dialog = new DebugConnectionWindow(services.DebugLaunch, target,
-            selectedProbe.Id == "stlink" && !OpenOcdDebugPlanner.ResolveTarget(configuration).IsWch,
+            Stm32SwdPolicy.SupportsReset(configuration),
             async (reset, hla, cancel) =>
             {
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, cancel);
-                await services.DebugLaunch.StartAsync(project, reset, linked.Token, useStLinkHla: hla);
+                await services.DebugLaunch.StartAsync(project, reset, linked.Token, useStLinkHla: hla, expected: configuration);
             }, allowStLinkHla: allowHla)
         {
             Owner = this
@@ -454,8 +477,15 @@ public partial class MainWindow
     private void DebugReset_Click(object sender, RoutedEventArgs e) => RunDebugAction(DebugAction.Reset);
     private void RunDebugAction(DebugAction action)
     {
+        // 调试器通知由调度器异步刷新，输入可能先于工具栏的禁用状态到达。
+        var debug = services.Debugger;
+        if (projectActionsBusy || debug.State != (action == DebugAction.Pause ? DebugState.Running : DebugState.Stopped) ||
+            action == DebugAction.StepOut && debug.Snapshot.Frames.Length < 2)
+        {
+            return;
+        }
         CancelFreeRtosRead();
-        _ = RunAsync(token => services.Debugger.ExecuteAsync(action, token));
+        _ = RunAsync(token => debug.ExecuteAsync(action, token));
     }
     private async void DebugRefresh_Click(object sender, RoutedEventArgs e) => await RunAsync(token => services.Debugger.RefreshAsync(token: token));
     private void DebugBreakpoint_Click(object sender, RoutedEventArgs e) => _ = ToggleBreakpointAsync(SourceEditor.TextArea.Caret.Line);
@@ -544,9 +574,31 @@ public partial class MainWindow
             await RunAsync(token => services.Debugger.ChangeBreakpointAsync(point.Id, !point.Enabled, token));
         }
     }
-    private bool CanEditBreakpoints => (services.Debugger.MonitorSession is null || services.Debugger.MonitorSession.HasSymbols) && ProjectCapabilities.For(currentProjectManifest).Debug && projectDirectory is not null && activeDocument is not null && IsActiveSourceTab &&
+    private bool CanEditBreakpoints => !projectActionsBusy && projectDirectory is not null && currentProjectManifest is not null && !SourceDebugUnsupported &&
+        services.Debugger.MonitorSession is not { HasSymbols: false } && activeDocument is not null && IsActiveSourceTab &&
         !Path.IsPathRooted(activeDocument.RelativePath) && CodeLanguage.ForFile(activeDocument.RelativePath) is "C" or "C++" &&
-        services.Debugger.State is DebugState.Disconnected or DebugState.Stopped or DebugState.Faulted;
+        (services.Debugger.State == DebugState.Stopped || !services.Debugger.IsActive);
+
+    private void UpdateBreakpointCommands()
+    {
+        var editable = CanEditBreakpoints;
+        var runTo = editable && services.Debugger.State == DebugState.Stopped;
+        DebugSourceBreakpointMenu.IsEnabled = DebugSourceSettingsMenu.IsEnabled = editable;
+        DebugRunToMenu.IsEnabled = runTo;
+        UpdateCurrentBreakpointCommand();
+        if (debugMargin is not null)
+        {
+            debugMargin.CanEdit = editable;
+            debugMargin.CanRunToCursor = runTo;
+        }
+    }
+
+    private void UpdateCurrentBreakpointCommand()
+    {
+        DebugSourceEnableMenu.IsEnabled = DebugSourceBreakpointMenu.IsEnabled && activeDocument is { } source &&
+            BreakpointAtViewLine(source.RelativePath, SourceEditor.TextArea.Caret.Line) is not null;
+    }
+
     private async Task NavigateSelectedDebugFrameAsync()
     {
         var snapshot = services.Debugger.Snapshot;
@@ -692,58 +744,42 @@ public partial class MainWindow
 
     private bool HandleDebugKey(KeyEventArgs e, ModifierKeys mods)
     {
-        if (e.Key == Key.F9 && mods == ModifierKeys.None)
+        var active = services.Debugger.IsActive;
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        var item = (key, mods) switch
         {
-            DebugBreakpoint_Click(this, e);
+            (Key.F9, ModifierKeys.None) => DebugSourceBreakpointMenu,
+            (Key.F9, ModifierKeys.Shift) => DebugSourceSettingsMenu,
+            (Key.F9, ModifierKeys.Control) => DebugSourceEnableMenu,
+            (Key.F5, ModifierKeys.Control) => DebugStartMenu,
+            (Key.F5, ModifierKeys.None) when active => DebugContinueMenu,
+            (Key.F10, ModifierKeys.None) when active => DebugOverMenu,
+            (Key.F10, ModifierKeys.Control) when active => DebugRunToMenu,
+            (Key.F11, ModifierKeys.None) when active => DebugIntoMenu,
+            (Key.F11, ModifierKeys.Control) when active => DebugOutMenu,
+            _ => null
+        };
+        if (item is null)
+        {
+            return false;
         }
-        else if (e.Key == Key.F9 && mods == ModifierKeys.Shift)
+        // 禁用时仍消费会话快捷键，避免运行中的 F5 落入工程树刷新等其它命令。
+        e.Handled = true;
+        if (item.IsEnabled)
         {
-            DebugBreakpointSettings_Click(this, e);
+            item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, item));
         }
-        else if (e.Key == Key.F9 && mods == ModifierKeys.Control)
+        else if (item == DebugStartMenu)
         {
-            DebugEnableBreakpoint_Click(this, e);
-        }
-        else if (e.Key == Key.F5 && mods == ModifierKeys.Control)
-        {
-            if (DebugStartMenu.IsEnabled)
-            {
-                DebugStart_Click(this, e);
-            }
-            else if (IsStcSdccProject && !ProjectCapabilities.For(currentProjectManifest).Debug)
+            if (IsStcSdccProject && !ProjectCapabilities.For(currentProjectManifest).Debug)
             {
                 Status.Text = Mon51UnavailableMessage;
             }
-            else if (!projectActionsBusy && CubeMxDebugUnavailable is { } reason)
+            else if (!projectActionsBusy && HardwareDebugUnavailable is { } reason)
             {
                 Status.Text = reason;
             }
         }
-        else if (services.Debugger.IsActive && e.Key == Key.F5 && mods == ModifierKeys.None)
-        {
-            DebugContinue_Click(this, e);
-        }
-        else if (services.Debugger.IsActive && e.Key == Key.F10 && mods == ModifierKeys.None)
-        {
-            DebugOver_Click(this, e);
-        }
-        else if (services.Debugger.IsActive && e.Key == Key.F10 && mods == ModifierKeys.Control)
-        {
-            DebugRunToCursor_Click(this, e);
-        }
-        else if (services.Debugger.IsActive && e.Key == Key.F11 && mods == ModifierKeys.None)
-        {
-            DebugInto_Click(this, e);
-        }
-        else if (services.Debugger.IsActive && e.Key == Key.F11 && mods == ModifierKeys.Control)
-        {
-            DebugOut_Click(this, e);
-        }
-        else
-        {
-            return false;
-        }
-        e.Handled = true;
         return true;
     }
 }

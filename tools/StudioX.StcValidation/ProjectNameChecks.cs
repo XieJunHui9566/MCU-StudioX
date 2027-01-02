@@ -37,7 +37,7 @@ internal static class ProjectNameChecks
             throw new IOException("验收目录必须尚不存在。");
         }
         var name = "中文工程_" + backend;
-        var root = Path.Combine(output, backend is "esp-idf" or "esp8266" ? "中文父目录" : "中文父目录 with spaces", name);
+        var root = Path.Combine(output, backend is "esp-idf" or "esp-idf-c3" ? "中文父目录" : "中文父目录 with spaces", name);
         var installed = await new PackRepository(packs).ListCatalogAsync();
         ProjectManifest project;
         if (backend.StartsWith("arduino", StringComparison.Ordinal))
@@ -55,11 +55,12 @@ internal static class ProjectNameChecks
                 "mx251" => "stc.ai8051u-mx251",
                 "mx251-stc32" => "stc.stc32g-mx251",
                 "esp-idf" => "espressif.esp32-wroom-32",
-                "esp8266" => "espressif.esp8266",
+                "esp-idf-c3" => "espressif.esp32c3",
                 "pico" => "raspberrypi.rp2350",
                 _ => throw new InvalidOperationException("未知验收后端：" + backend)
             };
-            var selected = installed.Last(item => item.Manifest.Id == id && (backend != "esp-idf" || item.Manifest.Devices[0].ToolsetVersion == "5.5.4"));
+            var selected = installed.Last(item => item.Manifest.Id == id &&
+                (backend is not ("esp-idf" or "esp-idf-c3") || item.Manifest.Devices[0].ToolsetVersion == "5.5.4"));
             var part = selected.Manifest.Devices.First();
             project = backend == "zephyr"
                 ? await new ZephyrProjectService().CreateFromPackAsync(selected, part.Id, name, root)

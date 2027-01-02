@@ -40,7 +40,7 @@ public partial class Ag32PinPlanningView
         {
             loading = false;
         }
-        MarkChanged();
+        MarkChanged(clocks: true);
     }
 
     private void RefreshClockPresentation()
@@ -69,7 +69,6 @@ public partial class Ag32PinPlanningView
         }
         ClockGuidanceText.SetResourceReference(TextBlock.ForegroundProperty, clockError is null ? "DiagnosticWarning" : "DiagnosticError");
         UpdateRecommendation();
-        SetBusy(busy);
     }
 
     private void UpdateTimingPresentation()

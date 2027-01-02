@@ -103,6 +103,61 @@ public partial class MainWindow
         await view.PendingArtworkPreview;
         Check(Control<Image>("AppearanceArtworkPreview").Source is not null && currentTheme.Id == originalId &&
             !Directory.Exists(Path.Combine(services.DataDirectory, "theme-artwork")), "氛围环境在面板内实际解码预览且不发布用户主题资源或偏好");
+        await Layout();
+        Render(this, Path.Combine(directory, "appearance-workbench.png"));
+        var originalTypography = typographySettings;
+        var originalWidth = ProjectColumn.Width;
+        Width = 1000;
+        Height = 690;
+        ProjectColumn.Width = new GridLength(550);
+        ApplyTypography(originalTypography with
+        {
+            FontSize = 24
+        });
+        await Layout();
+        var parent = VisualTreeHelper.GetParent(view);
+        while (parent is not null and not ScrollViewer)
+        {
+            parent = VisualTreeHelper.GetParent(parent);
+        }
+        var page = (ScrollViewer?)parent ?? throw new InvalidOperationException("外观页面缺少纵向滚动区域。");
+        async Task Reachable(FrameworkElement field)
+        {
+            field.BringIntoView();
+            await Dispatcher.InvokeAsync(() =>
+            {
+            }, DispatcherPriority.ContextIdle);
+            UpdateLayout();
+            var bounds = field.TransformToAncestor(page).TransformBounds(new Rect(field.RenderSize));
+            Check(field.IsVisible && field.IsEnabled && field.IsHitTestVisible && bounds.Width >= 60 && bounds.Height > 0 &&
+                bounds.Left >= -1 && bounds.Top >= -1 && bounds.Right <= page.ViewportWidth + 1 &&
+                bounds.Bottom <= page.ViewportHeight + 1, $"窄窗大字号下 {field.Name} 可达，位置 {bounds}");
+        }
+        await Reachable(themePicker);
+        await Reachable(Control<CheckBox>("AppearanceIllustration"));
+        await Reachable(Control<Slider>("AppearanceIllustrationOpacity"));
+        await Reachable(Control<ComboBox>("AppearanceUiFont"));
+        Render(this, Path.Combine(directory, "appearance-fields-24.png"));
+        await Reachable(Control<Slider>("AppearanceUiSize"));
+        await Reachable(Control<ComboBox>("AppearanceCodeFont"));
+        await Reachable(Control<Slider>("AppearanceCodeSize"));
+        await Reachable(Control<CheckBox>("AppearanceBold"));
+        await Reachable(Control<CheckBox>("AppearanceItalic"));
+        await Reachable(Control<Button>("AppearanceApply"));
+        await Reachable(Control<Button>("AppearanceReset"));
+        await Reachable(Control<Button>("AppearanceReload"));
+        Render(this, Path.Combine(directory, "appearance-actions-24.png"));
+        Control<Button>("AppearanceReset").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(((ThemeDefinition)themePicker.SelectedItem).Id == ThemeService.Dark.Id, "恢复默认只改变预览");
+        Control<Button>("AppearanceReload").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(((ThemeDefinition)themePicker.SelectedItem).Id == originalId && Control<Slider>("AppearanceCodeSize").Value == editorSettings.FontSize,
+            "还原更改恢复当前配色和代码字号");
+        page.ScrollToTop();
+        Width = 1460;
+        Height = 1040;
+        ProjectColumn.Width = originalWidth;
+        ApplyTypography(originalTypography);
+        await Layout();
         var atmosphere = themePicker.Items.Cast<ThemeDefinition>().Single(theme => theme.Id == "studiox.appearance.hina-night");
         try
         {

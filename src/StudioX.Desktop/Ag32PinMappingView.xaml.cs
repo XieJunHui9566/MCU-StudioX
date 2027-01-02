@@ -7,10 +7,32 @@ using System.Windows.Controls;
 public partial class Ag32PinMappingView : UserControl
 {
     private bool? plannerVisible;
+    private bool plannerBusy;
+    internal event Action<Ag32PinPlanningView>? PlannerCreated;
+    internal Ag32PinPlanningView? ExistingPlanner => PlannerHost.Child as Ag32PinPlanningView;
+
+    // 非 AG32 工程以及仅查看工程详情时不创建整套外设表单。切换标签复用同一份草稿。
+    internal Ag32PinPlanningView Planner
+    {
+        get
+        {
+            if (ExistingPlanner is { } existing)
+            {
+                return existing;
+            }
+            var view = new Ag32PinPlanningView { Visibility = Visibility.Collapsed };
+            PlannerHost.Child = view;
+            view.SetBusy(plannerBusy);
+            PlannerCreated?.Invoke(view);
+            UpdateToolsLayout();
+            return view;
+        }
+    }
+
     public Ag32PinMappingView()
     {
         InitializeComponent();
-        Planner.ProjectToolsButton.Click += (_, _) => ToolsPanel.IsExpanded = !ToolsPanel.IsExpanded;
+        PlannerCreated += view => view.ProjectToolsButton.Click += (_, _) => ToolsPanel.IsExpanded = !ToolsPanel.IsExpanded;
         ToolsPanel.Expanded += (_, _) => UpdateToolsLayout();
         ToolsPanel.Collapsed += (_, _) => UpdateToolsLayout();
         SizeChanged += (_, _) => UpdateToolsLayout();
@@ -22,7 +44,10 @@ public partial class Ag32PinMappingView : UserControl
         Grid.SetRow(ToolsPanel, hasPlanner ? 2 : 1);
         ToolsPanel.Visibility = hasPlanner && !ToolsPanel.IsExpanded ? Visibility.Collapsed : Visibility.Visible;
         ToolsScroll.MaxHeight = hasPlanner ? Math.Min(205, ActualHeight * 0.35) : double.PositiveInfinity;
-        Planner.ProjectToolsButton.Content = ToolsPanel.IsExpanded ? "收起状态" : "构建状态";
+        if (ExistingPlanner is { } view)
+        {
+            view.ProjectToolsButton.Content = ToolsPanel.IsExpanded ? "收起状态" : "构建状态";
+        }
     }
 
     public event EventHandler? EnableRequested;
@@ -53,9 +78,9 @@ public partial class Ag32PinMappingView : UserControl
         WorkflowButton.Visibility = customLogic ? Visibility.Visible : Visibility.Collapsed;
         WorkflowButton.IsEnabled = !busy;
         LicenseButton.IsEnabled = !busy;
-        Planner.Visibility = (enabled || customLogic) && !missingSource ? Visibility.Visible : Visibility.Collapsed;
-        var visible = Planner.Visibility == Visibility.Visible;
-        ImportConfigurationButton.Visibility = ExportConfigurationButton.Visibility = Planner.Visibility;
+        var visible = (enabled || customLogic) && !missingSource;
+        ImportConfigurationButton.Visibility = ExportConfigurationButton.Visibility = PlannerHost.Visibility =
+            visible ? Visibility.Visible : Visibility.Collapsed;
         ImportConfigurationButton.IsEnabled = ExportConfigurationButton.IsEnabled = visible && !busy;
         if (plannerVisible != visible)
         {
@@ -63,7 +88,8 @@ public partial class Ag32PinMappingView : UserControl
             ToolsPanel.IsExpanded = !visible;
             UpdateToolsLayout();
         }
-        Planner.SetBusy(busy);
+        plannerBusy = busy;
+        ExistingPlanner?.SetBusy(busy);
     }
 
     private void Enable_Click(object sender, RoutedEventArgs e) => EnableRequested?.Invoke(this, EventArgs.Empty);

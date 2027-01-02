@@ -15,6 +15,7 @@ public partial class Ag32InterconnectView : UserControl
     private readonly Stack<Ag32InterconnectLink[]> undo = new();
     private readonly Stack<Ag32InterconnectLink[]> redo = new();
     private bool pickedStart;
+    private bool validDraft;
     private string notice = "";
     private readonly Func<Ag32InterconnectLink[], Ag32SoftIp[]?, Task> save;
     private readonly Ag32InterconnectSources? sources;
@@ -51,7 +52,9 @@ public partial class Ag32InterconnectView : UserControl
         IpTab.ToolTip = "轻量 IP 和 GPIO 连线共用一份草稿，应用时一起生成接口。";
         IpTab.IsEnabled = editable;
         UpdateDraftState();
-        AddPanel.Visibility = editable && plan.CanDeclare ? Visibility.Visible : Visibility.Collapsed;
+        StartNew.Visibility = editable && plan.CanDeclare ? Visibility.Visible : Visibility.Collapsed;
+        ShowNew(editable && plan.CanDeclare && Links.Length == 0 && plan.Manual.Length == 0 &&
+            plan.Ips.Length == 0 && !model.VerilogPorts.Any(p => p.Direction is "INPUT" or "OUTPUT"));
         WidthPicker.ItemsSource = Enumerable.Range(1, 8);
         WidthPicker.SelectedIndex = 0;
         var functions = model.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
@@ -83,8 +86,17 @@ public partial class Ag32InterconnectView : UserControl
         if (plan.Manual.Length > 0 && Links.Length == 0)
         {
             SourceTab.IsSelected = true;
+            SetPreview(true);
         }
         Wires.Loaded += (_, _) => QueueWires();
+        Board.IsVisibleChanged += (_, _) => QueueWires();
+    }
+
+    private void Workspace_Changed(object sender, SizeChangedEventArgs e)
+    {
+        // 滚动到接口预览时仍能直接收起。窄栏与大字下给诊断和操作各留一行。
+        CommandBar.MaxHeight = Math.Max(FontSize * 2.6, e.NewSize.Height * .32);
+        DockPanel.SetDock(Actions, e.NewSize.Width < FontSize * 38 ? Dock.Top : Dock.Right);
     }
 
     private void SizeWorkspace(object sender, SizeChangedEventArgs e)
@@ -106,7 +118,7 @@ public partial class Ag32InterconnectView : UserControl
         if (!refreshing && Bank.SelectedItem is string)
         {
             RefreshTerminals(keepPort: false);
-            if (editable)
+            if (editable && validDraft)
             {
                 Report(notice);
             }
@@ -224,7 +236,7 @@ public partial class Ag32InterconnectView : UserControl
         {
             pickedStart = true;
             UpdateButtons();
-            if (editable && SelectedGpio is not null)
+            if (editable && validDraft && SelectedGpio is not null && AddPanel.Visibility != Visibility.Visible)
             {
                 Report($"待选起点 {SelectedGpio} · 选择端口后点击连接，或直接拖到目标端口。");
             }
@@ -236,18 +248,29 @@ public partial class Ag32InterconnectView : UserControl
         var link = SelectedLink;
         Initial.Text = (link?.Initial ?? 0).ToString();
         ResetBits();
-        if (editable)
+        if (editable && validDraft)
         {
             Report(notice);
         }
         Selection.Text = Selected?.Manual is { } wire
             ? $"{wire.Function} ↔ {wire.Signal} · 手写连线，保留原文。_out_data 和 _out_en 来自 MCU，_in 返回 MCU。"
-            : link is not null ? Describe(link) : Selected?.Port is { } p
+            : link is not null ? $"{PortLabel(link.Port)}  ·  " + (link.ToLogic
+                ? $"MCU 写入  {link.Function}(1);  →  FPGA 输入  ·  启动值 {link.Initial}  ·  " + (link.RegisterWrite ? "SYSCLK 寄存 1 拍" : "组合直连")
+                : $"FPGA 输出  →  MCU 读取  {link.Function}()  ·  请在 user_logic.v 中驱动输出") : Selected?.Port is { } p
                 ? $"{PortLabel(p)} · {p.Signals.Count()} 位 · {(p.Direction == "INPUT" ? "MCU 写入 · 新连线默认 SYSCLK 寄存 1 拍" : p.Direction == "OUTPUT" ? "MCU 读取" : "双向端口需手写")}"
                 : Search.Text.Trim().Length > 0 ? "没有匹配的端口，请调整筛选条件。" :
                 "未找到可分配端口。可新建端口，或在 user_logic.v 中声明后重新打开。";
+        if (QuickRoute.Visibility == Visibility.Visible)
+        {
+            ShowPortExample();
+        }
         UpdateButtons();
-        var matches = sources?.Find(Selected?.Manual, link, Selected?.Port?.Name) ?? [];
+        UpdatePreview();
+        QueueWires();
+    }
+
+    private void ShowReferences(Ag32SignalLocation[] matches)
+    {
         References.ItemsSource = matches;
         if (matches.Length > 0)
         {
@@ -256,7 +279,6 @@ public partial class Ag32InterconnectView : UserControl
         OpenMatch.IsEnabled = matches.Length > 0 && Links.SequenceEqual(plan.Links);
         SourceHint.Text = matches.Length == 0 ? "当前信号在已保存的入口、系统头、VE 和顶层中没有直接引用。" :
             $"已保存文件的文本匹配 · {matches.Length} 处（最多 100 处）" + (OpenMatch.IsEnabled ? "" : " · 应用草稿后可以跳转");
-        QueueWires();
     }
 
     private void OpenMatch_Click(object sender, RoutedEventArgs e)
@@ -276,7 +298,28 @@ public partial class Ag32InterconnectView : UserControl
         Initial.IsEnabled = canConnect && port?.Direction == "INPUT";
         FindButton.IsEnabled = canConnect;
         ConnectButton.IsEnabled = canConnect && SelectedGpio is not null;
-        ConnectButton.Content = link is null ? "连接" : SelectedGpio == link.Gpio ? "更新" : "改接";
+        var creating = AddPanel.Visibility == Visibility.Visible;
+        var move = link != null && pickedStart && SelectedGpio != link.Gpio;
+        var showOptions = Options.Visibility == Visibility.Visible;
+        AutoConnect.Visibility = !creating && canConnect && link == null ? Visibility.Visible : Visibility.Collapsed;
+        ConnectButton.Visibility = !creating && canConnect && (move || showOptions && port?.Direction == "INPUT" ||
+            link == null && pickedStart) ? Visibility.Visible : Visibility.Collapsed;
+        ConnectButton.Content = link is null ? "连接选中位" : move ? "改接" : "更新启动值";
+        RemoveButton.Visibility = !creating && editable && link != null ? Visibility.Visible : Visibility.Collapsed;
+        More.Visibility = !creating && (canConnect || Location(Selected) != null) ? Visibility.Visible : Visibility.Collapsed;
+        if (More.Visibility == Visibility.Collapsed)
+        {
+            Options.Visibility = Visibility.Collapsed;
+        }
+        More.Content = Options.Visibility == Visibility.Visible ? "收起选项" : "连线选项";
+        Guide.Text = creating ? "片内连线不占用封装脚。" :
+            Selected?.Manual != null ? "手写连线可在「接口预览」中查看源码。" :
+            !editable ? "当前工程只读" :
+            move ? "确认两端后点「改接」，也可直接拖线。" :
+            link != null ? "选中连线查看用法，拖动可改接。" :
+            canConnect ? "选择右侧端口后点「自动连接」，或从左侧拖线。" :
+            Search.Text.Length != 0 ? "试试清除筛选。" :
+            plan.CanDeclare ? "点「新建连线」创建 FPGA 端口。" : "请先在 user_logic.v 声明端口。";
         RemoveButton.IsEnabled = editable && link is not null;
         ClockMode.Visibility = editable && link?.ToLogic == true ? Visibility.Visible : Visibility.Collapsed;
         ClockMode.Content = link?.RegisterWrite == true ? "改为组合直连" : "改为寄存 1 拍";
@@ -305,7 +348,11 @@ public partial class Ag32InterconnectView : UserControl
             return;
         }
         PickRange(gpio);
-        Report($"已选中 {gpio} 起的 {width} 个空位。确认后点击“{(sender == FindNewButton ? "新建并连接" : ConnectButton.Content)}”。");
+        if (sender == FindNewButton)
+        {
+            PickManually.IsChecked = true;
+        }
+        Report($"已选中 {gpio} 起的 {width} 个空位。确认后点击“{(sender == FindNewButton ? "添加到草稿" : ConnectButton.Content)}”。");
     }
 
     private void PickRange(string gpio)
@@ -330,7 +377,9 @@ public partial class Ag32InterconnectView : UserControl
             }
         }
         refreshing = false;
+        validDraft = false;
         RefreshTerminals(active);
+        DirectionHint();
         UpdateDraftState();
         ApplyButton.IsEnabled = false;
         var diff = plan.Links.Except(Links).Select(l => "−  " + Describe(l))
@@ -351,17 +400,20 @@ public partial class Ag32InterconnectView : UserControl
             Verilog.Text = (preview.Declarations.Length == 0 ? "" : "// 插入 logic/user_logic.v 的端口声明\n" +
                 preview.Declarations + "\n") + "// 生成顶层中的连接片段\n" + preview.Adapter;
             Mapping.Text = preview.Mapping;
+            validDraft = true;
             ApplyButton.IsEnabled = HasChanges;
-            var notice = preview.Declarations.Length > 0 ? "将向 user_logic.v 插入新端口声明。输出信号需在业务逻辑中驱动。" :
-                "断开连线会保留顶层声明。";
-            this.notice = plan.Ips.Length > 0
-                ? $"{plan.Ips.Length} 个轻量 IP · {Links.Length} 条 GPIO 连线 · {plan.Manual.Length} 条手写连线。点击「轻量 IP」查看模块、信号路径与端口清单。"
-                : $"{Links.Length} 条受管连线 · {plan.Manual.Length} 条手写连线。{notice} 单比特跨时钟可添加轻量 IP 同步块，多位数据需握手。";
+            var change = preview.Declarations.Length > 0 ? "将向 user_logic.v 添加端口声明。" :
+                plan.Links.Except(Links).Any() ? "已保存的端口声明会保留。" : "";
+            notice = HasChanges ? $"草稿 · {Links.Length} 条连线。{change}确认后点「应用并生成」。" :
+                plan.Ips.Length > 0 ? $"{plan.Ips.Length} 个模块 · 点击「轻量 IP」修改模块和接线。" :
+                Links.Length + plan.Manual.Length == 0 ? "先选数据方向，再填端口名。也可以切到「轻量 IP」载入示例。" :
+                $"{Links.Length} 条连线 · {plan.Manual.Length} 条手写。跨时钟的单比特电平可用同步块，多位数据需握手。";
             Report(this.notice);
         }
         catch (StudioXException ex)
         {
-            Report(ex.Message, true);
+            notice = ex.Message;
+            Report(notice, true);
         }
     }
 
@@ -373,25 +425,40 @@ public partial class Ag32InterconnectView : UserControl
 
     private void Connect_Click(object sender, RoutedEventArgs e)
     {
+        // 切换到别组的已连接端口时，左侧可能仍选着本组空位。仅明确选了新起点才改接。
         if (Selected?.Port is { } p)
         {
-            Connect(p);
+            Connect(p, existing: pickedStart ? null : SelectedLink?.Gpio);
         }
     }
 
     private void New_Click(object sender, RoutedEventArgs e)
     {
+        if (!editable || !plan.CanDeclare)
+        {
+            return;
+        }
         var name = PortName.Text.Trim();
+        if (name.Length == 0)
+        {
+            Report("请填写 FPGA 端口名，例如 enable 或 ready。", true);
+            PortName.Focus();
+            return;
+        }
         if (snapshot.VerilogPorts.Any(p => p.Name == name) || Links.Any(l => l.Port.Name == name))
         {
             Report("端口已存在，请选择对应端口连接。", true);
             return;
         }
         var port = new Ag32VerilogPort(name, Direction.SelectedIndex == 0 ? "INPUT" : "OUTPUT", WidthPicker.SelectedIndex, 0);
-        if (Connect(port, NewInitial.Text, NewRegister.IsChecked == true))
+        if (Connect(port, NewInitial.Text, NewRegister.IsChecked == true, automatic: PickManually.IsChecked != true))
         {
             PortName.Clear();
             NewInitial.Text = "0";
+            ShowNew(false);
+            PickManually.IsChecked = false;
+            SelectTerminal();
+            Body.ScrollToTop();
         }
     }
 
@@ -413,14 +480,22 @@ public partial class Ag32InterconnectView : UserControl
         {
             proposed[index] = updated;
         }
-        Ag32PinPlanningService.PreviewInterconnect(snapshot, proposed);
+        Ag32PinPlanningService.ValidateInterconnect(snapshot, proposed);
         return proposed;
     }
 
-    private bool Connect(Ag32VerilogPort port, string? initial = null, bool? register = null)
+    private bool Connect(Ag32VerilogPort port, string? initial = null, bool? register = null, bool automatic = false,
+        string? existing = null)
     {
-        if (!editable || SelectedGpio is not { } gpio)
+        if (!editable)
         {
+            return false;
+        }
+        var width = port.Signals.Count();
+        var gpio = automatic ? Ag32PinPlanningService.FindInterconnectSpace(snapshot, Links, Bank.SelectedItem as string, width) : existing ?? SelectedGpio;
+        if (gpio == null)
+        {
+            Report(width > 8 ? "片内互联只支持 1–8 位端口。" : $"没有连续 {width} 位空位，已有连线已保留。", true);
             return false;
         }
         try
@@ -541,7 +616,11 @@ public partial class Ag32InterconnectView : UserControl
 
     private async Task ApplyLinksAsync()
     {
-        if (saving || !ApplyButton.IsEnabled)
+        if (saving || !validDraft || !ApplyButton.IsEnabled)
+        {
+            return;
+        }
+        if (UnfinishedPort())
         {
             return;
         }

@@ -217,17 +217,28 @@ internal static class PortabilityChecks
                         Check(true, "moved ESP analysis refuses the old absolute database paths");
                     }
                 }
-                var plan = await movedHealth.PreviewCacheRepairAsync(root, token);
-                Check(plan.Entries.Count > 0, name + " repair has a reviewable generated-cache plan");
-                var backup = await movedHealth.RepairCacheAsync(plan, token);
-                Check(Directory.Exists(backup), name + " repair preserves the old cache in a backup");
-                var afterRepair = await InputsAsync(root, token);
-                Check(retained[name].All(pair => afterRepair.GetValueOrDefault(pair.Key) == pair.Value), name + " cache repair preserves sources, sdkconfig and content locks");
+                if (OperatingSystem.IsWindows() && name == "portable_esp")
+                {
+                    Check(report.CanBuild && report.Checks.Any(item => item.Code == "HEALTH_CACHE_PROJECT" && item.State == HealthState.Warning),
+                        "moved Windows ESP project can build directly without manual cache repair");
+                }
+                else
+                {
+                    var plan = await movedHealth.PreviewCacheRepairAsync(root, token);
+                    Check(plan.Entries.Count > 0, name + " repair has a reviewable generated-cache plan");
+                    var backup = await movedHealth.RepairCacheAsync(plan, token);
+                    Check(Directory.Exists(backup), name + " repair preserves the old cache in a backup");
+                    var afterRepair = await InputsAsync(root, token);
+                    Check(retained[name].All(pair => afterRepair.GetValueOrDefault(pair.Key) == pair.Value), name + " cache repair preserves sources, sdkconfig and content locks");
+                }
                 await BuildAsync(movedBuilds, root, "after");
                 var afterBuild = await InputsAsync(root, token);
                 Check(retained[name].Where(pair => pair.Key.StartsWith(".studiox/", StringComparison.Ordinal)).All(pair => afterBuild.GetValueOrDefault(pair.Key) == pair.Value), name + " rebuilt content locks are unchanged after moving tools and project");
                 if (name == "portable_esp")
                 {
+                    var rebuilt = await movedHealth.InspectAsync(root, token: token);
+                    Check(rebuilt.CanBuild && !rebuilt.Checks.Any(item => item.Code is "HEALTH_CACHE_PROJECT" or "LANGUAGE_CACHE_PROJECT" or "LANGUAGE_DATABASE_PROJECT"),
+                        "republished ESP cache and analysis database belong to the moved project");
                     await using var language = new CodeIntelligenceService(movedRuntime, Path.Combine(output, "moved-language-ready"));
                     await language.StartAsync(root, token);
                     Check(language.IsReady, "ESP language analysis starts with the moved SDK and newly generated database");

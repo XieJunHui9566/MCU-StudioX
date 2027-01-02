@@ -66,11 +66,12 @@ async Task<(string Root, ToolsetCatalog Catalog, ProjectHealthService Service, P
             ["tools"] = "tools",
             ["python-env"] = "python"
         };
-        foreach (var relative in new[] { "sdk/tools/idf.py", "sdk/tools/cmake/project.cmake", "tools/idf-env.json", "python/marker.txt" })
+        foreach (var relative in new[] { "sdk/tools/idf.py", "sdk/tools/cmake/project.cmake", "tools/idf-env.json", "python/marker.txt",
+            "sdk/version.txt", "sdk/components/soc/esp32s3/include/soc/soc_caps.h" })
         {
             var path = Path.Combine(toolsetRoot, relative);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            await File.WriteAllTextAsync(path, "offline fixture\n");
+            await File.WriteAllTextAsync(path, relative == "sdk/version.txt" ? version : "offline fixture\n");
             sha[relative] = Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(path)));
         }
     }
@@ -150,6 +151,8 @@ Check((await sdk.Service.InspectAsync(sdk.Root)).Checks.Any(check => check.Code 
 var absentSdk = await Fixture("absent-sdk", true);
 File.Move(Path.Combine(absentSdk.Catalog.RootDirectory, "espressif.idf", "5.5.4", "sdk", "tools", "idf.py"), Path.Combine(output, "preserved-idf.py"));
 Check((await absentSdk.Service.InspectAsync(absentSdk.Root)).Checks.Any(check => check.Code == "TOOL_RESOURCE" && check.State == HealthState.Error), "missing native SDK entry prevents build");
+var selector = await Fixture("idf-selection", true);
+await IdfSelectionChecks.RunAsync(selector.Root, selector.Project, selector.Catalog, selector.Service, Check);
 var cache = await Fixture("cache-repair");
 Directory.CreateDirectory(Path.Combine(cache.Root, ".build", "CMakeFiles"));
 await File.WriteAllTextAsync(Path.Combine(cache.Root, ".build", "CMakeCache.txt"), "CMAKE_HOME_DIRECTORY:INTERNAL=" + output + "\n");

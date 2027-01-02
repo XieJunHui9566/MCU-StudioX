@@ -17,24 +17,9 @@ public partial class MainWindow
             return;
         }
         var settings = await services.PicDownloads.LoadSettingsAsync(root, token);
-        BeginBuildOutput("PIC CMake + Ninja 调试构建", "编译中");
-        var lines = new OutputLineBuffer();
-        var output = new Progress<string>(text =>
-        {
-            foreach (var line in lines.Append(text))
-            {
-                Log(line);
-            }
-        });
-        var build = await services.Builds.BuildPicDebugAsync(root, output, token);
-        await Dispatcher.InvokeAsync(() =>
-        {
-        }, DispatcherPriority.Background);
-        if (lines.Flush() is { } tail)
-        {
-            Log(tail);
-        }
-        FinishBuildOutput(build.Success ? "PIC 调试映像已生成" : "PIC 调试构建失败", build.Success);
+        var build = await RunBuildOutputOperationAsync("PIC CMake + Ninja 调试构建",
+            (_, output) => services.Builds.BuildPicDebugAsync(root, output, token),
+            report => report.Success, report => report.Success ? "PIC 调试映像已生成" : "PIC 调试构建失败", token, compiling: true);
         if (!build.Success)
         {
             return;

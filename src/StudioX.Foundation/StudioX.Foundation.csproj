@@ -1,2 +1,11 @@
 <Project
-  Sdk="Microsoft.NET.Sdk" />
+  Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <InternalsVisibleTo
+      Include="StudioX.Application" />
+    <InternalsVisibleTo
+      Include="StudioX.Engine" />
+    <InternalsVisibleTo
+      Include="StudioX.EspressifBuildValidation" />
+  </ItemGroup>
+</Project>

@@ -7,73 +7,140 @@ using StudioX.Foundation;
 public partial class MainWindow
 {
     private string? workspaceEditProject;
+    private CancellationTokenSource? workspaceSearchCancellation;
+    private Task workspaceSearchTask = Task.CompletedTask;
     private IReadOnlyList<WorkspaceFileChange> workspaceUndo = [];
+    private bool workspaceUndoFromReview;
     private WorkspaceBufferSnapshot[] CaptureWorkspaceBuffers() => editorDocuments.Where(e => !Path.IsPathRooted(e.Source.RelativePath))
         .Select(e => new WorkspaceBufferSnapshot(e.Source, e.Buffer.Text)).ToArray();
 
     private void InitializeWorkspaceEditing()
     {
-        WorkspaceSearch.SearchRequested = replace => _ = RunAsync(token => SearchWorkspaceAsync(replace, token));
-        WorkspaceSearch.ApplyRequested = () => _ = RunAsync(ApplyWorkspaceChangesAsync);
-        WorkspaceSearch.UndoRequested = () => _ = RunAsync(_ => UndoWorkspaceChangesAsync());
-        WorkspaceSearch.NavigateRequested = (change, offset) => _ = RunAsync(async token =>
-        {
-            if (projectDirectory != workspaceEditProject)
-            {
-                return;
-            }
-            await OpenSourceAsync(change.Path, token);
-            if (activeEditor?.Buffer.Text != change.Before)
-            {
-                throw new StudioXException("SEARCH_STALE", "匹配结果已过期，请重新搜索。");
-            }
-            SourceEditor.CaretOffset = Math.Clamp(offset, 0, SourceEditor.Document.TextLength);
-            SourceEditor.ScrollToLine(SourceEditor.TextArea.Caret.Line);
-        });
+        WorkspaceSearch.SearchRequested = immediate => workspaceSearchTask = SearchWorkspaceAsync(immediate);
+        WorkspaceSearch.HideRequested = HideProjectPanel;
+        WorkspaceSearch.ApplyRequested = () => _ = RunAsync(token => ApplyWorkspaceChangesAsync(token));
+        EditReview.ApplyRequested = () => _ = RunAsync(token => ApplyWorkspaceChangesAsync(token, review: true));
+        WorkspaceSearch.UndoRequested = EditReview.UndoRequested = () => _ = RunAsync(_ => UndoWorkspaceChangesAsync());
+        WorkspaceSearch.NavigateRequested = (change, match) => _ = RunAsync(token => NavigateMatchAsync(change, match.Start, match.Length, token));
+        EditReview.NavigateRequested = (change, offset) => _ = RunAsync(token => NavigateMatchAsync(change, offset, 0, token, review: true));
         CommandBindings.Add(new(SourceCommands.WorkspaceFind, (_, _) => ShowWorkspaceSearch(false), (_, e) => e.CanExecute = projectDirectory is not null && !closing));
         CommandBindings.Add(new(SourceCommands.WorkspaceReplace, (_, _) => ShowWorkspaceSearch(true), (_, e) => e.CanExecute = projectDirectory is not null && !closing));
         CommandBindings.Add(new(SourceCommands.RenameSymbol, (_, _) => QueueRenameSymbol(), (_, e) => e.CanExecute = CanEditSource && !IsPythonDocument && !IsVerilogDocument && NavigationReady && CanNavigateCode));
     }
 
-    private void ShowWorkspaceSearch(bool replace)
+    private void ShowWorkspaceSearch(bool replace, bool useSelection = true)
     {
         if (projectDirectory is null)
         {
             return;
         }
-        var selected = CanFindSource && SourceEditor.SelectionLength is > 0 and < 512 && !SourceEditor.SelectedText.Contains('\n') ? SourceEditor.SelectedText : null;
-        ShowDocument(WorkspaceSearchTab);
+        // 侧栏打开后源码标签仍然活动。在查找框内切换替换模式时，保留已输入的查询。
+        var useEditorSelection = useSelection && CanFindSource && (!WorkspaceSearch.IsVisible || SourceEditor.IsKeyboardFocusWithin);
+        var selected = useEditorSelection && SourceEditor.SelectionLength is > 0 and < 512 && !SourceEditor.SelectedText.Contains('\n')
+            ? SourceEditor.SelectedText : null;
+        ShowLeftPanel(search: true);
         WorkspaceSearch.BeginSearch(selected, replace);
     }
 
-    private async Task SearchWorkspaceAsync(bool replace, CancellationToken token)
+    private async Task NavigateMatchAsync(WorkspaceFileChange change, int offset, int length, CancellationToken token, bool review = false)
     {
-        var project = RequireProject();
-        var buffers = CaptureWorkspaceBuffers();
-        var options = WorkspaceSearch.Options;
-        var result = await services.WorkspaceEdits.SearchAsync(project, options, replace ? WorkspaceSearch.Replacement.Text : null,
-            WorkspaceSearch.Include.Text, WorkspaceSearch.Exclude.Text, WorkspaceSearch.IncludeDevice.IsChecked == true, buffers, token);
-        if (project != projectDirectory)
+        if (projectDirectory != workspaceEditProject)
         {
             return;
         }
-        workspaceEditProject = project;
-        WorkspaceSearch.SetResult(result.Files, $"{result.Files.Count} 个文件，{result.Files.Sum(f => f.Matches.Count)} 处匹配 · 已检查 {result.ScannedFiles} 个文件" +
-            (result.Notices.Count > 0 ? $" · {result.Notices.Count} 条跳过说明见构建日志" : ""));
-        foreach (var notice in result.Notices)
+        await OpenSourceAsync(change.Path, token);
+        if (activeEditor?.Buffer.Text != change.Before)
         {
-            Log(notice);
+            if (review)
+            {
+                Status.Text = EditReview.Status.Text = "修改预览已过期，请重新生成。";
+            }
+            else
+            {
+                Status.Text = WorkspaceSearch.Status.Text = "匹配结果已过期，请重新查找。";
+            }
+            return;
+        }
+        ShowMarkdownSourceForNavigation();
+        SourceEditor.Select(offset, length);
+        var location = SourceEditor.Document.GetLocation(offset);
+        SourceEditor.ScrollTo(location.Line, location.Column);
+    }
+
+    // 输入时取消上次扫描。搜索只读快照，独立于编译和下载的全局操作状态。
+    private async Task SearchWorkspaceAsync(bool immediate)
+    {
+        workspaceSearchCancellation?.Cancel();
+        if (projectDirectory is not { } project || closing || WorkspaceSearch.Pattern.Text.Length == 0)
+        {
+            WorkspaceSearch.SetResult([], "");
+            return;
+        }
+        using var request = new CancellationTokenSource();
+        workspaceSearchCancellation = request;
+        var token = request.Token;
+        WorkspaceSearch.SetResult([], "正在查找…");
+        try
+        {
+            if (!immediate)
+            {
+                await Task.Delay(300, token);
+            }
+            token.ThrowIfCancellationRequested();
+            var replace = WorkspaceSearch.IsReplacing;
+            var result = await services.WorkspaceEdits.SearchAsync(project, WorkspaceSearch.Options,
+                replace ? WorkspaceSearch.Replacement.Text : null, WorkspaceSearch.Include.Text, WorkspaceSearch.Exclude.Text,
+                WorkspaceSearch.IncludeDevice.IsChecked == true, CaptureWorkspaceBuffers(), token);
+            if (token.IsCancellationRequested || project != projectDirectory || closing)
+            {
+                return;
+            }
+            workspaceEditProject = project;
+            var summary = result.Files.Count == 0 ? "未找到匹配项" :
+                $"{result.Files.Count} 个文件，{result.Files.Sum(f => f.Matches.Count)} 处匹配";
+            if (replace && result.Files.Count > 0)
+            {
+                summary = "替换预览 · " + summary;
+            }
+            if (result.Notices.Count > 0)
+            {
+                summary += $" · {result.Notices.Count} 条跳过说明见构建日志";
+            }
+            WorkspaceSearch.SetResult(result.Files, summary, replace);
+            foreach (var notice in result.Notices)
+            {
+                Log(notice);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            if (token.IsCancellationRequested || project != projectDirectory || closing)
+            {
+                return;
+            }
+            WorkspaceSearch.SetResult([], ex is StudioXException error ? $"{error.Code} · {error.Message}" : ex.Message);
+            Log(ex.ToString());
+        }
+        finally
+        {
+            if (workspaceSearchCancellation == request)
+            {
+                workspaceSearchCancellation = null;
+            }
         }
     }
 
-    private async Task ApplyWorkspaceChangesAsync(CancellationToken token)
+    private async Task ApplyWorkspaceChangesAsync(CancellationToken token, bool review = false)
     {
         var project = RequireProject();
         if (project != workspaceEditProject || services.Debugger.IsActive)
         {
             throw new StudioXException("WORKSPACE_EDIT_STATE", "工程已切换或正在调试，无法应用修改。");
         }
-        var changes = WorkspaceSearch.SelectedChanges;
+        var changes = review ? EditReview.SelectedChanges : WorkspaceSearch.SelectedChanges;
         if (changes.Count == 0)
         {
             return;
@@ -86,7 +153,8 @@ public partial class MainWindow
         await services.WorkspaceEdits.ValidateAsync(project, changes, captured, token);
         token.ThrowIfCancellationRequested();
         // 校验等待期间 UI 仍可接收输入；最后在同一 UI 调度段重新核对内存，随后整批应用。
-        if (projectDirectory != project || captured.Any(b => FindEditor(b.Source.RelativePath)?.Buffer.Text != b.Text) ||
+        if (projectDirectory != project || !changes.SequenceEqual(review ? EditReview.SelectedChanges : WorkspaceSearch.SelectedChanges) ||
+            captured.Any(b => FindEditor(b.Source.RelativePath)?.Buffer.Text != b.Text) ||
             changes.Any(c => FindEditor(c.Path) is { } opened && opened.Buffer.Text != c.Before))
         {
             throw new StudioXException("WORKSPACE_EDIT_STALE", "编辑内容在校验期间变化，请重新预览。");
@@ -103,10 +171,41 @@ public partial class MainWindow
             }
         }
         workspaceUndo = changes;
-        WorkspaceSearch.Undo.IsEnabled = true;
-        WorkspaceSearch.Apply.IsEnabled = false;
-        WorkspaceSearch.Status.Text = $"已修改 {changes.Count} 个文件的编辑缓冲区；Ctrl+Shift+S 保存。可撤销本次批量修改。";
+        workspaceUndoFromReview = review;
+        UpdateWorkspaceChangeStatus(changes, $"已修改 {changes.Count} 个文件，Ctrl+Shift+S 保存。");
         QueueEditorCheckpoint();
+    }
+
+    private void UpdateWorkspaceChangeStatus(IReadOnlyList<WorkspaceFileChange> changes, string message)
+    {
+        // 侧栏与审阅页可以同时打开。整批撤销只属于最近一次应用的入口，不能把另一份预览标成已应用。
+        var canUndo = workspaceUndo.Count > 0;
+        WorkspaceSearch.Undo.Visibility = canUndo && !workspaceUndoFromReview ? Visibility.Visible : Visibility.Collapsed;
+        EditReview.Undo.IsEnabled = canUndo && workspaceUndoFromReview;
+        workspaceSearchCancellation?.Cancel();
+        if (workspaceUndoFromReview)
+        {
+            if (WorkspaceSearch.Pattern.Text.Length > 0)
+
+            {
+                WorkspaceSearch.SetResult([], "工程内容已变化，请刷新查找结果。");
+            }
+            if (changes.SequenceEqual(EditReview.SelectedChanges))
+            {
+                EditReview.Apply.IsEnabled = false;
+                EditReview.Status.Text = message;
+                return;
+            }
+        }
+        else
+        {
+            WorkspaceSearch.SetResult([], message);
+        }
+        if (EditReview.Apply.IsEnabled && EditReview.SelectedChanges.Any(c => FindEditor(c.Path) is { } editor && editor.Buffer.Text != c.Before))
+        {
+            EditReview.Apply.IsEnabled = false;
+            EditReview.Status.Text = "修改预览已过期，请重新生成。";
+        }
     }
 
     private Task UndoWorkspaceChangesAsync()
@@ -123,9 +222,9 @@ public partial class MainWindow
                 editor.Buffer.Replace(0, editor.Buffer.TextLength, change.Before);
             }
         }
+        var reverted = workspaceUndo;
         workspaceUndo = [];
-        WorkspaceSearch.Undo.IsEnabled = false;
-        WorkspaceSearch.Status.Text = "已撤销本次批量修改；此前未保存的内容已保留。";
+        UpdateWorkspaceChangeStatus(reverted, "已撤销本次批量修改，已保留原有草稿。");
         return Task.CompletedTask;
     }
 
@@ -168,8 +267,8 @@ public partial class MainWindow
                 return;
             }
             workspaceEditProject = project;
-            WorkspaceSearch.SetResult(changes, $"重命名 {oldName} → {dialog.NewName} · {changes.Count} 个文件 · 语义修改作为整体应用", rename: true);
-            ShowDocument(WorkspaceSearchTab);
+            EditReview.SetResult(changes, $"重命名 {oldName} → {dialog.NewName} · {changes.Count} 个文件 · 语义修改作为整体应用");
+            ShowDocument(EditReviewTab);
         });
     }
 
@@ -177,7 +276,22 @@ public partial class MainWindow
     {
         workspaceEditProject = null;
         workspaceUndo = [];
+        workspaceSearchCancellation?.Cancel();
         WorkspaceSearch.Clear();
-        WorkspaceSearchTab.Visibility = Visibility.Collapsed;
+        EditReview.SetResult([], "");
+        EditReview.Undo.IsEnabled = false;
+        EditReviewTab.Visibility = Visibility.Collapsed;
+        if (WorkspaceSearch.Visibility == Visibility.Visible)
+        {
+            if (ProjectPanel.Visibility == Visibility.Visible)
+            {
+                ShowLeftPanel(search: false);
+            }
+            else
+            {
+                WorkspaceSearch.Visibility = Visibility.Collapsed;
+                LeftToolTabs.Visibility = Visibility.Visible;
+            }
+        }
     }
 }

@@ -3,495 +3,627 @@
   xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
   xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
   xmlns:local="clr-namespace:StudioX.Desktop">
-  <Grid
-    Background="{DynamicResource ToolSurface}">
-    <Grid.ColumnDefinitions>
-      <ColumnDefinition
-        Width="0.85*"
-        MinWidth="180" />
-      <ColumnDefinition
-        Width="4" />
-      <ColumnDefinition
-        Width="1.6*"
-        MinWidth="300" />
-    </Grid.ColumnDefinitions>
-    <Grid>
-      <Grid.RowDefinitions>
-        <RowDefinition
-          Height="30" />
-        <RowDefinition />
-      </Grid.RowDefinitions>
-      <DockPanel
-        Margin="10,0">
-        <TextBlock
-          Text="调用栈"
-          VerticalAlignment="Center"
-          FontWeight="SemiBold" />
-        <TextBlock
-          Text="双击定位 / 切换栈帧"
-          Foreground="{DynamicResource Muted}"
-          FontSize="11"
-          HorizontalAlignment="Right"
-          VerticalAlignment="Center" />
-      </DockPanel>
-      <DataGrid
-        x:Name="Frames"
-        Grid.Row="1"
-        Style="{StaticResource DebugGrid}"
-        MouseDoubleClick="Frame_DoubleClick">
-        <DataGrid.Columns>
-          <DataGridTextColumn
-            Header="#"
-            Binding="{Binding Level}"
-            Width="32" />
-          <DataGridTextColumn
-            Header="函数"
-            Binding="{Binding Function}"
-            Width="*" />
-          <DataGridTextColumn
-            Header="行"
-            Binding="{Binding Line}"
-            Width="40" />
-          <DataGridTextColumn
-            Header="地址"
-            Binding="{Binding Address}"
-            Width="100" />
-        </DataGrid.Columns>
-      </DataGrid>
-    </Grid>
-    <GridSplitter
-      Grid.Column="1"
-      HorizontalAlignment="Stretch"
-      ResizeDirection="Columns"
-      Background="{DynamicResource Border}" />
-    <TabControl
-      Grid.Column="2"
-      x:Name="DetailTabs"
-      SelectionChanged="DetailTabs_SelectionChanged">
-      <TabControl.Resources>
-        <Style
-          TargetType="TabItem"
-          BasedOn="{StaticResource {x:Type TabItem}}">
-          <Setter
-            Property="Padding"
-            Value="9,7" />
-        </Style>
-      </TabControl.Resources>
-      <TabControl.Template>
-        <ControlTemplate
-          TargetType="TabControl">
-          <Grid
-            KeyboardNavigation.TabNavigation="Local">
-            <Grid.RowDefinitions>
-              <RowDefinition
-                Height="Auto" />
-              <RowDefinition />
-            </Grid.RowDefinitions>
-            <Border
-              Background="{DynamicResource ToolSurface}"
-              BorderBrush="{DynamicResource Border}"
-              BorderThickness="0,0,0,1">
-              <TabPanel
-                IsItemsHost="True" />
-            </Border>
-            <ContentPresenter
-              Grid.Row="1"
-              x:Name="PART_SelectedContentHost"
-              ContentSource="SelectedContent" />
-          </Grid>
-        </ControlTemplate>
-      </TabControl.Template>
-      <TabItem
-        Header="变量观察">
-        <Grid>
-          <Grid.RowDefinitions>
-            <RowDefinition
-              Height="34" />
-            <RowDefinition />
-          </Grid.RowDefinitions>
-          <DockPanel
-            Margin="5,2">
-            <Button
-              Content="添加"
-              Padding="10,3"
-              Click="AddWatch_Click"
-              DockPanel.Dock="Right" />
-            <Button
-              Content="移除"
-              Padding="10,3"
-              Click="RemoveWatch_Click"
-              DockPanel.Dock="Right"
-              Margin="4,0" />
-            <TextBox
-              x:Name="WatchExpression"
-              Text="app_counter"
-              Padding="6,3"
-              ToolTip="变量名、成员、固定下标或 $寄存器名"
-              KeyDown="Watch_KeyDown" />
-          </DockPanel>
+  <UserControl.Resources>
+    <Style
+      x:Key="DebugCellText"
+      TargetType="TextBlock"
+      BasedOn="{x:Static DataGridTextColumn.DefaultElementStyle}">
+      <Setter
+        Property="Margin"
+        Value="4,0,7,0" />
+      <Setter
+        Property="TextTrimming"
+        Value="CharacterEllipsis" />
+      <Setter
+        Property="ToolTip"
+        Value="{Binding Text, RelativeSource={RelativeSource Self}}" />
+    </Style>
+  </UserControl.Resources>
+  <ScrollViewer
+    x:Name="DebugScroll"
+    HorizontalScrollBarVisibility="Auto"
+    VerticalScrollBarVisibility="Auto">
+    <Grid
+      Width="{Binding ViewportWidth, ElementName=DebugScroll}"
+      MinWidth="534"
+      Height="{Binding ViewportHeight, ElementName=DebugScroll}"
+      MinHeight="164"
+      Background="{DynamicResource ToolSurface}">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition
+          Width="0.85*"
+          MinWidth="180" />
+        <ColumnDefinition
+          Width="4" />
+        <ColumnDefinition
+          Width="1.6*"
+          MinWidth="350" />
+      </Grid.ColumnDefinitions>
+      <Grid>
+        <Grid.RowDefinitions>
+          <RowDefinition
+            Height="Auto"
+            MinHeight="30" />
+          <RowDefinition />
+        </Grid.RowDefinitions>
+        <DockPanel
+          Margin="10,0">
+          <TextBlock
+            Text="调用栈"
+            VerticalAlignment="Center"
+            FontWeight="SemiBold" />
+          <TextBlock
+            Text="双击定位 / 切换栈帧"
+            TextTrimming="CharacterEllipsis"
+            ToolTip="双击定位 / 切换栈帧"
+            Foreground="{DynamicResource Muted}"
+            FontSize="{DynamicResource WorkbenchCaptionSize}"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Center" />
+        </DockPanel>
+        <DataGrid
+          x:Name="Frames"
+          Grid.Row="1"
+          Style="{StaticResource DebugGrid}"
+          PreviewKeyDown="DebugRow_KeyDown"
+          MouseDoubleClick="DebugRow_DoubleClick">
+          <DataGrid.Columns>
+            <DataGridTextColumn
+              Header="#"
+              Binding="{Binding Level}"
+              Width="Auto"
+              MinWidth="32" />
+            <DataGridTextColumn
+              Header="函数"
+              Binding="{Binding Function}"
+              MinWidth="100"
+              ElementStyle="{StaticResource DebugCellText}"
+              Width="*" />
+            <DataGridTextColumn
+              Header="行"
+              Binding="{Binding Line}"
+              Width="Auto"
+              MinWidth="40" />
+            <DataGridTextColumn
+              Header="地址"
+              Binding="{Binding Address}"
+              Width="Auto"
+              MinWidth="100" />
+          </DataGrid.Columns>
+        </DataGrid>
+      </Grid>
+      <GridSplitter
+        Grid.Column="1"
+        HorizontalAlignment="Stretch"
+        ResizeDirection="Columns"
+        Background="{DynamicResource Border}" />
+      <TabControl
+        Grid.Column="2"
+        x:Name="DetailTabs"
+        SelectionChanged="DetailTabs_SelectionChanged">
+        <TabControl.Resources>
+          <Style
+            TargetType="TabItem"
+            BasedOn="{StaticResource {x:Type TabItem}}">
+            <Setter
+              Property="Padding"
+              Value="7,3" />
+          </Style>
+        </TabControl.Resources>
+        <TabControl.Template>
+          <ControlTemplate
+            TargetType="TabControl">
+            <Grid
+              KeyboardNavigation.TabNavigation="Local">
+              <Grid.RowDefinitions>
+                <RowDefinition
+                  Height="Auto"
+                  MinHeight="34" />
+                <RowDefinition />
+              </Grid.RowDefinitions>
+              <Border
+                Background="{DynamicResource ToolSurface}"
+                BorderBrush="{DynamicResource Border}"
+                BorderThickness="0,0,0,1">
+                <ScrollViewer
+                  HorizontalScrollBarVisibility="Auto"
+                  VerticalScrollBarVisibility="Disabled"
+                  Focusable="False"
+                  ScrollChanged="DetailHeaders_ScrollChanged">
+                  <TabPanel
+                    IsItemsHost="True"
+                    Margin="0" />
+                </ScrollViewer>
+              </Border>
+              <ContentPresenter
+                Grid.Row="1"
+                x:Name="PART_SelectedContentHost"
+                ContentSource="SelectedContent" />
+            </Grid>
+          </ControlTemplate>
+        </TabControl.Template>
+        <TabItem
+          Header="变量观察">
+          <ScrollViewer
+            VerticalScrollBarVisibility="Auto"
+            HorizontalScrollBarVisibility="Disabled">
+            <local:ToolPageGrid
+              ViewportHeight="{Binding ViewportHeight, RelativeSource={RelativeSource AncestorType=ScrollViewer}}">
+              <Grid.RowDefinitions>
+                <RowDefinition
+                  Height="Auto"
+                  MinHeight="34" />
+                <RowDefinition
+                  MinHeight="100" />
+              </Grid.RowDefinitions>
+              <DockPanel
+                x:Name="WatchActions"
+                Margin="5,2">
+                <Button
+                  Content="添加"
+                  Padding="10,3"
+                  Click="AddWatch_Click"
+                  DockPanel.Dock="Right" />
+                <Button
+                  x:Name="RemoveWatch"
+                  Content="移除"
+                  IsEnabled="False"
+                  Padding="10,3"
+                  Click="RemoveWatch_Click"
+                  DockPanel.Dock="Right"
+                  Margin="4,0" />
+                <TextBox
+                  x:Name="WatchExpression"
+                  AutomationProperties.Name="观察表达式"
+                  Text="app_counter"
+                  Padding="6,3"
+                  ToolTip="变量名、成员、固定下标或 $寄存器名"
+                  KeyDown="Watch_KeyDown" />
+              </DockPanel>
+              <DataGrid
+                x:Name="Watches"
+                Grid.Row="1"
+                Style="{StaticResource DebugGrid}">
+                <DataGrid.Columns>
+                  <DataGridTextColumn
+                    Header="表达式"
+                    Binding="{Binding Name}"
+                    ElementStyle="{StaticResource DebugCellText}"
+                    Width="Auto"
+                    MinWidth="135"
+                    MaxWidth="280" />
+                  <DataGridTextColumn
+                    Header="值"
+                    Binding="{Binding Value}"
+                    ElementStyle="{StaticResource DebugCellText}"
+                    Width="*"
+                    MinWidth="135" />
+                </DataGrid.Columns>
+              </DataGrid>
+            </local:ToolPageGrid>
+          </ScrollViewer>
+        </TabItem>
+        <TabItem
+          Header="局部变量">
           <DataGrid
-            x:Name="Watches"
-            Grid.Row="1"
+            x:Name="Locals"
             Style="{StaticResource DebugGrid}">
             <DataGrid.Columns>
               <DataGridTextColumn
-                Header="表达式"
+                Header="名称"
                 Binding="{Binding Name}"
-                Width="180" />
+                ElementStyle="{StaticResource DebugCellText}"
+                Width="*"
+                MinWidth="115" />
+              <DataGridTextColumn
+                Header="类型"
+                Binding="{Binding Type}"
+                ElementStyle="{StaticResource DebugCellText}"
+                Width="Auto"
+                MinWidth="100"
+                MaxWidth="230" />
               <DataGridTextColumn
                 Header="值"
                 Binding="{Binding Value}"
-                Width="*" />
+                ElementStyle="{StaticResource DebugCellText}"
+                Width="*"
+                MinWidth="135" />
             </DataGrid.Columns>
           </DataGrid>
-        </Grid>
-      </TabItem>
-      <TabItem
-        Header="局部变量">
-        <DataGrid
-          x:Name="Locals"
-          Style="{StaticResource DebugGrid}">
-          <DataGrid.Columns>
-            <DataGridTextColumn
-              Header="名称"
-              Binding="{Binding Name}"
-              Width="*" />
-            <DataGridTextColumn
-              Header="类型"
-              Binding="{Binding Type}"
-              Width="120" />
-            <DataGridTextColumn
-              Header="值"
-              Binding="{Binding Value}"
-              Width="*" />
-          </DataGrid.Columns>
-        </DataGrid>
-      </TabItem>
-      <TabItem
-        Header="断点">
-        <Grid>
-          <Grid.RowDefinitions>
-            <RowDefinition
-              Height="32" />
-            <RowDefinition />
-          </Grid.RowDefinitions>
-          <StackPanel
-            Orientation="Horizontal"
-            Margin="5,2">
-            <Button
-              x:Name="EditBreakpoint"
-              Content="条件 / 设置…"
-              Padding="10,3"
-              Click="EditBreakpoint_Click"
-              Margin="0,0,5,0" />
-            <Button
-              x:Name="EnableBreakpoint"
-              Content="启用 / 禁用"
-              Padding="10,3"
-              Click="EnableBreakpoint_Click" />
-            <Button
-              x:Name="DeleteBreakpoint"
-              Content="删除"
-              Padding="10,3"
-              Margin="5,0"
-              Click="DeleteBreakpoint_Click" />
-            <TextBlock
-              Text="空心橙色：请求位置 · 实心：实际断点"
-              Foreground="{DynamicResource Muted}"
-              VerticalAlignment="Center"
-              Margin="10,0,0,0" />
-          </StackPanel>
-          <DataGrid
-            x:Name="Breakpoints"
-            Grid.Row="1"
-            Style="{StaticResource DebugGrid}"
-            MouseDoubleClick="Breakpoint_DoubleClick">
-            <DataGrid.RowStyle>
-              <Style
-                TargetType="DataGridRow">
-                <Setter
-                  Property="Background"
-                  Value="Transparent" />
-                <Setter
-                  Property="Foreground"
-                  Value="{DynamicResource Text}" />
-                <Setter
-                  Property="ToolTip"
-                  Value="{Binding Details}" />
-                <Style.Triggers>
-                  <Trigger
-                    Property="IsSelected"
-                    Value="True">
+        </TabItem>
+        <TabItem
+          Header="断点">
+          <ScrollViewer
+            VerticalScrollBarVisibility="Auto"
+            HorizontalScrollBarVisibility="Disabled">
+            <local:ToolPageGrid
+              ViewportHeight="{Binding ViewportHeight, RelativeSource={RelativeSource AncestorType=ScrollViewer}}">
+              <Grid.RowDefinitions>
+                <RowDefinition
+                  Height="Auto"
+                  MinHeight="32" />
+                <RowDefinition
+                  MinHeight="100" />
+              </Grid.RowDefinitions>
+              <DockPanel
+                Margin="5,2">
+                <StackPanel
+                  Orientation="Horizontal"
+                  DockPanel.Dock="Left"
+                  x:Name="BreakpointActions"
+                  IsEnabled="False">
+                  <Button
+                    x:Name="EditBreakpoint"
+                    Content="设置…"
+                    ToolTip="编辑断点条件和规则"
+                    Padding="10,3"
+                    Click="EditBreakpoint_Click"
+                    Margin="0,0,5,0" />
+                  <Button
+                    x:Name="EnableBreakpoint"
+                    Content="启用"
+                    ToolTip="启用或禁用选中的断点"
+                    Padding="10,3"
+                    Click="EnableBreakpoint_Click" />
+                  <Button
+                    x:Name="DeleteBreakpoint"
+                    Content="删除"
+                    Padding="10,3"
+                    Margin="5,0"
+                    Click="DeleteBreakpoint_Click" />
+                </StackPanel>
+                <TextBlock
+                  Text="空心橙色表示请求位置，实心表示实际断点"
+                  TextTrimming="CharacterEllipsis"
+                  ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
+                  FontSize="{DynamicResource WorkbenchCaptionSize}"
+                  Foreground="{DynamicResource Muted}"
+                  VerticalAlignment="Center"
+                  Margin="5,0,0,0" />
+              </DockPanel>
+              <DataGrid
+                x:Name="Breakpoints"
+                Grid.Row="1"
+                Style="{StaticResource DebugGrid}"
+                PreviewKeyDown="DebugRow_KeyDown"
+                MouseDoubleClick="DebugRow_DoubleClick">
+                <DataGrid.RowStyle>
+                  <Style
+                    TargetType="DataGridRow">
                     <Setter
                       Property="Background"
-                      Value="{DynamicResource Panel}" />
-                  </Trigger>
-                </Style.Triggers>
-              </Style>
-            </DataGrid.RowStyle>
-            <DataGrid.Columns>
-              <DataGridCheckBoxColumn
-                Header="启用"
-                Binding="{Binding Enabled}"
-                Width="40" />
-              <DataGridTextColumn
-                Header="类型"
-                Binding="{Binding Kind}"
-                Width="55" />
-              <DataGridTextColumn
-                Header="请求位置"
-                Binding="{Binding RequestedLocation}"
-                Width="*"
-                MinWidth="100" />
-              <DataGridTextColumn
-                Header="实际文件"
-                Binding="{Binding File}"
-                Width="*"
-                MinWidth="70" />
-              <DataGridTextColumn
-                Header="实际行"
-                Binding="{Binding Line}"
-                Width="50" />
-              <DataGridTextColumn
-                Header="条件 / 规则"
-                Binding="{Binding Rule}"
-                Width="1.6*"
-                MinWidth="115" />
-              <DataGridTextColumn
-                Header="到达"
-                Binding="{Binding HitCount}"
-                Width="45" />
-              <DataGridTextColumn
-                Header="状态"
-                Binding="{Binding Status}"
-                Width="*"
-                MinWidth="90" />
-            </DataGrid.Columns>
-          </DataGrid>
-        </Grid>
-      </TabItem>
-      <TabItem
-        Header="内存">
-        <Grid>
-          <Grid.RowDefinitions>
-            <RowDefinition
-              Height="34" />
-            <RowDefinition
-              Height="24" />
-            <RowDefinition />
-          </Grid.RowDefinitions>
-          <DockPanel
-            Margin="5,2">
-            <Button
-              x:Name="ReadMemory"
-              Content="读取 64 字节"
-              DockPanel.Dock="Right"
-              Padding="10,3"
-              Click="ReadMemory_Click" />
-            <Button
-              x:Name="WritePicMemory"
-              Content="写入文件寄存器…"
-              DockPanel.Dock="Right"
-              Padding="8,3"
-              Margin="4,0"
-              Visibility="Collapsed"
-              Click="WritePicMemory_Click" />
-            <TextBox
-              x:Name="MemoryAddress"
-              Text="0x20000000"
-              Padding="6,3"
-              ToolTip="十六进制地址" />
-          </DockPanel>
-          <TextBlock
-            x:Name="MemoryHint"
-            Grid.Row="1"
-            Text="内存只读 · 每次读取 64 字节"
-            Foreground="{DynamicResource Muted}"
-            FontSize="11"
-            Margin="9,3" />
-          <TextBox
-            x:Name="Memory"
-            Grid.Row="2"
-            IsReadOnly="True"
-            Text="暂停后读取内存。"
-            FontFamily="Consolas"
-            FontSize="12"
-            Background="Transparent"
-            BorderThickness="0"
-            VerticalScrollBarVisibility="Auto"
-            HorizontalScrollBarVisibility="Auto" />
-        </Grid>
-      </TabItem>
-      <TabItem
-        Header="断点日志">
-        <Grid>
-          <Grid.RowDefinitions>
-            <RowDefinition
-              Height="30" />
-            <RowDefinition />
-          </Grid.RowDefinitions>
-          <DockPanel
-            Margin="7,2">
-            <Button
-              Content="清空"
-              DockPanel.Dock="Right"
-              Padding="10,2"
-              Click="ClearBreakpointLog_Click" />
-            <TextBlock
-              x:Name="BreakpointLogHint"
-              Text="日志断点输出"
-              Foreground="{DynamicResource Muted}"
-              VerticalAlignment="Center" />
-          </DockPanel>
-          <TextBox
-            x:Name="BreakpointOutput"
-            Grid.Row="1"
-            IsReadOnly="True"
-            Background="Transparent"
-            BorderThickness="0"
-            FontFamily="Consolas"
-            FontSize="12"
-            VerticalScrollBarVisibility="Auto"
-            HorizontalScrollBarVisibility="Auto" />
-        </Grid>
-      </TabItem>
-      <TabItem
-        Header="调试输出">
-        <TextBox
-          x:Name="Output"
-          IsReadOnly="True"
-          Background="Transparent"
-          BorderThickness="0"
-          FontFamily="Consolas"
-          FontSize="11"
-          VerticalScrollBarVisibility="Auto"
-          HorizontalScrollBarVisibility="Auto" />
-      </TabItem>
-      <TabItem
-        Header="反汇编"
-        x:Name="DisassemblyTab">
-        <Grid>
-          <Grid.RowDefinitions>
-            <RowDefinition
-              Height="Auto" />
-            <RowDefinition
-              Height="Auto" />
-            <RowDefinition />
-          </Grid.RowDefinitions>
-          <WrapPanel
-            Margin="5,2">
-            <TextBox
-              x:Name="DisassemblyAddress"
-              Width="112"
-              Text="0x08000000"
-              Padding="6,3"
-              ToolTip="十六进制指令起始地址"
-              KeyDown="DisassemblyAddress_KeyDown" />
-            <Button
-              x:Name="ReadDisassembly"
-              Content="读取"
-              Padding="8,3"
-              Margin="4,0,0,0"
-              Click="ReadDisassembly_Click" />
-            <Button
-              x:Name="DisassemblyPc"
-              Content="当前 PC"
-              Padding="8,3"
-              Margin="4,0,0,0"
-              Click="DisassemblyPc_Click" />
-            <Button
-              x:Name="DisassemblyFrame"
-              Content="选中栈帧"
-              Padding="8,3"
-              Margin="4,0,0,0"
-              Click="DisassemblyFrame_Click" />
-            <CheckBox
-              x:Name="FollowDisassembly"
-              Content="跟随暂停位置"
-              IsChecked="True"
-              VerticalAlignment="Center"
-              Margin="10,3,0,3"
-              Click="FollowDisassembly_Click" />
-          </WrapPanel>
-          <TextBlock
-            x:Name="DisassemblyHint"
-            Grid.Row="1"
-            Text="暂停后读取指令。"
-            TextWrapping="Wrap"
-            Foreground="{DynamicResource Muted}"
-            FontSize="11"
-            Margin="9,3" />
-          <DataGrid
-            x:Name="Instructions"
-            Grid.Row="2"
-            Style="{StaticResource DebugGrid}"
-            HorizontalScrollBarVisibility="Auto">
-            <DataGrid.RowStyle>
-              <Style
-                TargetType="DataGridRow">
-                <Setter
-                  Property="Background"
-                  Value="Transparent" />
-                <Setter
-                  Property="Foreground"
-                  Value="{DynamicResource Text}" />
-                <Style.Triggers>
-                  <Trigger
-                    Property="IsSelected"
-                    Value="True">
-                    <Setter
-                      Property="Background"
-                      Value="{DynamicResource Panel}" />
-                  </Trigger>
-                  <DataTrigger
-                    Binding="{Binding IsCurrent}"
-                    Value="True">
+                      Value="Transparent" />
                     <Setter
                       Property="Foreground"
-                      Value="{DynamicResource DebugChanged}" />
+                      Value="{DynamicResource Text}" />
                     <Setter
-                      Property="FontWeight"
-                      Value="SemiBold" />
-                  </DataTrigger>
-                </Style.Triggers>
-              </Style>
-            </DataGrid.RowStyle>
-            <DataGrid.Columns>
-              <DataGridTextColumn
-                Header="PC"
-                Binding="{Binding Indicator}"
-                Width="30"
-                MinWidth="30" />
-              <DataGridTextColumn
-                Header="地址"
-                Binding="{Binding AddressText}"
-                Width="105"
-                MinWidth="105" />
-              <DataGridTextColumn
-                Header="机器码"
-                Binding="{Binding Opcodes}"
-                Width="115"
-                MinWidth="115" />
-              <DataGridTextColumn
-                Header="指令"
-                Binding="{Binding Instruction}"
-                Width="2*"
-                MinWidth="180" />
-              <DataGridTextColumn
-                Header="符号"
-                Binding="{Binding Symbol}"
-                Width="*"
-                MinWidth="120" />
-            </DataGrid.Columns>
-          </DataGrid>
-        </Grid>
-      </TabItem>
-      <TabItem
-        Header="RTOS"
-        x:Name="RtosTab">
-        <local:RtosDebugView
-          x:Name="RtosView" />
-      </TabItem>
-    </TabControl>
-  </Grid>
+                      Property="ToolTip"
+                      Value="{Binding Details}" />
+                    <Style.Triggers>
+                      <Trigger
+                        Property="IsSelected"
+                        Value="True">
+                        <Setter
+                          Property="Background"
+                          Value="{DynamicResource Panel}" />
+                      </Trigger>
+                    </Style.Triggers>
+                  </Style>
+                </DataGrid.RowStyle>
+                <DataGrid.Columns>
+                  <DataGridCheckBoxColumn
+                    Header="启用"
+                    Binding="{Binding Enabled}"
+                    Width="SizeToHeader"
+                    MinWidth="40" />
+                  <DataGridTextColumn
+                    Header="类型"
+                    Binding="{Binding Kind}"
+                    Width="Auto"
+                    MinWidth="55" />
+                  <DataGridTextColumn
+                    Header="请求位置"
+                    Binding="{Binding RequestedLocation}"
+                    ElementStyle="{StaticResource DebugCellText}"
+                    Width="*"
+                    MinWidth="114" />
+                  <DataGridTextColumn
+                    Header="实际文件"
+                    Binding="{Binding File}"
+                    ElementStyle="{StaticResource DebugCellText}"
+                    Width="*"
+                    MinWidth="114" />
+                  <DataGridTextColumn
+                    Header="实际行"
+                    Binding="{Binding Line}"
+                    Width="Auto"
+                    MinWidth="50" />
+                  <DataGridTextColumn
+                    Header="条件 / 规则"
+                    Binding="{Binding Rule}"
+                    ElementStyle="{StaticResource DebugCellText}"
+                    Width="1.6*"
+                    MinWidth="146" />
+                  <DataGridTextColumn
+                    Header="到达"
+                    Binding="{Binding HitCount}"
+                    Width="Auto"
+                    MinWidth="45" />
+                  <DataGridTextColumn
+                    Header="状态"
+                    Binding="{Binding Status}"
+                    ElementStyle="{StaticResource DebugCellText}"
+                    Width="*"
+                    MinWidth="90" />
+                </DataGrid.Columns>
+              </DataGrid>
+            </local:ToolPageGrid>
+          </ScrollViewer>
+        </TabItem>
+        <TabItem
+          Header="内存">
+          <ScrollViewer
+            VerticalScrollBarVisibility="Auto"
+            HorizontalScrollBarVisibility="Disabled">
+            <local:ToolPageGrid
+              ViewportHeight="{Binding ViewportHeight, RelativeSource={RelativeSource AncestorType=ScrollViewer}}">
+              <Grid.RowDefinitions>
+                <RowDefinition
+                  Height="Auto"
+                  MinHeight="34" />
+                <RowDefinition
+                  Height="Auto"
+                  MinHeight="24" />
+                <RowDefinition
+                  MinHeight="100" />
+              </Grid.RowDefinitions>
+              <WrapPanel
+                Margin="5,2">
+                <StackPanel
+                  Orientation="Horizontal">
+                  <TextBlock
+                    Text="地址"
+                    VerticalAlignment="Center"
+                    Margin="4,0,6,0" />
+                  <TextBox
+                    x:Name="MemoryAddress"
+                    Width="175"
+                    Margin="0,0,5,0"
+                    Text="0x20000000"
+                    Padding="6,3"
+                    AutomationProperties.Name="十六进制内存地址"
+                    ToolTip="十六进制地址" />
+                </StackPanel>
+                <Button
+                  x:Name="ReadMemory"
+                  Content="读取 64 字节"
+                  Padding="10,3"
+                  Click="ReadMemory_Click" />
+                <Button
+                  x:Name="WritePicMemory"
+                  Content="写入文件寄存器…"
+                  Padding="8,3"
+                  Margin="4,0"
+                  Visibility="Collapsed"
+                  Click="WritePicMemory_Click" />
+              </WrapPanel>
+              <TextBlock
+                x:Name="MemoryHint"
+                TextWrapping="Wrap"
+                Grid.Row="1"
+                Text="内存只读 · 每次读取 64 字节"
+                Foreground="{DynamicResource Muted}"
+                FontSize="{DynamicResource WorkbenchCaptionSize}"
+                Margin="9,3" />
+              <TextBox
+                x:Name="Memory"
+                Grid.Row="2"
+                IsReadOnly="True"
+                Text="暂停后读取内存。"
+                FontFamily="Consolas"
+                FontSize="{DynamicResource WorkbenchDetailSize}"
+                Background="Transparent"
+                BorderThickness="0"
+                VerticalScrollBarVisibility="Auto"
+                HorizontalScrollBarVisibility="Auto" />
+            </local:ToolPageGrid>
+          </ScrollViewer>
+        </TabItem>
+        <TabItem
+          Header="断点日志">
+          <ScrollViewer
+            VerticalScrollBarVisibility="Auto"
+            HorizontalScrollBarVisibility="Disabled">
+            <local:ToolPageGrid
+              ViewportHeight="{Binding ViewportHeight, RelativeSource={RelativeSource AncestorType=ScrollViewer}}">
+              <Grid.RowDefinitions>
+                <RowDefinition
+                  Height="Auto"
+                  MinHeight="30" />
+                <RowDefinition
+                  MinHeight="86" />
+              </Grid.RowDefinitions>
+              <DockPanel
+                Margin="7,2">
+                <Button
+                  Content="清空"
+                  DockPanel.Dock="Right"
+                  Padding="10,2"
+                  Click="ClearBreakpointLog_Click" />
+                <TextBlock
+                  x:Name="BreakpointLogHint"
+                  TextWrapping="Wrap"
+                  Text="日志断点输出"
+                  Foreground="{DynamicResource Muted}"
+                  VerticalAlignment="Center" />
+              </DockPanel>
+              <TextBox
+                x:Name="BreakpointOutput"
+                Grid.Row="1"
+                IsReadOnly="True"
+                Background="Transparent"
+                BorderThickness="0"
+                FontFamily="Consolas"
+                FontSize="{DynamicResource WorkbenchDetailSize}"
+                VerticalScrollBarVisibility="Auto"
+                HorizontalScrollBarVisibility="Auto" />
+            </local:ToolPageGrid>
+          </ScrollViewer>
+        </TabItem>
+        <TabItem
+          Header="调试输出">
+          <TextBox
+            x:Name="Output"
+            IsReadOnly="True"
+            Background="Transparent"
+            BorderThickness="0"
+            FontFamily="Consolas"
+            FontSize="{DynamicResource WorkbenchDetailSize}"
+            VerticalScrollBarVisibility="Auto"
+            HorizontalScrollBarVisibility="Auto" />
+        </TabItem>
+        <TabItem
+          Header="反汇编"
+          x:Name="DisassemblyTab">
+          <ScrollViewer
+            VerticalScrollBarVisibility="Auto"
+            HorizontalScrollBarVisibility="Disabled">
+            <local:ToolPageGrid
+              ViewportHeight="{Binding ViewportHeight, RelativeSource={RelativeSource AncestorType=ScrollViewer}}">
+              <Grid.RowDefinitions>
+                <RowDefinition
+                  Height="Auto" />
+                <RowDefinition
+                  Height="Auto" />
+                <RowDefinition
+                  MinHeight="100" />
+              </Grid.RowDefinitions>
+              <WrapPanel
+                Margin="5,2">
+                <StackPanel
+                  Orientation="Horizontal">
+                  <TextBlock
+                    Text="地址"
+                    VerticalAlignment="Center"
+                    Margin="4,0,6,0" />
+                  <TextBox
+                    x:Name="DisassemblyAddress"
+                    AutomationProperties.Name="反汇编起始地址"
+                    Width="175"
+                    Text="0x08000000"
+                    Padding="6,3"
+                    ToolTip="十六进制指令起始地址"
+                    KeyDown="DisassemblyAddress_KeyDown" />
+                </StackPanel>
+                <Button
+                  x:Name="ReadDisassembly"
+                  Content="读取"
+                  Padding="8,3"
+                  Margin="4,0,0,0"
+                  Click="ReadDisassembly_Click" />
+                <Button
+                  x:Name="DisassemblyPc"
+                  Content="当前 PC"
+                  Padding="8,3"
+                  Margin="4,0,0,0"
+                  Click="DisassemblyPc_Click" />
+                <Button
+                  x:Name="DisassemblyFrame"
+                  Content="选中栈帧"
+                  Padding="8,3"
+                  Margin="4,0,0,0"
+                  Click="DisassemblyFrame_Click" />
+                <CheckBox
+                  x:Name="FollowDisassembly"
+                  Content="跟随暂停位置"
+                  IsChecked="True"
+                  VerticalAlignment="Center"
+                  Margin="10,3,0,3"
+                  Click="FollowDisassembly_Click" />
+              </WrapPanel>
+              <TextBlock
+                x:Name="DisassemblyHint"
+                Grid.Row="1"
+                Text="暂停后读取指令。"
+                TextWrapping="Wrap"
+                Foreground="{DynamicResource Muted}"
+                FontSize="{DynamicResource WorkbenchCaptionSize}"
+                Margin="9,3" />
+              <DataGrid
+                x:Name="Instructions"
+                Grid.Row="2"
+                Style="{StaticResource DebugGrid}"
+                HorizontalScrollBarVisibility="Auto">
+                <DataGrid.RowStyle>
+                  <Style
+                    TargetType="DataGridRow">
+                    <Setter
+                      Property="Background"
+                      Value="Transparent" />
+                    <Setter
+                      Property="Foreground"
+                      Value="{DynamicResource Text}" />
+                    <Style.Triggers>
+                      <Trigger
+                        Property="IsSelected"
+                        Value="True">
+                        <Setter
+                          Property="Background"
+                          Value="{DynamicResource Panel}" />
+                      </Trigger>
+                      <DataTrigger
+                        Binding="{Binding IsCurrent}"
+                        Value="True">
+                        <Setter
+                          Property="Foreground"
+                          Value="{DynamicResource DebugChanged}" />
+                        <Setter
+                          Property="FontWeight"
+                          Value="SemiBold" />
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </DataGrid.RowStyle>
+                <DataGrid.Columns>
+                  <DataGridTextColumn
+                    Header="PC"
+                    Binding="{Binding Indicator}"
+                    Width="SizeToHeader"
+                    MinWidth="30" />
+                  <DataGridTextColumn
+                    Header="地址"
+                    Binding="{Binding AddressText}"
+                    Width="Auto"
+                    MinWidth="105" />
+                  <DataGridTextColumn
+                    Header="机器码"
+                    Binding="{Binding Opcodes}"
+                    Width="Auto"
+                    MinWidth="115" />
+                  <DataGridTextColumn
+                    Header="指令"
+                    Binding="{Binding Instruction}"
+                    ElementStyle="{StaticResource DebugCellText}"
+                    Width="2*"
+                    MinWidth="180" />
+                  <DataGridTextColumn
+                    Header="符号"
+                    Binding="{Binding Symbol}"
+                    ElementStyle="{StaticResource DebugCellText}"
+                    Width="*"
+                    MinWidth="120" />
+                </DataGrid.Columns>
+              </DataGrid>
+            </local:ToolPageGrid>
+          </ScrollViewer>
+        </TabItem>
+        <TabItem
+          Header="RTOS"
+          x:Name="RtosTab">
+          <local:RtosDebugView
+            x:Name="RtosView" />
+        </TabItem>
+      </TabControl>
+    </Grid>
+  </ScrollViewer>
 </UserControl>

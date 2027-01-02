@@ -37,6 +37,9 @@ public sealed class Ag32PinPlanningService(ToolsetCatalog tools, string? dataDir
     public static Task<Ag32IpPackage> ImportSoftIpAsync(string manifest, CancellationToken token = default)
         => Ag32IpPackage.ImportAsync(manifest, token);
 
+    public static void ValidateInterconnect(Ag32PinPlanSnapshot snapshot, Ag32InterconnectLink[] links)
+        => Ag32PinPlanService.ValidateInterconnect(snapshot, links);
+
     public static Ag32InterconnectPreview PreviewInterconnect(Ag32PinPlanSnapshot snapshot, Ag32InterconnectLink[] links)
         => Ag32PinPlanService.PreviewInterconnect(snapshot, links);
 

@@ -121,6 +121,11 @@ public sealed partial class DistributionService : IDisposable
             }
             verification = (builtIn ? "已验证组件库 · 签名匹配 IDE 内置公钥" : "签名匹配所选公钥") + " · 密钥 SHA-256 " + fingerprint;
         }
+        // 签名与快照哈希始终针对原文件，过滤仅影响可选工具，不影响插件或源码组件。
+        catalog = catalog with
+        {
+            Entries = catalog.Entries.Where(item => item.Kind != "tool" || !EspressifPackProfile.IsRetiredToolset(item.Id)).ToArray()
+        };
         return new(catalog, source, Convert.ToHexString(SHA256.HashData(bytes)), verification, builtIn);
     }
 

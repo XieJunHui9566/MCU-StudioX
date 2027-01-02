@@ -76,7 +76,7 @@ public partial class MainWindow
         DownloadProbePicker.SelectedValue = "cmsis-dap";
         await pendingOperation;
         await OpenFromCommandLineAsync(native);
-        Check(OpenCubeMxButton.Visibility == Visibility.Collapsed, "CubeMX launch leaked to native STM32");
+        Check(OpenConfigurationButton.Visibility == Visibility.Collapsed, "CubeMX launch leaked to native STM32");
         Check((string)DownloadProbePicker.SelectedValue == "jlink" && downloadConfiguration!.Options.SpeedKhz == 1250 && downloadConfiguration.Options.Serial == "probe-123", "Project settings lost");
         DownloadProbePicker.SelectedValue = "cmsis-dap";
         await pendingOperation;

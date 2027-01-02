@@ -5,6 +5,8 @@ using StudioX.Foundation;
 public sealed partial class BuildService(ToolsetCatalog catalog, string? ag32MappingLicenseDirectory = null, string? userDataDirectory = null)
 {
     public ProjectClockService ProjectClocks { get; set; } = new();
+    public string UserDataDirectory => userDataDirectory ??
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MCUStudioX");
     public Pic.PicBuildService Pic
     {
         get;
@@ -90,6 +92,10 @@ public sealed partial class BuildService(ToolsetCatalog catalog, string? ag32Map
         => Task.Run(() => ExecuteAsync(projectDirectory, false, progress, cancellationToken, output), cancellationToken);
     public Task<BuildReport> ConfigureAsync(string projectDirectory, IProgress<string>? progress = null, CancellationToken cancellationToken = default, IProgress<string>? output = null)
         => Task.Run(() => ExecuteAsync(projectDirectory, true, progress, cancellationToken, output), cancellationToken);
+    /// <summary>打开编辑器时允许复用已验证的 CubeMX 编译数据库。手动配置、构建及 MCP 仍运行工具。</summary>
+    public Task<BuildReport> ConfigureForEditorAsync(string projectDirectory, IProgress<string>? progress = null,
+        CancellationToken cancellationToken = default, IProgress<string>? output = null)
+        => Task.Run(() => ExecuteAsync(projectDirectory, true, progress, cancellationToken, output, forEditor: true), cancellationToken);
     public Task<BuildReport> BuildPicDebugAsync(string projectDirectory, IProgress<string>? output = null, CancellationToken token = default)
         => Task.Run(() => ExecuteAsync(projectDirectory, false, null, token, output, "pickit3"), token);
     // 每次请求独立收集三布局报告，仍持有普通构建使用的同一把锁。
@@ -103,7 +109,7 @@ public sealed partial class BuildService(ToolsetCatalog catalog, string? ag32Map
     }
 
     private async Task<BuildReport> ExecuteAsync(string projectDirectory, bool configureOnly, IProgress<string>? progress, CancellationToken cancellationToken, IProgress<string>? output, string picDebugger = "none",
-        Hdl.Ag32LayoutVerification? verification = null)
+        Hdl.Ag32LayoutVerification? verification = null, bool forEditor = false)
     {
         if (!await gate.WaitAsync(0, cancellationToken))
         {
@@ -130,7 +136,7 @@ public sealed partial class BuildService(ToolsetCatalog catalog, string? ag32Map
             {
                 throw new StudioXException("AG32_VERIFY", "三布局验证需要自定义逻辑工程。");
             }
-            return await backend.ExecuteAsync(new(root, project, configureOnly, progress, output, cancellationToken, picDebugger, verification));
+            return await backend.ExecuteAsync(new(root, project, configureOnly, progress, output, cancellationToken, picDebugger, verification, forEditor));
         }
         finally
         {
@@ -139,5 +145,6 @@ public sealed partial class BuildService(ToolsetCatalog catalog, string? ag32Map
     }
     private sealed record BuildCacheIdentity(string ProjectDirectory, string ToolsetDirectory, string Fingerprint,
         CubeMxProjectSettings? CubeMx = null, int ConfigurationVersion = 0, ProjectBuildSettings? BuildSettings = null,
-        string? StcClockConfiguration = null, string? CubeMxConfiguration = null, DateTime? CubeMxGenerationUtc = null);
+        string? StcClockConfiguration = null, string? CubeMxConfiguration = null, DateTime? CubeMxGenerationUtc = null,
+        string? BuildEngine = null);
 }

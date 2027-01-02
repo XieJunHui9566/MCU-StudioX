@@ -34,7 +34,8 @@ internal static class ExtensionHost
                 throw new StudioXException("PLUGIN_ENTRY", "指定入口未实现 IStudioXPlugin。");
             }
             plugin = (IStudioXPlugin)(Activator.CreateInstance(type) ?? throw new StudioXException("PLUGIN_ENTRY", "无法创建插件入口。"));
-            connection = new PluginProtocolConnection(Console.In, protocol, async (method, payload, token) =>
+            using var input = Console.OpenStandardInput();
+            connection = new PluginProtocolConnection(input, protocol, async (method, payload, token) =>
             {
                 await lifecycleGate.WaitAsync(token).ConfigureAwait(false);
                 try

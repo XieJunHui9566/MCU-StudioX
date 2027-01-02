@@ -2,12 +2,25 @@ namespace StudioX.Desktop;
 
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Threading;
 using StudioX.Application;
 using StudioX.Engine.Debugging;
 
 public partial class MainWindow
 {
+    private void PressDebugShortcut(Key key, ModifierKeys modifiers = ModifierKeys.None)
+    {
+        var input = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(this)!, Environment.TickCount, key)
+        {
+            RoutedEvent = Keyboard.PreviewKeyDownEvent
+        };
+        if (!HandleDebugKey(input, modifiers) || !input.Handled)
+        {
+            throw new InvalidOperationException($"Debug shortcut not handled: {modifiers} + {key}");
+        }
+    }
+
     public Task ShowDebugDemoAsync(string packArchive) => RunAsync(async token =>
     {
         if (!await CloseProjectAsync(token))
@@ -57,18 +70,41 @@ public partial class MainWindow
             await Settle();
         }
         Check(RegistersTab.Visibility == Visibility.Collapsed && DebugTab.Visibility == Visibility.Collapsed, "Debug tabs should be hidden before starting");
+        Check(!DebugSourceBreakpointMenu.IsEnabled && !DebugSourceSettingsMenu.IsEnabled && !DebugRunToMenu.IsEnabled, "No breakpoint commands before opening a project");
         await ShowDebugDemoAsync(packArchive);
         await Settle();
         Check(services.Debugger.State == DebugState.Stopped, "Demo start: " + Status.Text);
         Check(RegistersTab.Visibility == Visibility.Visible && DebugTab.Visibility == Visibility.Visible, "Debug tabs should appear after starting");
         Check(DebugContinueButton.IsEnabled && !DebugPauseButton.IsEnabled && !BuildButton.IsEnabled && !DownloadButton.IsEnabled, "Stopped controls");
         Check(SourceEditor.IsReadOnly && RegisterGrid.Items.Count == 56 && debugMargin!.ExecutionLine == F407DebugExample.Entry, "Editor lock, registers or execution arrow");
+        var sourceTab = activeEditor!.Tab;
+        var notes = AddEditor(new SourceDocument("debug-notes.md", "# Debug", System.Text.Encoding.UTF8, "", true));
+        ShowDocument(notes.Tab);
+        Check(!DebugSourceBreakpointMenu.IsEnabled && !DebugSourceEnableMenu.IsEnabled && !DebugSourceSettingsMenu.IsEnabled &&
+            !DebugRunToMenu.IsEnabled && !debugMargin!.CanEdit && !debugMargin.CanRunToCursor, "Markdown disables source breakpoint actions");
+        PressDebugShortcut(Key.F9);
+        await pendingOperation;
+        Check(services.Debugger.Breakpoints.Count == 1, "F9 on Markdown leaves the source breakpoint untouched");
+        ShowDocument(sourceTab);
+        RemoveEditor(notes);
+        ShowDocument(WelcomeTab);
+        Check(!DebugSourceBreakpointMenu.IsEnabled && !DebugRunToMenu.IsEnabled, "Tool page cannot act on a hidden source tab");
+        ShowDocument(sourceTab);
+        await Settle();
+        Check(DebugSourceBreakpointMenu.IsEnabled && DebugSourceSettingsMenu.IsEnabled && DebugRunToMenu.IsEnabled &&
+            debugMargin!.CanEdit && debugMargin.CanRunToCursor, "Returning to the same source restores the breakpoint menu and gutter");
+        SourceEditor.TextArea.Caret.Line = F407DebugExample.Call;
+        Check(DebugSourceEnableMenu.IsEnabled, "Ctrl+F9 is available on a breakpoint");
+        SourceEditor.TextArea.Caret.Line = F407DebugExample.Entry;
+        Check(!DebugSourceEnableMenu.IsEnabled, "Ctrl+F9 is disabled on a line without a breakpoint");
         Check(diagnosticsPausedForDebug && services.Intelligence.DiagnosticsSuspended && !diagnosticDebounce.IsEnabled, "Debug suspends live diagnostics and pending timer");
         QueueLiveDiagnostics();
         RefreshDiagnosticMarkers();
         Check(!diagnosticDebounce.IsEnabled && diagnosticRenderer!.Markers.Count == 0 && !TryShowDiagnosticHover(new Point(10, 10)), "Debug source navigation cannot restart live diagnostics or error hover");
         var requestedLine = F407DebugExample.Entry - 1;
-        await ToggleBreakpointAsync(requestedLine);
+        SourceEditor.TextArea.Caret.Line = requestedLine;
+        PressDebugShortcut(Key.F9);
+        await pendingOperation;
         await Settle();
         var relocated = services.Debugger.Breakpoints.Single(b => b.Line == requestedLine);
         Check(relocated.BoundLocation?.Line == F407DebugExample.Entry && debugMargin!.RelocatedRequests.Single().Line == requestedLine &&
@@ -82,15 +118,15 @@ public partial class MainWindow
         await ToggleBreakpointAsync(requestedLine);
         await Settle();
         Check(debugMargin!.RelocatedRequests.Count == 0 && !services.Debugger.Breakpoints.Any(b => b.Id == relocated.Id), "Clicking requested line removes the same relocated breakpoint");
-        DebugContinue_Click(this, new RoutedEventArgs());
+        PressDebugShortcut(Key.F5);
         await pendingOperation;
         await WaitStopped();
         Check(SourceEditor.TextArea.Caret.Line == F407DebugExample.Call && services.Debugger.Reason.Contains("命中断点", StringComparison.Ordinal), "Run to breakpoint navigation");
-        DebugInto_Click(this, new RoutedEventArgs());
+        PressDebugShortcut(Key.F11);
         await pendingOperation;
         await WaitStopped();
         Check(DebugOutButton.IsEnabled && services.Debugger.Snapshot.Frames.Length == 2 && SourceEditor.TextArea.Caret.Line == F407DebugExample.Function, "Step into UI");
-        DebugOver_Click(this, new RoutedEventArgs());
+        PressDebugShortcut(Key.F10);
         await pendingOperation;
         await WaitStopped();
         Check(services.Debugger.Snapshot.Locals.Single(v => v.Name == "doubled").Value == "2", "Locals refresh");
@@ -129,28 +165,101 @@ public partial class MainWindow
         Check(BottomPanel.TranslatePoint(new Point(0, BottomPanel.ActualHeight), WindowRoot).Y <= WindowRoot.ActualHeight - 24, "Bottom debug panel clipped at minimum size");
         Check(DebugToolbar.ActualHeight > 30 && SourceEditor.ActualHeight > 120, "Editor or debug toolbar collapsed");
         Render(this, Path.Combine(directory, "debug-minimum.png"));
+        var originalTypography = typographySettings;
+        var originalWidth = DebugTools.Width;
+        var originalAlignment = DebugTools.HorizontalAlignment;
+        try
+        {
+            DebugTools.HorizontalAlignment = HorizontalAlignment.Left;
+            DebugTools.Width = 580;
+            ApplyTypography(originalTypography with
+            {
+                FontSize = 24
+            });
+            await Settle();
+            var tab = DebugTools.DisassemblyTab;
+            var left = tab.TranslatePoint(new Point(), DebugTools.DetailTabs).X;
+            Check(tab.IsSelected && left >= -1 && left + tab.ActualWidth <= DebugTools.DetailTabs.ActualWidth + 1,
+                "Changing font and width keeps the selected disassembly tab visible");
+            DebugTools.Instructions.BringIntoView();
+            await Settle();
+            Render(DebugTools, Path.Combine(directory, "disassembly-narrow-24.png"));
+            var gridHeight = DebugTools.Instructions.ActualHeight;
+            var codeWidth = DebugTools.Instructions.Columns[1].ActualWidth;
+            var frameWidth = DebugTools.Frames.Columns[3].ActualWidth;
+            Check(gridHeight >= 99 && codeWidth >= 140 && frameWidth >= 140 && DebugTools.Instructions.Columns[2].ActualWidth >= 150,
+                $"Large text retains the instruction grid and full address columns (grid {gridHeight}, code {codeWidth}, frame {frameWidth})");
+            DebugTools.ShowWatches();
+            await Settle();
+            DebugTools.Watches.SelectedIndex = -1;
+            Check(!DebugTools.RemoveWatch.IsEnabled, "Removing a watch requires a selection");
+            DebugTools.Watches.SelectedIndex = 0;
+            Check(DebugTools.RemoveWatch.IsEnabled && DebugTools.WatchExpression.ActualWidth >= 100 &&
+                DebugTools.Watches.Columns[1].ActualWidth >= 135, "Narrow watch input, removal and value column remain usable");
+            Render(DebugTools, Path.Combine(directory, "watches-narrow-24.png"));
+            DebugTools.ShowBreakpoints();
+            await Settle();
+            breakpointTable.SelectedIndex = -1;
+            Check(!DebugTools.EditBreakpoint.IsEnabled && !DebugTools.EnableBreakpoint.IsEnabled && !DebugTools.DeleteBreakpoint.IsEnabled,
+                "Breakpoint actions require a selection");
+            breakpointTable.SelectedIndex = 0;
+            DebugTools.DeleteBreakpoint.BringIntoView();
+            await Settle();
+            Check(DebugTools.EditBreakpoint.IsEnabled && DebugTools.EnableBreakpoint.IsEnabled && DebugTools.DeleteBreakpoint.IsEnabled,
+                "Paused breakpoint actions follow the selection");
+            var firstRow = (DataGridRow)breakpointTable.ItemContainerGenerator.ContainerFromIndex(0);
+            Check(firstRow.TranslatePoint(new Point(), DebugTools).Y + firstRow.ActualHeight <= DebugTools.ActualHeight + 1 &&
+                DebugTools.DeleteBreakpoint.TranslatePoint(new Point(DebugTools.DeleteBreakpoint.ActualWidth, 0), DebugTools).X <= DebugTools.ActualWidth,
+                "Narrow breakpoint panel keeps actions and the first row in view");
+            Render(DebugTools, Path.Combine(directory, "breakpoints-narrow-24.png"));
+        }
+        finally
+        {
+            DebugTools.Width = originalWidth;
+            DebugTools.HorizontalAlignment = originalAlignment;
+            ApplyTypography(originalTypography);
+            DebugTools.ShowDisassembly();
+            await Settle();
+        }
         Width = 1460;
         Height = 920;
         await services.Debugger.RefreshAsync(1);
         await Settle();
         Check(debugMargin!.SelectedLine == F407DebugExample.Call, "Selected stack frame marker");
         Check(DebugTools.DisassemblyCurrentAddress == pc, "Selecting a caller must not replace the actual PC highlight");
-        DebugOut_Click(this, new RoutedEventArgs());
+        PressDebugShortcut(Key.F11, ModifierKeys.Control);
         await pendingOperation;
         await WaitStopped();
         Check(services.Debugger.Snapshot.Frames.Length == 1 && !DebugOutButton.IsEnabled, "Outermost controls");
-        await services.Debugger.ChangeBreakpointAsync(services.Debugger.Breakpoints.Single().Id, false);
+        var outerStatus = Status.Text;
+        PressDebugShortcut(Key.F11, ModifierKeys.Control);
+        await pendingOperation;
+        Check(Status.Text == outerStatus && services.Debugger.State == DebugState.Stopped, "Outermost Ctrl+F11 must not submit an invalid action");
+        SourceEditor.TextArea.Caret.Line = F407DebugExample.Call;
+        PressDebugShortcut(Key.F9, ModifierKeys.Control);
+        await pendingOperation;
+        Check(!services.Debugger.Breakpoints.Single().Enabled, "Ctrl+F9 disables the breakpoint at the caret");
         DebugContinue_Click(this, new RoutedEventArgs());
         await pendingOperation;
         await Settle();
         Check(services.Debugger.State == DebugState.Running && Status.Text == services.Debugger.Reason && DebugStateText.Text == Status.Text,
             "Running state must reach both debug toolbar and bottom status");
+        Check(!DebugSourceBreakpointMenu.IsEnabled && !DebugSourceEnableMenu.IsEnabled && !DebugSourceSettingsMenu.IsEnabled &&
+            !DebugRunToMenu.IsEnabled && !debugMargin!.CanEdit && !debugMargin.CanRunToCursor, "Running disables all source breakpoint commands");
+        PressDebugShortcut(Key.F5);
+        PressDebugShortcut(Key.F10);
+        PressDebugShortcut(Key.F11);
+        PressDebugShortcut(Key.F10, ModifierKeys.Control);
+        PressDebugShortcut(Key.F11, ModifierKeys.Control);
+        await pendingOperation;
+        Check(services.Debugger.State == DebugState.Running && Status.Text == services.Debugger.Reason, "Running ignores disabled debug shortcuts without errors");
         Check(!DebugTools.CanReadDisassembly && DebugTools.DisassemblyCurrentAddress is null && DebugTools.DisassemblyStatus.Contains("上次暂停快照", StringComparison.Ordinal), "Running disassembly must be read-disabled and visibly stale");
         Check(diagnosticsPausedForDebug && services.Intelligence.DiagnosticsSuspended, "Live diagnostics remain suspended while running");
         DebugPause_Click(this, new RoutedEventArgs());
         await pendingOperation;
         await WaitStopped();
         Check(Status.Text == services.Debugger.Reason, "Pause notification must refresh bottom status");
+        Check(DebugSourceBreakpointMenu.IsEnabled && DebugRunToMenu.IsEnabled && debugMargin!.CanEdit && debugMargin.CanRunToCursor, "Pause restores breakpoint commands and run to cursor");
         Check(DebugTools.CanReadDisassembly && DebugTools.DisassemblyCurrentAddress is not null, "Pause must automatically refresh disassembly");
         DebugStop_Click(this, new RoutedEventArgs());
         await pendingOperation;

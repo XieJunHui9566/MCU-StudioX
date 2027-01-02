@@ -14,13 +14,16 @@ public sealed class GdbProcessTransport : IGdbMiTransport
     private readonly ConcurrentDictionary<int, TaskCompletionSource<string>> pending = new();
     private readonly SemaphoreSlim writes = new(1, 1);
     private readonly List<Task> readers = [];
-    private readonly List<ToolUsageLease> toolLeases = [];
+    private readonly List<IDisposable> toolLeases = [];
     private ProbeLease? lease;
     private ToolWorkspace? imageWorkspace;
+    private IDisposable? imageLease;
+    private IDisposable? boardLease;
     private readonly ProcessJob job;
     private readonly StreamWriter log;
     private readonly object logSync = new();
-    private StringBuilder? stLinkStartup;
+    private StringBuilder? swdStartup;
+    private TimeSpan verificationTimeout = TimeSpan.FromMinutes(2);
     private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource resetReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool waitingForReset;
@@ -95,7 +98,10 @@ public sealed class GdbProcessTransport : IGdbMiTransport
         token.ThrowIfCancellationRequested();
         var plan = OpenOcdDebugPlanner.Create(preparation.ProjectDirectory, preparation.Configuration, preparation.Tools, preparation.Elf,
             connectUnderReset: preparation.ConnectUnderReset, useStLinkHla: preparation.UseStLinkHla);
-        var transport = new GdbProcessTransport(preparation.LogPath, OpenOcdDebugPlanner.ResolveTarget(preparation.Configuration));
+        var transport = new GdbProcessTransport(preparation.LogPath, OpenOcdDebugPlanner.ResolveTarget(preparation.Configuration))
+        {
+            verificationTimeout = TimeSpan.FromMinutes(preparation.VerificationMinutes)
+        };
         try
         {
             // CubeMX 预设及用户链接选项可能剥离符号。让实际 GDB 在目标暂停之前判断，并复用同一进程。
@@ -148,12 +154,23 @@ public sealed class GdbProcessTransport : IGdbMiTransport
             listener.Stop();
             tclListener.Stop();
             token.ThrowIfCancellationRequested();
-            if (OpenOcdDebugPlanner.SupportsStLinkHla(preparation.Configuration))
+            if (Stm32SwdPolicy.Applies(preparation.Configuration))
             {
-                transport.stLinkStartup = new StringBuilder();
-                var driver = preparation.UseStLinkHla ? "HLA" : "DAPDirect";
+                transport.swdStartup = new StringBuilder();
+                var driver = preparation.Configuration.Options.ProbeId == "cmsis-dap" ? "CMSIS-DAP" :
+                    preparation.UseStLinkHla ? "ST-Link HLA" : "ST-Link DAPDirect";
                 var speed = OpenOcdDebugPlanner.DebugSpeedKhz(preparation.Configuration);
-                transport.WriteLog($"ST-Link {driver} / SWD {speed} kHz / connectUnderReset={preparation.ConnectUnderReset}");
+                transport.WriteLog($"{driver} / SWD {speed} kHz / connectUnderReset={preparation.ConnectUnderReset}");
+            }
+            if (preparation.Configuration.VendorDriver is { } vendorDriver)
+            {
+                transport.toolLeases.Add(vendorDriver.Acquire());
+            }
+            transport.boardLease = await OpenOcdService.VerifyBoardAsync(preparation.Configuration, preparation.Tools, transport.imageWorkspace, token);
+            if (preparation.BuildGuard is { } guard)
+
+            {
+                transport.imageLease = await guard.AcquireAsync(preparation.ProjectDirectory, preparation.Elf, transport.imageWorkspace, token);
             }
             transport.openocd = transport.Launch(plan.OpenOcd, plan.OpenOcdArguments, preparation, openOcd: true);
             transport.progress = preparation.Progress;
@@ -172,13 +189,14 @@ public sealed class GdbProcessTransport : IGdbMiTransport
         {
             // 退出通知可能先于最后几行 stderr 到达。回收并读完两条管道后再归因，避免只看到 exit=1。
             await transport.DisposeAsync();
-            if (!token.IsCancellationRequested && transport.stLinkStartup is { Length: > 0 } output &&
-                OpenOcdDebugDiagnostics.F103StLinkFailure(output.ToString(), preparation.UseStLinkHla,
+            if (!token.IsCancellationRequested && transport.swdStartup is { Length: > 0 } output &&
+                OpenOcdDebugDiagnostics.Stm32SwdFailure(preparation.Configuration, output.ToString(), preparation.UseStLinkHla,
                     preparation.ConnectUnderReset, error) is { } diagnostic)
             {
-                if (diagnostic.Code is "DEBUG_STLINK_ID" or "DEBUG_STLINK_SWD")
+                if (diagnostic.Code is "DEBUG_STLINK_ID" or "DEBUG_STLINK_SWD" or "DEBUG_DAP_ID" or "DEBUG_DAP_SWD")
                 {
-                    preparation.Progress?.Report(new("probe", "已访问 ST-Link，目标连接未完成。", true));
+                    var probe = OpenOcdDebugPlanner.ResolveProbe(preparation.Configuration);
+                    preparation.Progress?.Report(new("probe", $"已访问 {probe.DisplayName}，目标连接未完成。", true));
                     preparation.Progress?.Report(new("target", diagnostic.Message.Split('\n', 2)[0]));
                 }
                 throw diagnostic;
@@ -225,23 +243,32 @@ public sealed class GdbProcessTransport : IGdbMiTransport
                     throw new IOException("调试器输出记录过长。");
                 }
                 WriteLog(channel + " < " + line);
-                if (channel == "OpenOCD" && stLinkStartup is not null && (!ready.Task.IsCompletedSuccessfully ||
+                if (channel == "OpenOCD" && swdStartup is not null && (!ready.Task.IsCompletedSuccessfully ||
                     waitingForReset && !resetReady.Task.IsCompletedSuccessfully))
                 {
                     lock (logSync)
                     {
                         // 只保留启动末尾，完整输出仍按原样保存在会话日志。
                         const int limit = 8192;
-                        stLinkStartup.AppendLine(line.Length <= limit ? line : line[^limit..]);
-                        if (stLinkStartup.Length > limit)
+                        swdStartup.AppendLine(line.Length <= limit ? line : line[^limit..]);
+                        if (swdStartup.Length > limit)
                         {
-                            stLinkStartup.Remove(0, stLinkStartup.Length - limit);
+                            swdStartup.Remove(0, swdStartup.Length - limit);
                         }
                     }
                 }
-                if (channel == "OpenOCD" && (line.Contains("STLINK", StringComparison.Ordinal) || line.Contains("Examination succeed", StringComparison.Ordinal) || line.Contains("processor detected", StringComparison.Ordinal)))
+                if (channel == "OpenOCD")
                 {
-                    progress?.Report(new(line.Contains("STLINK", StringComparison.Ordinal) ? "probe" : "target", line));
+                    if (line.Contains("STLINK", StringComparison.Ordinal) || line.Contains("CMSIS-DAP:", StringComparison.Ordinal))
+
+                    {
+                        progress?.Report(new("probe", line));
+                    }
+                    else if (line.Contains("Examination succeed", StringComparison.Ordinal) || line.Contains("processor detected", StringComparison.Ordinal))
+
+                    {
+                        progress?.Report(new("target", line));
+                    }
                 }
                 if (channel == "OpenOCD" && line.Trim() == "STUDIOX_RESET_HALTED")
                 {
@@ -348,7 +375,7 @@ public sealed class GdbProcessTransport : IGdbMiTransport
             throw new InvalidOperationException("Duplicate MI token.");
         }
         // 低速 SWD 的大映像校验允许更长时间；排队、管道发送和应答共用同一个截止时间。
-        var timeout = command.Contains("monitor verify_image ", StringComparison.Ordinal) ? TimeSpan.FromMinutes(2) : TimeSpan.FromSeconds(20);
+        var timeout = command.Contains("monitor verify_image ", StringComparison.Ordinal) ? verificationTimeout : TimeSpan.FromSeconds(20);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(timeout);
         try
@@ -490,6 +517,8 @@ public sealed class GdbProcessTransport : IGdbMiTransport
             {
                 gdb?.Dispose();
                 openocd?.Dispose();
+                boardLease?.Dispose();
+                imageLease?.Dispose();
                 imageWorkspace?.Dispose();
                 try
                 {

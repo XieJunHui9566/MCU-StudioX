@@ -5,6 +5,25 @@ using StudioX.Engine;
 using StudioX.Engine.Svd;
 using StudioX.Foundation;
 
+if (args is ["--coredump", var catalog, var fixtures, var directory])
+{
+    var destination = Path.GetFullPath(directory);
+    if (Directory.Exists(destination))
+    {
+        throw new IOException("需要新的离线验证目录。");
+    }
+    Directory.CreateDirectory(destination);
+    await CoreDumpChecks.RunAsync(destination, catalog, fixtures, (passed, name) =>
+    {
+        if (!passed)
+        {
+            throw new InvalidOperationException(name);
+        }
+        Console.WriteLine("PASS " + name);
+    });
+    return;
+}
+
 if (args is ["--f407-restore", var hardwareProject, var hardwareTools, var hardwareSvd, var hardwareOutput])
 {
     await F407Acceptance.RunAsync(hardwareProject, hardwareTools, hardwareSvd, hardwareOutput);

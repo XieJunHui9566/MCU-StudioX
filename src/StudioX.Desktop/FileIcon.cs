@@ -47,6 +47,10 @@ public sealed class FileIcon : FrameworkElement
         {
             return ("cmake", "");
         }
+        if (CodeLanguage.IsMarkdown(FileName))
+        {
+            return ("MD", "#64B9E8");
+        }
         var extension = System.IO.Path.GetExtension(FileName).ToLowerInvariant();
         return extension switch
         {
@@ -63,7 +67,7 @@ public sealed class FileIcon : FrameworkElement
             ".py" or ".pyw" or ".pyi" => ("PY", "#E4B957"),
             ".json" => ("{}", "#E4B957"),
             ".xml" or ".svd" => ("<>", "#53C59A"),
-            ".md" or ".txt" => ("T", "#A5B5CB"),
+            ".txt" => ("T", "#A5B5CB"),
             _ => ("·", "#A5B5CB")
         };
     }

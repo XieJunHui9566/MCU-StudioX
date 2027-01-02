@@ -40,6 +40,13 @@ public partial class Ag32SoftIpView : UserControl
         save = apply;
         blocks = Original.Select(p => p.Kind == Ag32SoftIpKind.OneWire ? p with { Parameter = OneWireMhz } : p).ToArray();
         InitializeComponent();
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible)
+            {
+                QueuePaths();
+            }
+        };
         foreach (var button in Palette.Children.OfType<Button>())
 
         {
@@ -59,6 +66,11 @@ public partial class Ag32SoftIpView : UserControl
         }
     }
 
+    private void Workspace_Changed(object sender, SizeChangedEventArgs e)
+    {
+        DockPanel.SetDock(Actions, e.NewSize.Width < FontSize * 38 ? Dock.Top : Dock.Right);
+    }
+
     private void LoadExample() => Change([
         new("key", Ag32SoftIpKind.Sync, "MCU", 2, "local"),
         new("filter", Ag32SoftIpKind.Debounce, "key.out", DefaultSamples(), "status.0"),
@@ -72,23 +84,33 @@ public partial class Ag32SoftIpView : UserControl
         return snapshot.Clocks.SysMhz is decimal mhz && mhz > 0 && mhz <= 16777216m / windowMicroseconds
             ? (int)Math.Ceiling(mhz * windowMicroseconds) : 1000000;
     }
-    private void Example_Click(object sender, RoutedEventArgs e) => LoadExample();
-    private void Interlock_Click(object sender, RoutedEventArgs e)
+    private void Example_Click(object sender, RoutedEventArgs e)
+    {
+        if (!Busy && blocks.Length == 0 && !HasManualBus)
+        {
+            LoadExample();
+        }
+    }
+    private async void Interlock_Click(object sender, RoutedEventArgs e)
     {
         var design = Ag32PinPlanningService.InterlockExample();
         Change(design, Array.FindIndex(design, ip => ip.Name == "guard"));
         ShowActiveModule();
-        if (Apply.IsEnabled)
+        var example = PreviewReady;
+        await example;
+        if (example == PreviewReady && Apply.IsEnabled && !Busy && !snapshot.Interconnect!.NeedsIpRefresh)
 
         {
             Report("字 0 · 位 2–0 选通道，位 3 使能，位 4/5 请求 A/B。停机输入及请求全低后，位 6 从 0 写 1 解锁。字 1 发送 SPI。状态位 0 故障，位 1 帧被阻止。外部输入经两级同步。");
         }
     }
 
-    private void Handshake_Click(object sender, RoutedEventArgs e)
+    private async void Handshake_Click(object sender, RoutedEventArgs e)
     {
         Change(Ag32PinPlanningService.HandshakeExample(), 1);
-        if (Apply.IsEnabled)
+        var example = PreviewReady;
+        await example;
+        if (example == PreviewReady && Apply.IsEnabled && !Busy && !snapshot.Interconnect!.NeedsIpRefresh)
 
         {
             Report("复位后请求保持低，等 armed 再发。ready 置高允许接收。请求保持到 ack 置高，撤销请求并等待 ack 回低。跨域返回的 ack 和 armed 也需同步。状态位 0 写 1 清除。");
@@ -432,42 +454,24 @@ public partial class Ag32SoftIpView : UserControl
             {
                 Inspect(blocks[active], keepField);
             }
-            DrawRows();
-            Apply.IsEnabled = false;
-            BudgetPanel.Visibility = Visibility.Collapsed;
-            Header.Text = Verilog.Text = Manifest.Text = RegisterView.Text = "";
-            var preview = Ag32PinPlanningService.PreviewSoftIp(snapshot, links, blocks);
-            Header.Text = preview.Header;
-            Verilog.Text = preview.Verilog;
-            Manifest.Text = preview.Manifest;
-            RegisterView.Text = preview.Registers;
-            ShowBudget(preview.Estimate);
-            if (blocks.ElementAtOrDefault(active) is { } current &&
-                preview.InstanceEstimates.TryGetValue(current.Name, out var cost) && cost.Unknown == 0)
+            var showExample = Example.IsEnabled;
+            FirstIp.Visibility = showExample ? Visibility.Visible : Visibility.Collapsed;
+            Workspace.Visibility = GraphSplitter.Visibility = showExample ? Visibility.Collapsed : Visibility.Visible;
+            GraphRow.MinHeight = showExample ? 0 : 146;
+            if (showExample)
             {
-                PackageInfo.Text += $" · 预估 {cost.Lut} LUT / {cost.M9k} M9K";
-                PackageInfo.ToolTip = current.Kind == Ag32SoftIpKind.Pwm ? "相同周期和对齐模式的共享时基只计入第一路。" :
-                    "按当前参数和接线估算，实际用量请查看布局报告。";
-                RunSelfTest.IsEnabled = true;
+                GraphRow.Height = new GridLength(0);
             }
-            Apply.IsEnabled = snapshot.Interconnect!.NeedsIpRefresh || !blocks.SequenceEqual(Original) || !links.SequenceEqual(snapshot.Interconnect.Links);
-            if (snapshot.Interconnect.NeedsIpRefresh)
+            else if (GraphRow.Height.Value == 0)
             {
-                var unsafePwm = snapshot.Interconnect.UnsafePwm;
-                Report(unsafePwm ? "旧版 PWM 存在综合输出异常风险。请应用 IP 与连线，更新生成区后重新编译。" :
-                    "此工程使用旧版轻量 IP。选择“应用 IP 与连线”可更新逻辑模板，保留原有参数和接线。", unsafePwm);
-                return;
+                GraphRow.Height = new GridLength(4, GridUnitType.Star);
             }
-            var extra = blocks.Any(p => p.UsesPads) ? "封装脚分配见端口清单。应用后请在引脚分配中补齐未绑定项。" :
-                !Palette.IsEnabled ? "已达到模块数量上限。" :
-                HasManualBus ? "手写 mem_ahb 已占用总线。" : "应用时一并保存当前片内连线。";
-            var bank = blocks.FirstOrDefault(p => p.Kind == Ag32SoftIpKind.Registers);
-            var usage = bank == null ? "" : $"  ·  AHB {bank.Parameter}/{Ag32AhbMap.MaxWords} 字";
-            Report($"SYSCLK {snapshot.Clocks.SysMhz} MHz  ·  {blocks.Length} 个模块{usage}  ·  {preview.Links.Sum(p => p.Width)} 位片内 GPIO。{extra}");
-        }
-        catch (StudioX.Foundation.StudioXException ex)
-        {
-            Report(ex.Message, true);
+            InspectorColumn.Width = blocks.Length == 0 ? new GridLength(0) : new GridLength(348);
+            if (!keepField || terminals.Count != blocks.Length)
+            {
+                DrawRows();
+            }
+            QueuePreview(keepField);
         }
         finally
         {
@@ -476,8 +480,49 @@ public partial class Ag32SoftIpView : UserControl
         }
     }
 
+    private void ShowPreview(Ag32SoftIpPreview preview)
+    {
+        Header.Text = preview.Header;
+        Verilog.Text = preview.Verilog;
+        Manifest.Text = preview.Manifest;
+        RegisterView.Text = preview.Registers;
+        ShowBudget(preview.Estimate);
+        ShowSelectedEstimate(preview);
+        Apply.IsEnabled = snapshot.Interconnect!.NeedsIpRefresh || !blocks.SequenceEqual(Original) || !links.SequenceEqual(snapshot.Interconnect.Links);
+        if (packageCheck != null)
+        {
+            return;
+        }
+        if (snapshot.Interconnect.NeedsIpRefresh)
+        {
+            var unsafePwm = snapshot.Interconnect.UnsafePwm;
+            Report(unsafePwm ? "旧版 PWM 存在综合输出异常风险。请应用 IP 与连线，更新生成区后重新编译。" :
+                "此工程使用旧版轻量 IP。选择“应用 IP 与连线”可更新逻辑模板，保留原有参数和接线。", unsafePwm);
+            return;
+        }
+        var extra = blocks.Any(p => p.UsesPads) ? "封装脚分配见端口清单。应用后请在引脚分配中补齐未绑定项。" :
+            !Palette.IsEnabled ? "已达到模块数量上限。" :
+            HasManualBus ? "手写 mem_ahb 已占用总线。" : "应用时一并保存当前片内连线。";
+        var bank = blocks.FirstOrDefault(p => p.Kind == Ag32SoftIpKind.Registers);
+        var usage = bank == null ? "" : $"  ·  AHB {bank.Parameter}/{Ag32AhbMap.MaxWords} 字";
+        Report($"SYSCLK {snapshot.Clocks.SysMhz} MHz  ·  {blocks.Length} 个模块{usage}  ·  {preview.Links.Sum(p => p.Width)} 位片内 GPIO。{extra}");
+    }
+
+    private void ShowSelectedEstimate(Ag32SoftIpPreview preview)
+    {
+        if (blocks.ElementAtOrDefault(active) is { } current &&
+            preview.InstanceEstimates.TryGetValue(current.Name, out var cost) && cost.Unknown == 0)
+        {
+            PackageInfo.Text += $" · 预估 {cost.Lut} LUT / {cost.M9k} M9K";
+            PackageInfo.ToolTip = current.Kind == Ag32SoftIpKind.Pwm ? "相同周期和对齐模式的共享时基只计入第一路。" :
+                "按当前参数和接线估算，实际用量请查看布局报告。";
+            RunSelfTest.IsEnabled = true;
+        }
+    }
+
     private void Inspect(Ag32SoftIp p, bool keepField)
     {
+        PackageInfo.ToolTip = null;
         var definition = p.Definition.Descriptor;
         TitleLine.Text = definition.Title;
         PackageTools.Visibility = definition.FormatVersion == 3 ? Visibility.Visible : Visibility.Collapsed;
@@ -590,9 +635,21 @@ public partial class Ag32SoftIpView : UserControl
 
     private async void Apply_Click(object sender, RoutedEventArgs e) => await ApplyDraftAsync();
 
+    internal Func<bool>? CheckPendingPort
+    {
+        get; init;
+    }
+
     internal async Task ApplyDraftAsync()
     {
-        if (saving || !Apply.IsEnabled)
+        if (Busy || InDetail)
+        {
+            return;
+        }
+        // 快捷键可能早于最后一次输入的防抖。只提交按键当时的草稿，切页或继续编辑都不代为保存。
+        var requested = PreviewReady;
+        await requested;
+        if (requested != PreviewReady || Busy || InDetail || !IsVisible || !Apply.IsEnabled || CheckPendingPort?.Invoke() == true)
         {
             return;
         }

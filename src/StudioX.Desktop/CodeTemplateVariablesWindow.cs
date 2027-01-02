@@ -17,7 +17,7 @@ internal sealed class CodeTemplateVariablesWindow : Window
     {
         Title = "填写模板变量 · " + template.Name;
         Width = 850;
-        Height = 680;
+        Height = Math.Min(680, SystemParameters.WorkArea.Height - 48);
         MinWidth = 600;
         MinHeight = 450;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -28,7 +28,7 @@ internal sealed class CodeTemplateVariablesWindow : Window
         root.RowDefinitions.Add(new()
         {
             Height = GridLength.Auto,
-            MaxHeight = 230
+            MaxHeight = 190
         });
         root.RowDefinitions.Add(new());
         root.RowDefinitions.Add(new()
@@ -40,7 +40,7 @@ internal sealed class CodeTemplateVariablesWindow : Window
         var fields = new StackPanel();
         foreach (var parameter in CodeTemplateExpander.Describe(template.Body))
         {
-            fields.Children.Add(new TextBlock { Text = parameter.Name, Margin = new(0, 0, 0, 4) });
+            fields.Children.Add(new TextBlock { Text = parameter.Name, TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 0, 4) });
             var input = new TextBox { Text = parameter.DefaultValue, Margin = new(0, 0, 0, 8), MaxLength = CodeTemplateService.MaximumBodyLength };
             Fields.Add(parameter.Name, input);
             fields.Children.Add(input);
@@ -53,7 +53,7 @@ internal sealed class CodeTemplateVariablesWindow : Window
         Preview.SetResourceReference(BackgroundProperty, "EditorSurface");
         Preview.SetResourceReference(ForegroundProperty, "Text");
         var footer = new StackPanel();
-        footer.Children.Add(status);
+        footer.Children.Add(new ScrollViewer { Content = status, MaxHeight = 70, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         insert.Click += (_, _) =>
         {
@@ -86,6 +86,7 @@ internal sealed class CodeTemplateVariablesWindow : Window
                 Expansion = expand(Fields.ToDictionary(p => p.Key, p => p.Value.Text, StringComparer.Ordinal));
                 Preview.Text = Expansion.Text;
                 status.Text = "同名变量一起替换，插入后可一次撤销。";
+                status.ToolTip = null;
                 insert.IsEnabled = true;
             }
             catch (Exception ex)

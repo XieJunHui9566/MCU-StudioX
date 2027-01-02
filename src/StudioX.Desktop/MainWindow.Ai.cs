@@ -60,7 +60,7 @@ public partial class MainWindow
 
     private bool HasUnsavedAiProjectChanges() => InterconnectDocument is { HasDraft: true } or { Busy: true } ||
         editorDocuments.Any(session => session.IsDirty) ||
-        (ag32PinPlanProject == projectDirectory && Ag32PinMapping.Planner.HasChanges);
+        (ag32PinPlanProject == projectDirectory && Ag32PinMapping.ExistingPlanner is { HasChanges: true });
 
     private void QueueAiMcpSessionDisposal()
     {
@@ -91,6 +91,7 @@ public partial class MainWindow
 
     private async void AiSettingsMenu_Click(object sender, RoutedEventArgs e)
     {
+        CancelInlineCompletion();
         if (aiCancellation is not null || aiConversationOperationBusy)
         {
             Status.Text = "请先停止当前 AI 请求。";
@@ -195,6 +196,7 @@ public partial class MainWindow
         {
             aiDisplaySettings = null;
             aiApiConfigured = false;
+            ConfigureInlineCompletion(null);
             AiTranscript.Visibility = AiStatus.Visibility = Visibility.Visible;
             AiEmptyHint.Visibility = AiPromptPanel.Visibility = Visibility.Collapsed;
             AiUnconfiguredHint.Text = "API 设置不可用";
@@ -209,6 +211,7 @@ public partial class MainWindow
         var wasConfigured = aiApiConfigured;
         aiDisplaySettings = settings;
         aiApiConfigured = configured;
+        ConfigureInlineCompletion(configured ? settings : null);
         AiPopupModelName.Text = settings.Model;
         AiTranscript.Visibility = Visibility.Visible;
         AiUnconfiguredHint.Text = "未配置 API";

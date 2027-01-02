@@ -35,19 +35,19 @@ function Get-Ag32ReleasePacks([string]$CatalogRoot)
 {
     $expected = @{
         'studiox.preview.ag32vf303' = @{
-            version = '0.1.6'
+            version = '0.1.7'
             devices = @('AG32VF303KCU6', 'AG32VF303CCT6', 'AG32VF303VCT6')
         }
         'agm.ag32vf407'             = @{
-            version = '0.1.4'
+            version = '0.1.5'
             devices = @('AG32VF407RGT6', 'AG32VF407VGT6')
         }
         'agm.ag32vh303'             = @{
-            version = '0.1.4'
+            version = '0.1.5'
             devices = @('AG32VH303RCT6')
         }
         'agm.ag32vh407'             = @{
-            version = '0.1.4'
+            version = '0.1.5'
             devices = @('AG32VH407VGT6')
         }
     }
@@ -128,6 +128,11 @@ function Get-Ag32ReleasePacks([string]$CatalogRoot)
                 $reader.Dispose()
             }
             $archiveIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+            $rtosFiles = @($archive.Entries.FullName | Where-Object { $_ -like 'templates/freertos/*' } | Sort-Object)
+            if (($rtosFiles -join ',') -cne 'templates/freertos/FreeRTOSConfig.h,templates/freertos/main.c')
+            {
+                throw "AG32 FreeRTOS must contain only the configuration and blank entry: $source"
+            }
             foreach ($device in @($manifest.devices))
             {
                 if (!$archiveIds.Add($device.id))
@@ -136,6 +141,8 @@ function Get-Ag32ReleasePacks([string]$CatalogRoot)
                 }
                 if ((@($device.templates.id) -join ',') -cne 'minimal,freertos-mcu' -or
                     $device.templates[0].entryFile -cne 'templates/blank/main.c' -or
+                    $device.templates[1].entryFile -cne 'templates/freertos/main.c' -or
+                    $device.templates[1].PSObject.Properties['ag32Sources'] -or
                     !$archive.GetEntry('templates/blank/main.c') -or $archive.GetEntry('templates/editor-demo/main.c'))
                 {
                     throw "AG32 archive must contain only the blank and FreeRTOS templates: $($device.id)"

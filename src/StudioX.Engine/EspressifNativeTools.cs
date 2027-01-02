@@ -6,10 +6,11 @@ using StudioX.Foundation;
 /// <summary>保留目标编译器文件名，在 CMake 检测与引导程序子工程中绑定同一组已锁定工具。</summary>
 internal static class EspressifNativeTools
 {
-    internal const int Revision = 7;
-    internal static int RevisionFor(EspressifProjectSettings sdk) => sdk.Framework == "esp8266-rtos-sdk" ? 8 : Revision;
+    internal const int Revision = 11;
+    internal static int RevisionFor(string? compilerLauncher) => Revision + (compilerLauncher is null ? 0 : 2);
 
-    internal static async Task<string[]> PrepareAsync(string build, ResolvedToolset tools, EspressifProjectSettings sdk, CancellationToken token)
+    internal static async Task<string[]> PrepareAsync(string build, ResolvedToolset tools, EspressifProjectSettings sdk,
+        CancellationToken token, string? compilerLauncher = null)
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -19,158 +20,30 @@ internal static class EspressifNativeTools
         var xtensa = EspressifXtensaBinding.Create(tools, sdk);
         var hook = PathBoundary.Resolve(build, "studiox-native-tools.cmake");
         var script = new StringBuilder("# StudioX generated native paths; keep compiler basenames and SDK flags.\n");
-        if (sdk.Framework == "esp8266-rtos-sdk")
+        await AppendOptionalRomSymbolsAsync(script, tools, token);
+        if (compilerLauncher is not null)
         {
-            // SDK 3.4 把路径写为未加引号的 set()，带空格的已安装 SDK 因而丢失全部组件。
-            // 仅覆盖本次 CMake 的属性序列化，不修改 SDK、组件依赖和寄存器/代码生成规则。
-            script.AppendLine("""
-                function(_studiox_property_line file name value)
-                    set(delimiter "==")
-                    string(FIND "${value}" "]${delimiter}]" found)
-                    while(NOT found EQUAL -1)
-                        string(APPEND delimiter "=")
-                        string(FIND "${value}" "]${delimiter}]" found)
-                    endwhile()
-                    file(APPEND "${file}" "set(${name} [${delimiter}[${value}]${delimiter}])\n")
-                endfunction()
-                function(__build_write_properties output_file)
-                    file(WRITE "${output_file}" "")
-                    idf_build_get_property(properties __BUILD_PROPERTIES)
-                    foreach(property ${properties})
-                        idf_build_get_property(value ${property})
-                        _studiox_property_line("${output_file}" "${property}" "${value}")
-                    endforeach()
-                endfunction()
-                function(__component_write_properties output_file)
-                    file(WRITE "${output_file}" "")
-                    idf_build_get_property(targets __COMPONENT_TARGETS)
-                    foreach(target ${targets})
-                        __component_get_property(properties ${target} __COMPONENT_PROPERTIES)
-                        foreach(property ${properties})
-                            __component_get_property(value ${target} ${property})
-                            _studiox_property_line("${output_file}" "__component_${target}_${property}" "${value}")
-                        endforeach()
-                    endforeach()
-                endfunction()
+            AppendCompilerLauncher(script, EspressifNativePath.ForExecutable(compilerLauncher).Replace('\\', '/'));
+        }
+        if (xtensa is not null || compilerLauncher is not null)
+        {
+            // IDF 会并行运行主工程和引导程序的 Ninja。限制默认编译峰值，保留工程明确声明的任务池。
+            script.AppendLine($$"""
+                if(CMAKE_GENERATOR STREQUAL "Ninja" AND NOT DEFINED CMAKE_JOB_POOL_COMPILE AND NOT DEFINED CMAKE_JOB_POOLS)
+                    get_property(_studiox_has_pools GLOBAL PROPERTY JOB_POOLS SET)
+                    if(NOT _studiox_has_pools)
+                        if(BOOTLOADER_BUILD OR CMAKE_PROJECT_NAME STREQUAL "bootloader")
+                            set(CMAKE_JOB_POOLS studiox_compile={{BuildParallelism.BootloaderJobs}})
+                        else()
+                            set(CMAKE_JOB_POOLS studiox_compile={{BuildParallelism.EspJobs}})
+                        endif()
+                        set(CMAKE_JOB_POOL_COMPILE studiox_compile)
+                    endif()
+                endif()
                 """);
         }
         var sdkDirectory = tools.ResourceDirectory("idf").Replace('\\', '/');
         var nativeSdkDirectory = EspressifNativePath.For(tools.ResourceDirectory("idf")).Replace('\\', '/');
-        if (sdk.Framework == "esp8266-rtos-sdk")
-        {
-            script.AppendLine($$$"""
-                function(__component_get_property variable component property)
-                    get_property(value TARGET ${component} PROPERTY ${property})
-                    string(REPLACE "{{{sdkDirectory}}}/" "{{{nativeSdkDirectory}}}/" value "${value}")
-                    set(${variable} "${value}" PARENT_SCOPE)
-                endfunction()
-                function(__ldgen_add_fragment_files fragment_files)
-                    spaces2list(fragment_files)
-                    set(fragments "")
-                    foreach(fragment ${fragment_files})
-                        get_filename_component(path "${fragment}" ABSOLUTE)
-                        string(REPLACE "{{{sdkDirectory}}}/" "{{{nativeSdkDirectory}}}/" path "${path}")
-                        list(APPEND fragments "${path}")
-                    endforeach()
-                    idf_build_set_property(__LDGEN_FRAGMENT_FILES "${fragments}" APPEND)
-                endfunction()
-                function(__ldgen_process_template template output)
-                    idf_build_get_property(idf_path IDF_PATH)
-                    idf_build_get_property(build_dir BUILD_DIR)
-                    idf_build_get_property(libraries __LDGEN_LIBRARIES GENERATOR_EXPRESSION)
-                    file(GENERATE OUTPUT "${build_dir}/ldgen_libraries.in" CONTENT "$<JOIN:${libraries},\n>")
-                    file(GENERATE OUTPUT "${build_dir}/ldgen_libraries" INPUT "${build_dir}/ldgen_libraries.in")
-                    set_property(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" APPEND PROPERTY ADDITIONAL_MAKE_CLEAN_FILES
-                        "${build_dir}/ldgen_libraries.in" "${build_dir}/ldgen_libraries")
-                    idf_build_get_property(fragments __LDGEN_FRAGMENT_FILES GENERATOR_EXPRESSION)
-                    idf_build_get_property(depends __LDGEN_DEPENDS GENERATOR_EXPRESSION)
-                    idf_build_get_property(sdkconfig SDKCONFIG)
-                    idf_build_get_property(kconfig __ROOT_KCONFIG)
-                    idf_build_get_property(config_env CONFIG_ENV_PATH)
-                    idf_build_get_property(python PYTHON)
-                    add_custom_command(OUTPUT "${output}"
-                        COMMAND "${python}" "${idf_path}/tools/ldgen/ldgen.py"
-                            --config "${sdkconfig}" --fragments "${fragments}"
-                            --input "${template}" --output "${output}" --kconfig "${kconfig}"
-                            --env-file "${config_env}" --libraries-file "${build_dir}/ldgen_libraries"
-                            --objdump "${CMAKE_OBJDUMP}"
-                        DEPENDS "${template}" ${fragments} ${depends} "${sdkconfig}"
-                        VERBATIM COMMAND_EXPAND_LISTS)
-                    get_filename_component(name "${output}" NAME)
-                    add_custom_target(__ldgen_output_${name} DEPENDS "${output}")
-                    add_dependencies(__idf_build_target __ldgen_output_${name})
-                    idf_build_set_property(__LINK_DEPENDS "${output}" APPEND)
-                endfunction()
-                include(ExternalProject)
-                if(NOT COMMAND _externalproject_add)
-                    function(_studiox_external_argument variable value)
-                        set(delimiter "==")
-                        string(FIND "${value}" "]${delimiter}]" found)
-                        while(NOT found EQUAL -1)
-                            string(APPEND delimiter "=")
-                            string(FIND "${value}" "]${delimiter}]" found)
-                        endwhile()
-                        set(${variable} "${${variable}} [${delimiter}[${value}]${delimiter}]" PARENT_SCOPE)
-                    endfunction()
-                    function(externalproject_add name)
-                        set(invocation "_externalproject_add(")
-                        math(EXPR last "${ARGC} - 1")
-                        foreach(index RANGE 0 ${last})
-                            set(argument "${ARGV${index}}")
-                            _studiox_external_argument(invocation "${argument}")
-                            if(name STREQUAL "bootloader" AND argument STREQUAL "CMAKE_ARGS")
-                                foreach(flag CMAKE_PROJECT_TOP_LEVEL_INCLUDES CMAKE_USER_MAKE_RULES_OVERRIDE_C CMAKE_USER_MAKE_RULES_OVERRIDE_CXX CMAKE_USER_MAKE_RULES_OVERRIDE_ASM)
-                                    _studiox_external_argument(invocation "-D${flag}=${CMAKE_CURRENT_FUNCTION_LIST_FILE}")
-                                endforeach()
-                                _studiox_external_argument(invocation "-DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}")
-                            endif()
-                        endforeach()
-                        # 每个原始实参都使用独立 bracket literal，包括 INSTALL_COMMAND 的空字符串；不二次展开内容。
-                        string(APPEND invocation ")")
-                        cmake_language(EVAL CODE "${invocation}")
-                    endfunction()
-                endif()
-                """);
-            // 旧 Kconfig 用空格分隔文件列表；组件发现可能已还原 SDK 的长路径，必须在生成列表前换回兼容路径。
-            script.AppendLine($$$"""
-                function(__kconfig_component_init component_target)
-                    __component_get_property(directory ${component_target} COMPONENT_DIR)
-                    file(GLOB kconfig "${directory}/Kconfig")
-                    string(REPLACE "{{{sdkDirectory}}}/" "{{{nativeSdkDirectory}}}/" kconfig "${kconfig}")
-                    __component_set_property(${component_target} KCONFIG "${kconfig}")
-                    file(GLOB kconfig "${directory}/Kconfig.projbuild")
-                    string(REPLACE "{{{sdkDirectory}}}/" "{{{nativeSdkDirectory}}}/" kconfig "${kconfig}")
-                    __component_set_property(${component_target} KCONFIG_PROJBUILD "${kconfig}")
-                endfunction()
-                if(COMMAND idf_build_get_property AND TARGET __idf_build_target)
-                    idf_build_get_property(_studiox_components __COMPONENT_TARGETS)
-                    foreach(_studiox_component ${_studiox_components})
-                        __kconfig_component_init(${_studiox_component})
-                    endforeach()
-                    function(_studiox_normalize_sdk_links)
-                        idf_build_get_property(components __BUILD_COMPONENT_TARGETS)
-                        set(libraries "")
-                        foreach(component ${components})
-                            __component_get_property(library ${component} COMPONENT_LIB)
-                            list(APPEND libraries ${library})
-                        endforeach()
-                        if(TARGET "${CMAKE_PROJECT_NAME}.elf")
-                            list(APPEND libraries "${CMAKE_PROJECT_NAME}.elf")
-                        endif()
-                        foreach(library ${libraries})
-                            foreach(property LINK_LIBRARIES INTERFACE_LINK_LIBRARIES LINK_OPTIONS INTERFACE_LINK_OPTIONS LINK_DIRECTORIES INTERFACE_LINK_DIRECTORIES)
-                                get_target_property(value ${library} ${property})
-                                if(value)
-                                    string(REPLACE "{{{sdkDirectory}}}/" "{{{nativeSdkDirectory}}}/" value "${value}")
-                                    set_property(TARGET ${library} PROPERTY ${property} "${value}")
-                                endif()
-                            endforeach()
-                        endforeach()
-                    endfunction()
-                    cmake_language(DEFER CALL _studiox_normalize_sdk_links)
-                endif()
-                """);
-        }
         // IDF 的链接片段收集会按空格拆分绝对 SDK 路径，蓝牙控制器片段因此成为不存在的依赖。
         // 只在生成的 hook 中绑定已锁定 SDK 的原生目录，不改写共享 SDK 或用户片段。
         script.Append("if(COMMAND __ldgen_add_fragment_files AND NOT COMMAND ___ldgen_add_fragment_files)\n" +
@@ -203,11 +76,30 @@ internal static class EspressifNativeTools
         if (xtensa is not null)
         {
             // 保留裸 SO 名作为 GCC 多库选择键；绝对配置文件由本次进程环境绑定，不能把 -mdynconfig 改成绝对路径丢失多库。
+            // IDF 5.5 会把上次缓存的 FLAGS 再导入 toolchain/*flags。旧缓存已包含本项时，
+            // 仅移除 SDK 生成的响应文件中完全相同的一项。保留其他选项及冲突配置的原始诊断。
+            script.AppendLine($$"""
+                if(COMMAND idf_toolchain_remove_flags AND DEFINED IDF_TOOLCHAIN_BUILD_DIR)
+                    file(REAL_PATH "${IDF_TOOLCHAIN_BUILD_DIR}" _studiox_flags_dir)
+                    file(REAL_PATH "${CMAKE_BINARY_DIR}/toolchain" _studiox_expected_dir)
+                    if(_studiox_flags_dir STREQUAL _studiox_expected_dir)
+                        foreach(_studiox_flags_file IN ITEMS cflags cxxflags asmflags)
+                            if(EXISTS "${_studiox_flags_dir}/${_studiox_flags_file}")
+                                file(STRINGS "${_studiox_flags_dir}/${_studiox_flags_file}" _studiox_previous
+                                     REGEX "^-mdynconfig={{xtensa.ConfigName.Replace(".", "[.]")}}$")
+                                if(_studiox_previous)
+                                    idf_toolchain_remove_flags(COMPILE_OPTIONS "^-mdynconfig={{xtensa.ConfigName.Replace(".", "[.]")}}$")
+                                    break()
+                                endif()
+                            endif()
+                        endforeach()
+                    endif()
+                endif()
+                """);
             foreach (var language in new[] { "C", "CXX", "ASM" })
             {
                 script.AppendLine($"if(NOT \" ${{CMAKE_{language}_FLAGS}} \" MATCHES \" -mdynconfig={xtensa.ConfigName.Replace(".", "[.]")} \")");
                 script.AppendLine($"  string(APPEND CMAKE_{language}_FLAGS \" -mdynconfig={xtensa.ConfigName}\")");
-                script.AppendLine($"  set(CMAKE_{language}_FLAGS \"${{CMAKE_{language}_FLAGS}}\" CACHE STRING \"SDK and locked Xtensa config\" FORCE)");
                 script.AppendLine("endif()");
             }
         }
@@ -248,10 +140,157 @@ internal static class EspressifNativeTools
             "    endif()\n" +
             "  endforeach()\n" +
             "endif()\n");
-        await File.WriteAllTextAsync(hook, script.ToString(), token);
+        await WriteHookAsync(hook, Encoding.UTF8.GetBytes(script.ToString()), token);
         var nativeHook = EspressifNativePath.ForProject(hook).Replace('\\', '/');
         // 编译器身份检测早于 MAKE_RULES_OVERRIDE；先在 SDK 开发环境组件读完、语言启用前绑定原生路径。
         return new[] { "-D", "CMAKE_PROJECT_TOP_LEVEL_INCLUDES=" + nativeHook }
             .Concat(new[] { "C", "CXX", "ASM" }.SelectMany(language => new[] { "-D", "CMAKE_USER_MAKE_RULES_OVERRIDE_" + language + "=" + nativeHook })).ToArray();
+    }
+
+    // 部分 IDF 组件没有随附可选的 ROM ELF。原生脚本在此情况下抛出异常，随后 CMake
+    // 将 rom_symbols 置空。仅在本次生成的 hook 里提前走这个分支，保留连接、程序及引导程序符号。
+    private static async Task AppendOptionalRomSymbolsAsync(StringBuilder script, ResolvedToolset tools, CancellationToken token)
+    {
+        var relative = tools.Manifest.ResourceDirectories!["idf"] + "/tools/cmake/gdbinit.cmake";
+        if (!tools.Manifest.Sha256.TryGetValue(relative, out var hash))
+        {
+            return;
+        }
+        var bytes = await File.ReadAllBytesAsync(PathBoundary.Resolve(tools.RootDirectory, relative), token);
+        if (!Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).Equals(hash, StringComparison.OrdinalIgnoreCase))
+
+        {
+            throw new StudioXException("TOOL_HASH", "ESP-IDF 的 GDB 初始化模块已变更：" + relative);
+        }
+        var source = Encoding.UTF8.GetString(bytes).ReplaceLineEndings("\n");
+        const string optional = """
+                execute_process(
+                    COMMAND python "${idf_path}/components/esp_rom/gen_gdbinit.py" ${IDF_TARGET}
+                    OUTPUT_VARIABLE rom_symbols
+                    RESULT_VARIABLE result
+                )
+                if(NOT result EQUAL 0)
+                    set(rom_symbols)
+                    message(WARNING "Error while generating esp_rom gdbinit")
+                endif()
+        """;
+        // 不认识的 SDK 保留原逻辑和诊断，不重写通用 execute_process 或其他组件命令。
+        var start = source.IndexOf("function(__generate_gdbinit)", StringComparison.Ordinal);
+        const string endMarker = "\nendfunction()";
+        if (start < 0)
+        {
+            return;
+        }
+        var end = source.IndexOf(endMarker, start, StringComparison.Ordinal);
+        if (end < 0)
+        {
+            return;
+        }
+        var function = source[start..(end + endMarker.Length)];
+        var block = optional.ReplaceLineEndings("\n");
+        if (!function.Contains(block, StringComparison.Ordinal))
+        {
+            return;
+        }
+        script.AppendLine("if(COMMAND __generate_gdbinit AND NOT COMMAND ___generate_gdbinit AND NOT DEFINED ENV{ESP_ROM_ELF_DIR})");
+        script.AppendLine(function.Replace(block, """
+                set(rom_symbols)
+                message(STATUS "StudioX: 当前组件未提供 ${IDF_TARGET} 的 ROM ELF，GDB 初始化跳过 ROM 符号，保留应用和引导程序符号。")
+        """, StringComparison.Ordinal));
+        script.AppendLine("endif()");
+    }
+
+    // 引导程序和主工程都把这些文件列为 CMake 的输入，重复写相同内容会使两个构建图都失效。
+    internal static async Task WriteHookAsync(string path, byte[] content, CancellationToken token)
+    {
+        if (File.Exists(path) && new FileInfo(path).Length == content.Length &&
+            (await File.ReadAllBytesAsync(path, token)).AsSpan().SequenceEqual(content))
+
+        {
+            return;
+        }
+        await File.WriteAllBytesAsync(path, content, token);
+    }
+
+    // 主工程、引导程序与语言初始化共用此 hook。只包装编译命令，保留 File API 和 C/C++ 编译数据库中的 GCC 身份。
+    private static void AppendCompilerLauncher(StringBuilder script, string launcher)
+    {
+        script.AppendLine($$$"""
+            set(_studiox_launcher [==[{{{launcher}}}]==])
+            foreach(_studiox_var IN ITEMS CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUNCHER)
+                if(NOT "${${_studiox_var}}" STREQUAL "" AND NOT "${${_studiox_var}}" STREQUAL "${_studiox_launcher}")
+                    message(FATAL_ERROR "StudioX: conflicting compiler launcher in ${_studiox_var}")
+                endif()
+                set(${_studiox_var} "${_studiox_launcher}" CACHE STRING "StudioX protected compiler launcher" FORCE)
+                set(${_studiox_var} "${_studiox_launcher}")
+            endforeach()
+            list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUNCHER)
+            list(REMOVE_DUPLICATES CMAKE_TRY_COMPILE_PLATFORM_VARIABLES)
+
+            # 仅在 IDF 的正式目标上启用链接隔离。CMake 的 ABI 探测没有使用 IDF 链接参数。
+            get_property(_studiox_try GLOBAL PROPERTY IN_TRY_COMPILE)
+            if(NOT _studiox_try)
+                foreach(_studiox_var IN ITEMS CMAKE_C_LINKER_LAUNCHER CMAKE_CXX_LINKER_LAUNCHER)
+                    if(NOT "${${_studiox_var}}" STREQUAL "" AND NOT "${${_studiox_var}}" STREQUAL "${_studiox_launcher};--link")
+                        message(FATAL_ERROR "StudioX: conflicting linker launcher in ${_studiox_var}")
+                    endif()
+                    set(${_studiox_var} "${_studiox_launcher};--link")
+                endforeach()
+            endif()
+
+            # CMake 3.30 不支持 ASM_COMPILER_LAUNCHER。沿用该 SDK 的默认汇编规则，多次加载也只加一次前缀。
+            set(_studiox_asm "<CMAKE_ASM_COMPILER> <DEFINES> <INCLUDES> <FLAGS> -o <OBJECT> -c <SOURCE>")
+            set(_studiox_asm_rule "\"${_studiox_launcher}\" ${_studiox_asm}")
+            if(NOT "${CMAKE_ASM_COMPILER_LAUNCHER}" STREQUAL "" OR
+                (CMAKE_ASM_COMPILE_OBJECT AND NOT CMAKE_ASM_COMPILE_OBJECT STREQUAL _studiox_asm AND
+                 NOT CMAKE_ASM_COMPILE_OBJECT STREQUAL _studiox_asm_rule))
+                message(FATAL_ERROR "StudioX: conflicting assembler launcher or rule")
+            endif()
+            set(CMAKE_ASM_COMPILE_OBJECT "${_studiox_asm_rule}")
+
+            # 工程与组件可在 project() 之后单独替换目标启动器。生成 Ninja 文件前拒绝冲突，避免静默绕开保护。
+            if(NOT COMMAND _studiox_check_compiler_launchers)
+                function(_studiox_check_compiler_launchers directory)
+                    get_property(global_rule GLOBAL PROPERTY RULE_LAUNCH_COMPILE)
+                    get_property(directory_rule DIRECTORY "${directory}" PROPERTY RULE_LAUNCH_COMPILE)
+                    if(NOT "${global_rule}" STREQUAL "" OR NOT "${directory_rule}" STREQUAL "")
+                        message(FATAL_ERROR "StudioX: conflicting RULE_LAUNCH_COMPILE in ${directory}")
+                    endif()
+                    get_property(global_link GLOBAL PROPERTY RULE_LAUNCH_LINK)
+                    get_property(directory_link DIRECTORY "${directory}" PROPERTY RULE_LAUNCH_LINK)
+                    if(NOT "${global_link}" STREQUAL "" OR NOT "${directory_link}" STREQUAL "")
+                        message(FATAL_ERROR "StudioX: conflicting RULE_LAUNCH_LINK in ${directory}")
+                    endif()
+                    get_property(targets DIRECTORY "${directory}" PROPERTY BUILDSYSTEM_TARGETS)
+                    foreach(item IN LISTS targets)
+                        get_property(kind TARGET "${item}" PROPERTY TYPE)
+                        if(kind MATCHES "^(EXECUTABLE|(STATIC|SHARED|MODULE|OBJECT)_LIBRARY)$")
+                            get_property(rule TARGET "${item}" PROPERTY RULE_LAUNCH_COMPILE)
+                            get_property(cc TARGET "${item}" PROPERTY C_COMPILER_LAUNCHER)
+                            get_property(cxx TARGET "${item}" PROPERTY CXX_COMPILER_LAUNCHER)
+                            if(NOT "${rule}" STREQUAL "" OR NOT "${cc}" STREQUAL [==[{{{launcher}}}]==] OR
+                               NOT "${cxx}" STREQUAL [==[{{{launcher}}}]==])
+                                message(FATAL_ERROR "StudioX: conflicting compiler launcher on target ${item}")
+                            endif()
+                        endif()
+                        get_property(is_try GLOBAL PROPERTY IN_TRY_COMPILE)
+                        if(NOT is_try AND kind MATCHES "^(EXECUTABLE|(SHARED|MODULE)_LIBRARY)$")
+                            get_property(link_rule TARGET "${item}" PROPERTY RULE_LAUNCH_LINK)
+                            get_property(cl TARGET "${item}" PROPERTY C_LINKER_LAUNCHER)
+                            get_property(cxxl TARGET "${item}" PROPERTY CXX_LINKER_LAUNCHER)
+                            if(NOT "${link_rule}" STREQUAL "" OR NOT "${cl}" STREQUAL [==[{{{launcher}}};--link]==] OR
+                               NOT "${cxxl}" STREQUAL [==[{{{launcher}}};--link]==])
+                                message(FATAL_ERROR "StudioX: conflicting linker launcher on target ${item}")
+                            endif()
+                        endif()
+                    endforeach()
+                    get_property(children DIRECTORY "${directory}" PROPERTY SUBDIRECTORIES)
+                    foreach(child IN LISTS children)
+                        _studiox_check_compiler_launchers("${child}")
+                    endforeach()
+                endfunction()
+                cmake_language(DEFER CALL _studiox_check_compiler_launchers "${CMAKE_CURRENT_SOURCE_DIR}")
+            endif()
+            """);
     }
 }

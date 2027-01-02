@@ -53,8 +53,8 @@ public partial class MainWindow
         var compact = "#include \"shared.h\"\nint shared_value=1;\nint main(void){if(shared_value){return helper();}return 0;}\n";
         SourceEditor.Text = compact;
         await PreviewFormatAsync(false);
-        Check(WorkspaceSearch.SelectedChanges.Count == 1 && WorkspaceSearch.SelectedChanges[0].After != compact, "format command produces actual diff preview");
-        await ApplyWorkspaceChangesAsync(CancellationToken.None);
+        Check(EditReview.SelectedChanges.Count == 1 && EditReview.SelectedChanges[0].After != compact, "format command produces actual diff preview");
+        await ApplyWorkspaceChangesAsync(CancellationToken.None, review: true);
         Check(first.Buffer.Text.Contains("if (shared_value)"), "format preview applies to unsaved document");
         first.Buffer.UndoStack.Undo();
         Check(first.Buffer.Text == compact, "format undone as one editor operation");

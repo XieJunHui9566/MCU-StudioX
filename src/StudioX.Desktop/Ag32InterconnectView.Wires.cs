@@ -145,7 +145,7 @@ public partial class Ag32InterconnectView
 
     private void QueueWires()
     {
-        if (pending || !IsLoaded)
+        if (pending || !IsLoaded || !Board.IsVisible)
         {
             return;
         }
@@ -153,7 +153,10 @@ public partial class Ag32InterconnectView
         Dispatcher.InvokeAsync(() =>
         {
             pending = false;
-            DrawWires();
+            if (Board.IsVisible)
+            {
+                DrawWires();
+            }
         }, DispatcherPriority.Loaded);
     }
 

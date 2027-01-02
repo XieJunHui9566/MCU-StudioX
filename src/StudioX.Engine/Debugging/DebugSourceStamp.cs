@@ -11,8 +11,9 @@ internal static class DebugSourceStamp
     };
 
     // 不把构建日志、IDE 设置或 Git 元数据计入源码；覆盖工程内源文件、头文件和构建脚本。
-    internal static Task<string> ComputeAsync(string root, CancellationToken token, IncrementalHash? cubeConfiguration = null)
-        => Task.Run(() => ComputeCoreAsync(root, token, cubeConfiguration: cubeConfiguration), token);
+    internal static Task<string> ComputeAsync(string root, CancellationToken token, IncrementalHash? cubeConfiguration = null,
+        CubeMxEditorInputs? editorInputs = null)
+        => Task.Run(() => ComputeCoreAsync(root, token, cubeConfiguration: cubeConfiguration, editorInputs: editorInputs), token);
 
     private static bool CubeMxConfiguration(string relative) =>
         Path.GetFileName(relative).Equals("CMakeLists.txt", StringComparison.OrdinalIgnoreCase) ||
@@ -27,14 +28,56 @@ internal static class DebugSourceStamp
         => Task.Run(() => ComputeCoreAsync(root, token, compareMirrors: true), token);
 
     private static async Task<string> ComputeCoreAsync(string root, CancellationToken token, bool compareMirrors = false,
-        IncrementalHash? cubeConfiguration = null)
+        IncrementalHash? cubeConfiguration = null, CubeMxEditorInputs? editorInputs = null)
     {
         var projectPath = Path.Combine(root, ".studiox", "project.json");
         var project = File.Exists(projectPath) ? await ProjectService.ReadAsync(root, token) : null;
         var espressif = project?.Espressif is not null;
         var cubeMx = project?.Kind == ProjectKind.CubeMx;
+        if (project?.Kind == ProjectKind.Vendor)
+        {
+            // 与镜像同步复用同一份枚举规则。包括 CDT 隐藏元数据、启动汇编、链接脚本与非标准后缀头文件。
+            var standalone = project.Vendor?.StandaloneCMake == true;
+            var paths = CubeMxBuildWorkspace.Inputs(root, token, vendor: true, standaloneCMake: standalone)
+                .Order(StringComparer.Ordinal).ToArray();
+            // F527、G5x3 的旧生成器可能把单列的 TCM 重复计入主 RAM，同时失效构建缓存及下载凭据。
+            var layout = VendorGdTarget.Find(project.DeviceId)?.Tcm is null ? null : "GD32:separate-tcm-v1\0";
+            // 旧固件可能含私有目录。同步失效 CMake 缓存和下载凭据，包含直接复用 GNU 启动文件的厂商 MDK 导出。
+            var vendorMdk = project.Vendor?.Generator is "AT32 Work Bench" or "PY32Studio" &&
+                paths.Any(p => p.EndsWith(".uvprojx", StringComparison.OrdinalIgnoreCase));
+            if (standalone)
+
+            {
+                layout += "CMake:standalone-v1\0";
+            }
+            else if (project.Vendor?.TargetName != null || vendorMdk)
+
+            {
+                layout += "MDK:file-prefix-map-v6\0";
+            }
+            if (layout is not null)
+            {
+                cubeConfiguration?.AppendData(System.Text.Encoding.UTF8.GetBytes(layout));
+            }
+            // 增删文件可能遮蔽已有 include。普通 C 编辑由 Ninja 的依赖图处理，完整凭据仍覆盖每个输入。
+            if (cubeConfiguration is not null)
+
+            {
+                foreach (var path in paths)
+                {
+                    cubeConfiguration.AppendData(System.Text.Encoding.UTF8.GetBytes(path + "\0"));
+                }
+            }
+            return SourceFingerprint.ComputeRelative(root, paths, token,
+                cubeConfiguration, prefix: layout, includeInSubset: path => !path.EndsWith(".c", StringComparison.OrdinalIgnoreCase));
+        }
         var allProjectInputs = espressif || project?.ToolsetId == Mx251Profile.ToolsetId;
         var files = new List<string>();
+        var managedSources = cubeMx && File.Exists(PathBoundary.Resolve(root, GraphicalSources.RelativePath));
+        if (managedSources)
+        {
+            files.Add(PathBoundary.Resolve(root, GraphicalSources.RelativePath));
+        }
         string? moduleBase = null;
         if (project?.GraphicalConfiguration is { } graphical)
         {
@@ -53,6 +96,7 @@ internal static class DebugSourceStamp
                 token.ThrowIfCancellationRequested();
                 if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
                 {
+                    editorInputs?.Disable();
                     continue;
                 }
                 if (entry is DirectoryInfo)
@@ -77,9 +121,15 @@ internal static class DebugSourceStamp
                     entry.Name is "sdkconfig" or "dependencies.lock" or "idf_component.yml" or "idf_component.yaml" or Mx251Profile.ConfigurationFile ||
                     entry.Name.StartsWith("sdkconfig.defaults", StringComparison.Ordinal) ||
                     entry.Name.StartsWith("Kconfig", StringComparison.Ordinal) ||
-                    SourceExtensions.Contains(entry.Extension))
+                    SourceExtensions.Contains(entry.Extension) ||
+                    managedSources && entry.Extension.ToLowerInvariant() is ".hh" or ".hxx" or ".inl")
                 {
                     files.Add(entry.FullName);
+                }
+                else
+                {
+                    // 编辑器复用还需知道额外配置输入，不能因此改变已有固件和调试凭据的计算规则。
+                    editorInputs?.Add((FileInfo)entry);
                 }
             }
         }
@@ -149,6 +199,15 @@ internal static class DebugSourceStamp
         // 调试凭据按宿主绝对路径排序，不能改成其他后端的正斜杠相对路径顺序。
         var ordered = files.Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)
             .Select(file => (Path.GetRelativePath(root, file).Replace('\\', '/'), file));
+        // 管理目录下的增删可能改变包含搜索结果，原文件即便保留时间戳也不可沿用旧对象。
+        if (managedSources && cubeConfiguration != null)
+        {
+            foreach (var file in files.Order(StringComparer.Ordinal))
+
+            {
+                cubeConfiguration.AppendData(System.Text.Encoding.UTF8.GetBytes(Path.GetRelativePath(root, file) + "\0"));
+            }
+        }
         return SourceFingerprint.Compute(ordered, token, cubeConfiguration, prefix, CubeMxConfiguration);
     }
 }

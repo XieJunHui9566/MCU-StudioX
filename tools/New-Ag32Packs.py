@@ -12,10 +12,10 @@ import Ag32RtosTemplates
 
 
 PACKS = {
-    "AG32VF303": ("studiox.preview.ag32vf303", "0.1.6"),
-    "AG32VF407": ("agm.ag32vf407", "0.1.4"),
-    "AG32VH303": ("agm.ag32vh303", "0.1.4"),
-    "AG32VH407": ("agm.ag32vh407", "0.1.4"),
+    "AG32VF303": ("studiox.preview.ag32vf303", "0.1.7"),
+    "AG32VF407": ("agm.ag32vf407", "0.1.5"),
+    "AG32VH303": ("agm.ag32vh303", "0.1.5"),
+    "AG32VH407": ("agm.ag32vh407", "0.1.5"),
 }
 FLASH_ORIGIN = 0x80000000
 RAM_ORIGIN = 0x20000000
@@ -225,9 +225,8 @@ def stage_pack(
     for name, data in rtos_files.items():
         write(stage, "sdk/freertos/" + name, data)
     write(stage, "vendor/licenses/FreeRTOS-LICENSE.md", rtos_files["LICENSE.md"])
-    for source in sorted((recipe / "freertos").iterdir()):
-        if source.suffix in (".c", ".h", ".ve", ".v"):
-            write(stage, "templates/freertos/" + source.name, source.read_bytes())
+    for name in ("FreeRTOSConfig.h", "main.c"):
+        write(stage, "templates/freertos/" + name, (recipe / "freertos" / name).read_bytes())
 
     details = dict(provenance)
     details["devices"] = devices

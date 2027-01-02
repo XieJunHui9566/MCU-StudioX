@@ -18,6 +18,10 @@ public static partial class PackValidator
         {
             throw new StudioXException("PACK_MANIFEST", "芯片包缺少名称、厂商或器件。");
         }
+        if (EspressifPackProfile.IsRetired(manifest))
+        {
+            throw EspressifPackProfile.Retired();
+        }
         var devices = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var device in manifest.Devices)
         {

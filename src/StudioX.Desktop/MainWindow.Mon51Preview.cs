@@ -2,6 +2,7 @@ namespace StudioX.Desktop;
 
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -55,6 +56,8 @@ public partial class MainWindow
         RefreshDebugUi();
         Check(DebugStartButton.Visibility == Visibility.Visible && DebugStartButton.IsEnabled && debugMargin!.Visibility == Visibility.Visible, "STC connection entry and source breakpoint gutter visible");
         Check(!Mon51BreakpointInteriorOpaque(2), "unverified saved source breakpoint renders hollow before connection");
+        SourceEditor.TextArea.Caret.Line = 2;
+        Check(DebugSourceEnableMenu.IsEnabled && DebugSourceSettingsMenu.IsEnabled && !DebugRunToMenu.IsEnabled, "saved source breakpoint can be edited before connection");
         await CheckMon51PortSettingsUiAsync(directory, checks);
         await services.Debugger.StartMon51Async("COM14", 115200, "IAP15F2K61S2");
         await Settle();
@@ -63,6 +66,8 @@ public partial class MainWindow
         Check(!BuildButton.IsEnabled && !DownloadButton.IsEnabled && DebugModeBadge.Text.Contains("离线"), "active guards and explicit offline label");
         var monitor = services.Debugger.MonitorSession!;
         Check(monitor.SymbolsStatus.Contains("构建回执"), "connection exposes missing build reason in source status");
+        Check(!DebugSourceBreakpointMenu.IsEnabled && !DebugSourceEnableMenu.IsEnabled && !DebugSourceSettingsMenu.IsEnabled &&
+            !DebugRunToMenu.IsEnabled && !debugMargin!.CanEdit, "address-only Mon51 session disables source breakpoint commands");
         await monitor.ChangeSourceBreakpointAsync(services.Debugger.Breakpoints.Single().Id, null);
         Mon51Tools.SetMemory(Mon51MemorySpace.DataSfr, 0x20, await monitor.ReadMemoryAsync(Mon51MemorySpace.DataSfr, 0x20, 64));
         await Settle();
@@ -84,7 +89,11 @@ public partial class MainWindow
         Width = 1460;
         Height = 920;
         await services.Debugger.ExecuteAsync(DebugAction.Continue);
+        // 工具条可能尚未刷新，快捷键也不能对运行中的监控再发单步命令。
+        PressDebugShortcut(Key.F10);
+        await pendingOperation;
         await Settle();
+        Check(monitor.State == DebugState.Running && services.Debugger.State == DebugState.Running, "step shortcut must not fault a running Mon51 session");
         Check(DebugPauseButton.IsEnabled && !DebugContinueButton.IsEnabled && !DebugIntoButton.IsEnabled && !((Panel)Mon51Tools.FindName("MemoryControls")).IsEnabled && !((Panel)Mon51Tools.FindName("BreakpointControls")).IsEnabled, "running controls disable memory, PC and breakpoint writes");
         Render(this, Path.Combine(directory, "running.png"));
         fixture.SignalBreakpoint(0xa8);

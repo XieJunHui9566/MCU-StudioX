@@ -82,23 +82,27 @@ public partial class MainWindow
         }
         OutlineFileName.Text = activeDocument is { } source ? Path.GetFileName(source.RelativePath) : "";
         OutlineFileName.ToolTip = activeDocument?.RelativePath;
-        var devicetree = CodeLanguage.ForFile(activeDocument?.RelativePath ?? "") == "Devicetree";
+        var language = CodeLanguage.ForFile(activeDocument?.RelativePath ?? "");
+        var devicetree = language == "Devicetree";
+        var markdown = language == "Markdown";
         var verilog = IsVerilogDocument;
-        OutlineSearchHint.Text = verilog ? "搜索模块 / 信号…" : devicetree ? "搜索节点 / 属性…" : "搜索函数 / 全局变量…";
-        OutlineSearch.ToolTip = verilog ? "筛选模块、端口、信号、参数或宏" : devicetree ? "筛选当前设备树源文件中的节点和属性" : "筛选函数、全局变量和类型；展开函数查看局部变量";
-        AutomationProperties.SetName(OutlineSearch, verilog ? "搜索模块或信号" : devicetree ? "搜索设备树节点或属性" : "搜索函数或全局变量");
-        AutomationProperties.SetName(OutlineTree, verilog ? "当前文件的 Verilog 模块和信号" : devicetree ? "当前设备树源文件节点与属性" : "当前文件函数与变量");
+        var localOutline = devicetree || verilog || markdown;
+        OutlineToggle.ToolTip = markdown ? "显示 / 隐藏文档标题" : "显示 / 隐藏当前文件的函数与变量";
+        OutlineSearchHint.Text = markdown ? "搜索标题…" : verilog ? "搜索模块 / 信号…" : devicetree ? "搜索节点 / 属性…" : "搜索函数 / 全局变量…";
+        OutlineSearch.ToolTip = markdown ? "按标题筛选章节" : verilog ? "筛选模块、端口、信号、参数或宏" : devicetree ? "筛选当前设备树源文件中的节点和属性" : "筛选函数、全局变量和类型；展开函数查看局部变量";
+        AutomationProperties.SetName(OutlineSearch, markdown ? "搜索文档标题" : verilog ? "搜索模块或信号" : devicetree ? "搜索设备树节点或属性" : "搜索函数或全局变量");
+        AutomationProperties.SetName(OutlineTree, markdown ? "Markdown 标题层级" : verilog ? "当前文件的 Verilog 模块和信号" : devicetree ? "当前设备树源文件节点与属性" : "当前文件函数与变量");
         if (closing || activeDocument is null || !IsActiveSourceTab || OutlinePanel.Visibility != Visibility.Visible)
         {
             OutlineStatus.Text = "打开源码文件查看结构";
             return;
         }
-        if (!devicetree && !verilog && !CodeIntelligenceService.Supports(activeDocument.RelativePath))
+        if (!localOutline && !CodeIntelligenceService.Supports(activeDocument.RelativePath))
         {
             OutlineStatus.Text = "当前文件类型暂不提供函数与变量列表";
             return;
         }
-        if (!devicetree && !verilog && !services.Intelligence.IsReady)
+        if (!localOutline && !services.Intelligence.IsReady)
         {
             OutlineStatus.Text = "语言服务尚未就绪";
             return;
@@ -109,8 +113,17 @@ public partial class MainWindow
 
     private async Task RefreshOutlineAsync()
     {
-        if (closing || activeEditor is not { } session || DocumentTabs(session).SelectedItem != session.Tab ||
-            (CodeLanguage.ForFile(session.Source.RelativePath) != "Devicetree" && !IsVerilogDocument && !services.Intelligence.IsReady))
+        if (closing || activeEditor is not { } session || DocumentTabs(session).SelectedItem != session.Tab)
+        {
+            return;
+        }
+        var path = session.Source.RelativePath;
+        var language = CodeLanguage.ForFile(path);
+        var devicetree = language == "Devicetree";
+        var markdown = language == "Markdown";
+        var verilog = VerilogAssistanceService.Supports(path);
+        var localOutline = devicetree || verilog || markdown;
+        if (!localOutline && !services.Intelligence.IsReady)
         {
             return;
         }
@@ -118,10 +131,7 @@ public partial class MainWindow
         var document = session.Buffer;
         var version = document.Version;
         var text = document.Text;
-        var path = session.Source.RelativePath;
-        var devicetree = CodeLanguage.ForFile(path) == "Devicetree";
-        var verilog = VerilogAssistanceService.Supports(path);
-        CodeDocumentSnapshot[] snapshots = devicetree || verilog ? [] : CaptureCodeDocuments();
+        CodeDocumentSnapshot[] snapshots = localOutline ? [] : CaptureCodeDocuments();
         var cancellation = new CancellationTokenSource();
         outlineCancellation = cancellation;
         bool Current() => !closing && !cancellation.IsCancellationRequested && revision == outlineRevision &&
@@ -131,6 +141,7 @@ public partial class MainWindow
             // 解析和语言请求都在后台；过期返回不能覆盖已切换文件或更新后的缓冲区。
             var symbols = devicetree
                 ? await Task.Run(() => DevicetreeOutlineParser.Parse(text, cancellation.Token), cancellation.Token)
+                : markdown ? await Task.Run(() => MarkdownOutlineParser.Parse(text, cancellation.Token), cancellation.Token)
                 : verilog ? await Task.Run(() => VerilogAssistanceService.Outline(text, cancellation.Token), cancellation.Token)
                 : await Task.Run(() => services.Intelligence.DocumentSymbolsAsync(path, text, cancellation.Token, snapshots), cancellation.Token);
             if (!Current())
@@ -177,7 +188,9 @@ public partial class MainWindow
     private void RenderOutline()
     {
         var query = OutlineSearch.Text.Trim();
-        var devicetree = CodeLanguage.ForFile(activeDocument?.RelativePath ?? "") == "Devicetree";
+        var language = CodeLanguage.ForFile(activeDocument?.RelativePath ?? "");
+        var devicetree = language == "Devicetree";
+        var markdown = language == "Markdown";
         var verilog = IsVerilogDocument;
         var expanded = new HashSet<string>();
         void Remember(IEnumerable<EditorOutlineNode> nodes)
@@ -201,7 +214,7 @@ public partial class MainWindow
 
         var displayed = 0;
         var truncated = false;
-        var groups = verilog ? new[] { ("模块 / 宏", 2), ("信号", 1), ("函数 / 任务", 0) } : devicetree ? new[] { ("节点", 2), ("属性", 1) } : new[] { ("函数", 0), ("变量", 1), ("类型与其他", 2) };
+        var groups = markdown ? new[] { ("标题", 2) } : verilog ? new[] { ("模块 / 宏", 2), ("信号", 1), ("函数 / 任务", 0) } : devicetree ? new[] { ("节点", 2), ("属性", 1) } : new[] { ("函数", 0), ("变量", 1), ("类型与其他", 2) };
         var roots = new List<EditorOutlineNode>(groups.Length);
         foreach (var (label, group) in groups)
         {
@@ -221,7 +234,11 @@ public partial class MainWindow
                     break;
                 }
             }
-            if (children.Count > 0)
+            if (markdown)
+            {
+                roots.AddRange(children);
+            }
+            else if (children.Count > 0)
 
             {
                 roots.Add(new($"{label} ({children.Count})", children)
@@ -239,9 +256,10 @@ public partial class MainWindow
         OutlineTree.ItemsSource = roots;
         OutlineStatus.ToolTip = null;
         OutlineStatus.Text = displayed == 0
-            ? query.Length > 0 ? (devicetree ? "没有匹配的节点或属性" : "没有匹配的函数或变量") :
+            ? markdown ? query.Length > 0 ? "没有匹配的标题" : "当前文档没有标题" :
+                query.Length > 0 ? (devicetree ? "没有匹配的节点或属性" : "没有匹配的函数或变量") :
                 (devicetree ? "当前源文件没有可显示的设备树节点" : "当前文件没有可显示的声明")
-            : $"{displayed} 个{(devicetree ? "节点/属性" : "符号")} · 单击跳转" +
+            : $"{displayed} 个{(markdown ? "标题" : devicetree ? "节点/属性" : "符号")} · 单击跳转" +
                 (activeEditor?.IsDirty == true ? " · 含未保存修改" : "") + (truncated ? " · 仅显示前 3000 项" : "");
 
         EditorOutlineNode? MakeItem(CodeDocumentSymbol symbol, string parentKey, bool include)
@@ -266,7 +284,8 @@ public partial class MainWindow
             {
                 return existing;
             }
-            var key = symbol.Children.Count > 0 || needsVariables ? $"{parentKey}/{symbol.Kind}:{symbol.Name}" : null;
+            var key = symbol.Children.Count > 0 || needsVariables
+                ? markdown ? $"heading/{symbol.SelectionRange.Start.Line}" : $"{parentKey}/{symbol.Kind}:{symbol.Name}" : null;
             List<EditorOutlineNode>? children = null;
             if (symbol.Children.Count > 0)
             {
@@ -296,7 +315,7 @@ public partial class MainWindow
                 Symbol = symbol,
                 ExpansionKey = key,
                 NeedsVariables = needsVariables,
-                IsExpanded = key != null && (((devicetree || verilog) && parentKey.Length == 0) ||
+                IsExpanded = key != null && (((devicetree || verilog || markdown) && parentKey.Length == 0) ||
                     (!function && query.Length > 0) || expanded.Contains(key))
             };
         }

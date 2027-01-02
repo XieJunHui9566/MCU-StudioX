@@ -171,6 +171,12 @@ public partial class MainWindow
                 await Capture("selection-" + theme.Id);
                 Check(SourceEditor.SelectedText == "expression" && SourceEditor.FontSize == 18, theme.Id + " uses normal editor selection at larger font size");
             }
+            Set("no_matching_template_5246");
+            await services.Intelligence.StopAsync();
+            QueueAssistance(signature: false, manual: true);
+            await assistTask;
+            Check(completionWindow is null && Status.Text.Contains("代码提示尚未就绪", StringComparison.Ordinal),
+                "manual completion explains unavailable clangd when no template matches");
             await File.WriteAllTextAsync(Path.Combine(output, "result.json"), JsonSerializer.Serialize(new
             {
                 passed = true,

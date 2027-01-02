@@ -14,10 +14,54 @@ public partial class Ag32SoftIpView
     private const string OutputFormat = "StudioX.Ag32SoftIpSignal";
     private readonly List<(Button[] Inputs, Button[] Outputs)> terminals = [];
 
+    private readonly List<(Button Node, Border? Group)> nodes = [];
+    private bool pathsPending;
+
+    // 改变选择只更新两行的样式和属性。不改网表，也不重建所有按钮或重跑生成器。
+    private void SelectModule(int index)
+    {
+        if (active == index || updating || index < 0 || index >= nodes.Count)
+        {
+            return;
+        }
+        updating = true;
+        try
+        {
+            void SetArrows(int row, string brush)
+            {
+                foreach (var arrow in ((Grid)Rows.Children[row]).Children.OfType<System.Windows.Shapes.Path>())
+
+                {
+                    arrow.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, brush);
+                }
+            }
+            SetArrows(active, "Muted");
+            var previous = nodes[active];
+            previous.Node.ClearValue(StyleProperty);
+            previous.Group?.SetResourceReference(Border.BorderBrushProperty, "Border");
+            active = index;
+            SetArrows(index, "Accent");
+            nodes[index].Node.SetResourceReference(StyleProperty, "PrimaryButton");
+            nodes[index].Group?.SetResourceReference(Border.BorderBrushProperty, "Accent");
+            PropertiesScroll.ScrollToTop();
+            Inspect(blocks[active], false);
+            if (currentPreview != null)
+            {
+                ShowSelectedEstimate(currentPreview);
+            }
+            QueuePaths();
+        }
+        finally
+        {
+            updating = false;
+        }
+    }
+
     private void DrawRows()
     {
         Rows.Children.Clear();
         terminals.Clear();
+        nodes.Clear();
         Wires.Children.Clear();
         if (blocks.Length == 0)
         {
@@ -56,10 +100,11 @@ public partial class Ag32SoftIpView
                     Height = GridLength.Auto
                 });
             }
+            Border? group = null;
             if (size > 1)
             {
                 // 标题与第一个端口对齐，用细线归组其余端口，避免高亮按钮占满画布。
-                var group = new Border
+                group = new Border
                 {
                     BorderThickness = new Thickness(1),
                     CornerRadius = new CornerRadius(4),
@@ -119,6 +164,7 @@ public partial class Ag32SoftIpView
                                 $" · {config.Words.Length} 个 AHB 字" : $" · AHB 字 {string.Join(" / ", config.Words)}";
             }
             var node = Terminal(2, p.Package?.Descriptor.Title ?? Label(p.Kind), detail, i == active);
+            nodes.Add((node, group));
             if (layout == null)
             {
                 outputs.Add(Terminal(4, p.Map is { Interrupt: >= 0 } map ? $"LOCAL_INT{map.Interrupt}" :
@@ -158,7 +204,7 @@ public partial class Ag32SoftIpView
                     };
                     input.Drop += (_, e) =>
                     {
-                        if (Connection(e) is { } signal)
+                        if (Connection(e) is { } signal && blocks[index] == p)
 
                         {
                             Replace(index, p.Settings is { } settings ?
@@ -246,7 +292,7 @@ public partial class Ag32SoftIpView
                 }
                 button.Click += (_, _) =>
                 {
-                    Refresh(index);
+                    SelectModule(index);
                     if (column == 2 || bank || wire || column == 4 && encoder)
                     {
                         return;
@@ -270,10 +316,27 @@ public partial class Ag32SoftIpView
                 return button;
             }
         }
-        Dispatcher.InvokeAsync(DrawPaths, DispatcherPriority.Loaded);
+        QueuePaths();
     }
 
-    private void GraphSizeChanged(object sender, SizeChangedEventArgs e) => DrawPaths();
+    private void QueuePaths()
+    {
+        if (pathsPending)
+        {
+            return;
+        }
+        pathsPending = true;
+        Dispatcher.InvokeAsync(() =>
+        {
+            pathsPending = false;
+            if (IsVisible)
+            {
+                DrawPaths();
+            }
+        }, DispatcherPriority.Loaded);
+    }
+
+    private void GraphSizeChanged(object sender, SizeChangedEventArgs e) => QueuePaths();
 
     private void DrawPaths()
     {

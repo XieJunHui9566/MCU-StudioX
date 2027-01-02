@@ -19,8 +19,17 @@ public sealed class ProcessRunner
         {
             throw new PlatformNotSupportedException("Contained tool processes currently require Windows.");
         }
+        if (request.RequiresUserAccess && (request.RequiresDeviceAccess || request.WriteDirectories is not null) ||
+            request.RequiresDeviceAccess && request.WriteDirectories is not null ||
+            request.IsPackageDownload && request.WriteDirectories is not { Count: > 0 })
+
+        {
+            throw new StudioXException("TOOL_MODE", "普通用户、设备和隔离输出权限不能混用。");
+        }
+        cancellationToken.ThrowIfCancellationRequested();
         using var toolLease = ToolUsageLease.ForExecutable(request.Executable);
-        if (OperatingSystem.IsWindows() && (request.WriteDirectories is not null || request.RequiresDeviceAccess))
+        if (OperatingSystem.IsWindows() && !request.RequiresUserAccess &&
+            (InstallationActivity.IsApplicationHost || request.WriteDirectories is not null || request.RequiresDeviceAccess))
         {
             using var workspace = new ToolWorkspace();
             return await WindowsOfflineTool.RunRestrictedAsync(workspace, request, cancellationToken).ConfigureAwait(false);

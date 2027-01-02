@@ -68,6 +68,7 @@
   <ItemGroup>
     <Content
       Include="../../artifacts/device-packs-development/**/*"
+      Exclude="../../artifacts/device-packs-development/**/espressif.esp8266-*.mcupack"
       Link="device-packs/%(RecursiveDir)%(Filename)%(Extension)"
       CopyToOutputDirectory="PreserveNewest"
       CopyToPublishDirectory="Never" />
@@ -191,11 +192,6 @@
       Include="$(StudioXRuntimeAssetsDirectory)/toolsets/espressif.idf/**/*"
       Condition="'$(StudioXDistributionProfile)' == 'full'">
       <RuntimeRelativePath>espressif.idf/%(RecursiveDir)%(Filename)%(Extension)</RuntimeRelativePath>
-    </StudioXEspressifRuntimeFiles>
-    <StudioXEspressifRuntimeFiles
-      Include="$(StudioXRuntimeAssetsDirectory)/toolsets/espressif.esp8266-rtos/**/*"
-      Condition="'$(StudioXDistributionProfile)' == 'full'">
-      <RuntimeRelativePath>espressif.esp8266-rtos/%(RecursiveDir)%(Filename)%(Extension)</RuntimeRelativePath>
     </StudioXEspressifRuntimeFiles>
     <Content
       Include="@(StudioXEspressifRuntimeFiles)"

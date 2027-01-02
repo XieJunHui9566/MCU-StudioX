@@ -84,7 +84,7 @@ if ($DistributionProfile -eq 'full')
         }
     }
 }
-# Espressif 的 SDK、主机工具和七个小包必须成套就绪；此检查只读取本地资源。
+# ESP-IDF、主机工具和六个 ESP32 器件包必须成套就绪。此检查只读取本地资源。
 . (Join-Path $PSScriptRoot 'Espressif-PublishAssets.ps1')
 $espressifCatalogRoot = Join-Path $projectRoot 'artifacts/packs/Espressif-0.1.1'
 $espressifPacks = @(Get-EspressifReleasePacks $espressifCatalogRoot)
@@ -447,6 +447,10 @@ if ($DevicePackCatalogDirectory)
     $verified = @()
     foreach ($entry in $approved)
     {
+        if ($entry.id -like 'espressif.*' -and $entry.id -notin $espressifPacks.id)
+        {
+            throw "Unsupported Espressif release pack: $($entry.id)"
+        }
         if (!$entry.file -or $entry.file -match '(^|[\\/])\.\.([\\/]|$)|:|^[\\/]' -or [IO.Path]::GetExtension($entry.file) -ne '.mcupack')
         {
             throw 'Invalid release pack path.'

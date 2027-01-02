@@ -1,11 +1,60 @@
 namespace StudioX.Desktop;
 
 using System.Windows;
+using StudioX.Application.CodeIntelligence;
 using StudioX.Foundation;
 
 public partial class MainWindow
 {
+    private const string VerilogSynthesisOrigin = "Verilog 综合";
     private string? hdlWorkflowProject;
+
+    private async void VerilogSynthesis_Click(object sender, RoutedEventArgs e) => await RunAsync(async token =>
+    {
+        EnsureNoActiveDebug();
+        var root = RequireProject();
+        if (currentProjectManifest?.Logic is null)
+
+        {
+            throw new StudioXException("AG32_LOGIC_REQUIRED", "请先打开启用 Verilog 特殊模式的 AG32 工程。");
+        }
+
+        // 仅保存 HDL 编辑内容。此操作不应用引脚和互联草稿，也不保存 MCU 文件。
+        foreach (var session in editorDocuments.Where(s => VerilogAssistanceService.Supports(s.Source.RelativePath)).ToArray())
+
+        {
+            await SaveEditorAsync(root, session, token);
+        }
+        // 检查时只读取当前设计草稿，避免提交未完成的时序约束或撤销联合构建凭据。
+        var draft = hdlWorkflowProject == root && HdlWorkflow.BuildDirty ? HdlWorkflow.ReadBuild() : null;
+
+        var revision = ++diagnosticRevision;
+        foreach (var path in buildDiagnostics.Keys.Where(path =>
+            VerilogAssistanceService.Supports(path) || buildDiagnostics[path].Origin == VerilogSynthesisOrigin).ToArray())
+
+        {
+            buildDiagnostics.Remove(path);
+        }
+        RefreshDiagnosticMarkers();
+        HideSymbolHover();
+
+        var report = await RunBuildOutputOperationAsync(VerilogSynthesisOrigin,
+            (progress, output) => services.HdlWorkflow.CheckVerilogAsync(root, token, progress, output, draft),
+            result => result.Success,
+            result => result.Success ? "Verilog 综合检查通过，未生成位流。" : "Verilog 综合检查失败，请查看输出。",
+            token, compiling: true, state: "综合中");
+        if (report.LogPath is { } pathToLog)
+        {
+            Log("综合日志：" + pathToLog);
+        }
+        await PublishBuildDiagnosticsAsync(root, report.Log, revision, token, origin: VerilogSynthesisOrigin);
+        if (!report.Success && problemRows.Any(row => row.Origin == VerilogSynthesisOrigin && !row.Diagnostic.IsWarning))
+
+        {
+            Status.Text = "Verilog 综合检查失败，可在“问题”中双击错误定位源码。";
+        }
+    });
+
     private void InitializeHdlWorkflow()
     {
         HdlWorkflow.WaveformRequested += (_, _) => ShowDocument(HdlWaveformTab);

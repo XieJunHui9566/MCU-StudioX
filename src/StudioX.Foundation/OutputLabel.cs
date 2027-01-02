@@ -1,6 +1,7 @@
 namespace StudioX.Foundation;
 
 using System.ComponentModel;
+using System.IO.Enumeration;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
@@ -27,14 +28,7 @@ internal sealed class OutputLabel : IDisposable
         }
         path = root.FullName;
         identity = WindowsFileIdentity.Read(path) ?? throw new DirectoryNotFoundException(path);
-        CheckTree(token);
-        using var current = WindowsIdentity.GetCurrent();
-        var owner = root.GetAccessControl(AccessControlSections.Owner).GetOwner(typeof(SecurityIdentifier));
-        if (!current.User!.Equals(owner) && !(owner is SecurityIdentifier group &&
-            group.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid) && new WindowsPrincipal(current).IsInRole(group)))
-        {
-            throw new StudioXException("TOOL_OUTPUT", "无法确认输出目录属于当前用户：" + path);
-        }
+        token.ThrowIfCancellationRequested();
         // 使用内核对象存在期作为排他租约，异步释放不依赖创建线程；短路径和长路径共用文件身份。
         lease = new Mutex(false, @"Global\StudioX.ToolOutput." + identity.Value, out var created);
         try
@@ -42,6 +36,15 @@ internal sealed class OutputLabel : IDisposable
             if (!created)
             {
                 throw new StudioXException("TOOL_OUTPUT_BUSY", "另一工具正在使用输出目录：" + path);
+            }
+            // 取得租约后再扫描，避免并发构建时遍历另一工具正在改动的整棵输出树。
+            CheckTree(token);
+            using var current = WindowsIdentity.GetCurrent();
+            var owner = root.GetAccessControl(AccessControlSections.Owner).GetOwner(typeof(SecurityIdentifier));
+            if (!current.User!.Equals(owner) && !(owner is SecurityIdentifier group &&
+                group.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid) && new WindowsPrincipal(current).IsInRole(group)))
+            {
+                throw new StudioXException("TOOL_OUTPUT", "无法确认输出目录属于当前用户：" + path);
             }
             Check(GetNamedSecurityInfo(WindowsFileIdentity.NativePath(path), 1, Label, 0, 0, 0, out original, out descriptor));
             if (!ConvertStringSecurityDescriptorToSecurityDescriptor("S:(ML;OICI;NW;;;LW)", 1, out var security, out _))
@@ -54,6 +57,7 @@ internal sealed class OutputLabel : IDisposable
                 {
                     throw new Win32Exception(Marshal.GetLastWin32Error());
                 }
+                token.ThrowIfCancellationRequested();
                 Apply(acl);
             }
             finally
@@ -85,16 +89,22 @@ internal sealed class OutputLabel : IDisposable
 
     private void CheckTree(CancellationToken token, bool restoring = false)
     {
+        if (!restoring)
+        {
+            RequireOriginalDirectory();
+            RequireSingleLinks(path, token);
+            return;
+        }
         // 只有撤权时允许重查。整棵树共用退避次数，不能让大量临时索引逐个耗尽等待时间。
         var delayMs = 10;
-        var rescans = restoring ? 2 : 0;
+        var rescans = 2;
         while (!CheckTreeOnce(token, rescans > 0, ref delayMs))
         {
             rescans--;
         }
     }
 
-    private bool CheckTreeOnce(CancellationToken token, bool canRetry, ref int delayMs)
+    private void RequireOriginalDirectory()
     {
         var root = new DirectoryInfo(path);
         for (var parent = root; parent is not null; parent = parent.Parent)
@@ -108,24 +118,67 @@ internal sealed class OutputLabel : IDisposable
         {
             throw new StudioXException("TOOL_OUTPUT", "输出目录在执行期间被替换：" + path);
         }
-        var options = new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false, RecurseSubdirectories = true };
-        var stable = true;
-        foreach (var entry in root.EnumerateFileSystemInfos("*", options))
+    }
+
+    // 大型 SDK 和构建输出逐文件查链接数。仅并行只读查询，不缓存安全判断，全部通过后才可修改 ACL。
+    internal static void RequireSingleLinks(string path, CancellationToken token)
+    {
+        var workers = Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
+        foreach (var batch in EnumerateRegularFiles(path, token).Chunk(1024))
         {
-            token.ThrowIfCancellationRequested();
-            if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
+            if (batch.Length < 128 || workers == 1)
             {
-                throw new StudioXException("PATH_LINK", "工具输出目录不能含链接：" + entry.FullName);
-            }
-            if (entry is not FileInfo)
-            {
+                foreach (var file in batch)
+                {
+                    token.ThrowIfCancellationRequested();
+                    WindowsFileIdentity.RequireSingleLink(file);
+                }
                 continue;
             }
+            try
+            {
+                Parallel.ForEach(batch, new ParallelOptions { MaxDegreeOfParallelism = workers, CancellationToken = token },
+                    WindowsFileIdentity.RequireSingleLink);
+            }
+            catch (AggregateException error)
+            {
+                // 保持原有 PATH_LINK 或 Win32 诊断，不能因线程调度改变调用方的错误分类。
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error.Flatten().InnerExceptions[0]).Throw();
+            }
+        }
+    }
+
+    private static IEnumerable<string> EnumerateRegularFiles(string path, CancellationToken token)
+    {
+        var options = new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false, RecurseSubdirectories = true };
+        // 直接读取目录记录的属性，仅为实际需要打开的文件分配路径，绝不跟随目录链接。
+        return new FileSystemEnumerable<string>(path, static (ref FileSystemEntry entry) => entry.ToFullPath(), options)
+        {
+            ShouldIncludePredicate = (ref FileSystemEntry entry) =>
+            {
+                token.ThrowIfCancellationRequested();
+                if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
+
+                {
+                    throw new StudioXException("PATH_LINK", "工具输出目录不能含链接：" + entry.ToFullPath());
+                }
+                return !entry.IsDirectory;
+            },
+            ShouldRecursePredicate = static (ref FileSystemEntry entry) => (entry.Attributes & FileAttributes.ReparsePoint) == 0
+        };
+    }
+
+    private bool CheckTreeOnce(CancellationToken token, bool canRetry, ref int delayMs)
+    {
+        RequireOriginalDirectory();
+        var stable = true;
+        foreach (var file in EnumerateRegularFiles(path, token))
+        {
             while (true)
             {
                 try
                 {
-                    WindowsFileIdentity.RequireSingleLink(entry.FullName);
+                    WindowsFileIdentity.RequireSingleLink(file);
                     break;
                 }
                 catch (Win32Exception error) when (canRetry && error.NativeErrorCode is 2 or 3 or 5 or 32)
@@ -155,6 +208,8 @@ internal sealed class OutputLabel : IDisposable
 
     private void Apply(nint label)
     {
+        // 大目录扫描可能耗时较长，设置和还原标签前再次确认父链及根身份。
+        RequireOriginalDirectory();
         var result = SetNamedSecurityInfo(WindowsFileIdentity.NativePath(path), 1, Label, 0, 0, 0, label);
         if (result != 5)
         {

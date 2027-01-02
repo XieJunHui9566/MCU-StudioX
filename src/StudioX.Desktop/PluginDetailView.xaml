@@ -1,0 +1,353 @@
+<UserControl
+  x:Class="StudioX.Desktop.PluginDetailView"
+  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+  xmlns:local="clr-namespace:StudioX.Desktop">
+  <UserControl.Resources>
+    <BooleanToVisibilityConverter
+      x:Key="When" />
+    <Style
+      x:Key="Heading"
+      TargetType="TextBlock">
+      <Setter
+        Property="FontSize"
+        Value="{DynamicResource WorkbenchHeadingSize}" />
+      <Setter
+        Property="FontWeight"
+        Value="SemiBold" />
+      <Setter
+        Property="TextWrapping"
+        Value="Wrap" />
+      <Setter
+        Property="Margin"
+        Value="0,0,0,10" />
+    </Style>
+    <Style
+      x:Key="Hint"
+      TargetType="TextBlock"
+      BasedOn="{StaticResource SectionLabel}">
+      <Setter
+        Property="Margin"
+        Value="0,10,0,3" />
+    </Style>
+  </UserControl.Resources>
+  <ScrollViewer
+    x:Name="Scroll"
+    VerticalScrollBarVisibility="Auto"
+    HorizontalScrollBarVisibility="Disabled">
+    <StackPanel
+      x:Name="Body"
+      MaxWidth="1160"
+      Margin="28,24,28,32"
+      SizeChanged="Body_SizeChanged">
+      <TextBlock
+        x:Name="Missing"
+        Visibility="Collapsed"
+        Text="此插件已从本机移除。"
+        TextWrapping="Wrap" />
+      <StackPanel
+        x:Name="Product">
+        <Grid
+          Margin="0,0,0,2">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition
+              Width="Auto" />
+            <ColumnDefinition />
+          </Grid.ColumnDefinitions>
+          <local:PluginGlyph
+            x:Name="Glyph"
+            Row="{Binding}"
+            Width="98"
+            Height="98"
+            Margin="0,3,24,0"
+            VerticalAlignment="Top" />
+          <StackPanel
+            Grid.Column="1">
+            <WrapPanel>
+              <TextBlock
+                Text="{Binding DisplayName}"
+                TextWrapping="Wrap"
+                FontWeight="SemiBold"
+                FontSize="23"
+                Margin="0,0,12,0" />
+              <Border
+                Padding="7,2"
+                CornerRadius="4"
+                Background="{DynamicResource Panel}"
+                VerticalAlignment="Center">
+                <TextBlock
+                  Text="{Binding VersionText}"
+                  TextWrapping="Wrap"
+                  FontSize="{DynamicResource WorkbenchDetailSize}" />
+              </Border>
+            </WrapPanel>
+            <WrapPanel
+              Margin="0,5,0,8">
+              <TextBlock
+                Text="{Binding Entry.Id}"
+                TextWrapping="Wrap"
+                Foreground="{DynamicResource Muted}"
+                Margin="0,0,10,0"
+                VerticalAlignment="Center" />
+              <TextBlock
+                Text="{Binding StatusLabel}"
+                FontWeight="SemiBold"
+                Foreground="{DynamicResource Accent}"
+                VerticalAlignment="Center" />
+            </WrapPanel>
+            <TextBlock
+              Text="{Binding Description}"
+              TextWrapping="Wrap" />
+            <WrapPanel
+              x:Name="Actions"
+              Margin="0,12,0,6">
+              <Button
+                Content="打开插件"
+                Tag="Open"
+                Click="Action_Click"
+                Margin="0,0,8,6"
+                Style="{StaticResource PrimaryButton}"
+                Visibility="{Binding CanOpen, Converter={StaticResource When}}" />
+              <Button
+                x:Name="Toggle"
+                Content="{Binding ToggleText}"
+                Tag="Toggle"
+                IsEnabled="{Binding CanToggle}"
+                Click="Action_Click"
+                Margin="0,0,8,6" />
+              <Button
+                Content="卸载"
+                Tag="Uninstall"
+                Click="Action_Click"
+                Margin="0,0,8,6"
+                IsEnabled="{Binding CanUninstall}">
+                <Button.Style>
+                  <Style
+                    TargetType="Button"
+                    BasedOn="{StaticResource {x:Type Button}}">
+                    <Style.Triggers>
+                      <DataTrigger
+                        Binding="{Binding Entry.IsBundled}"
+                        Value="True">
+                        <Setter
+                          Property="Visibility"
+                          Value="Collapsed" />
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </Button.Style>
+              </Button>
+              <Button
+                Content="插件设置"
+                Tag="Settings"
+                Click="Action_Click"
+                Margin="0,0,8,6"
+                IsEnabled="{Binding CanSettings}"
+                Visibility="{Binding HasSettings, Converter={StaticResource When}}"
+                ToolTipService.ShowOnDisabled="True"
+                ToolTip="插件运行并提供设置后可用" />
+              <Button
+                Content="打开调试扩展"
+                Tag="Debug"
+                Click="Action_Click"
+                Margin="0,0,8,6"
+                IsEnabled="{Binding CanDebug}"
+                Visibility="{Binding HasDebug, Converter={StaticResource When}}"
+                ToolTipService.ShowOnDisabled="True"
+                ToolTip="打开已运行插件的调试扩展，不会连接设备" />
+            </WrapPanel>
+          </StackPanel>
+        </Grid>
+        <TextBlock
+          Text="{Binding Entry.Diagnostic}"
+          TextWrapping="Wrap"
+          Margin="0,0,0,8"
+          Foreground="{DynamicResource DiagnosticError}"
+          Visibility="{Binding HasDiagnostic, Converter={StaticResource When}}" />
+        <TextBlock
+          x:Name="Permission"
+          Text="插件以当前用户权限运行，请仅启用可信插件。"
+          TextWrapping="Wrap"
+          Foreground="{DynamicResource Muted}"
+          FontSize="{DynamicResource WorkbenchDetailSize}"
+          Margin="0,0,0,10" />
+        <WrapPanel
+          Margin="0,0,0,6">
+          <TextBlock
+            x:Name="Operation"
+            VerticalAlignment="Center"
+            TextWrapping="Wrap"
+            Foreground="{DynamicResource Muted}" />
+          <Button
+            x:Name="CancelOperation"
+            Margin="8,0,0,0"
+            Content="取消操作"
+            Visibility="Collapsed" />
+          <Button
+            x:Name="StopCommand"
+            Margin="8,0,0,0"
+            Content="取消插件命令"
+            Visibility="Collapsed" />
+        </WrapPanel>
+        <TabControl
+          x:Name="Pages"
+          Background="Transparent">
+          <TabItem
+            Header="详情">
+            <Grid
+              Margin="0,18,0,0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition
+                  Width="3*" />
+                <ColumnDefinition
+                  x:Name="InfoColumn"
+                  Width="2*" />
+              </Grid.ColumnDefinitions>
+              <Grid.RowDefinitions>
+                <RowDefinition
+                  Height="Auto" />
+                <RowDefinition
+                  Height="Auto" />
+              </Grid.RowDefinitions>
+              <StackPanel
+                x:Name="About">
+                <TextBlock
+                  Text="插件功能"
+                  Style="{StaticResource Heading}" />
+                <TextBlock
+                  x:Name="Availability"
+                  TextWrapping="Wrap"
+                  Margin="0,0,0,6" />
+                <TextBlock
+                  Text="声明的能力"
+                  Style="{StaticResource Hint}" />
+                <ItemsControl
+                  ItemsSource="{Binding CapabilityLabels}">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <WrapPanel />
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Border
+                        Background="{DynamicResource Panel}"
+                        CornerRadius="4"
+                        Padding="8,4"
+                        Margin="0,3,6,3">
+                        <TextBlock
+                          Text="{Binding}"
+                          TextWrapping="Wrap"
+                          FontSize="{DynamicResource WorkbenchDetailSize}" />
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock
+                  Text="请求的宿主工具"
+                  Style="{StaticResource Hint}" />
+                <TextBlock
+                  Text="{Binding HostToolsText}"
+                  TextWrapping="Wrap" />
+              </StackPanel>
+              <Border
+                Grid.Column="1"
+                x:Name="Info"
+                BorderBrush="{DynamicResource Border}"
+                BorderThickness="1,0,0,0"
+                Padding="24,0,0,0">
+                <StackPanel>
+                  <TextBlock
+                    Text="安装信息"
+                    Style="{StaticResource Heading}"
+                    Margin="0" />
+                  <TextBlock
+                    Text="标识符"
+                    Style="{StaticResource Hint}" />
+                  <DockPanel>
+                    <Button
+                      DockPanel.Dock="Right"
+                      Tag="CopyId"
+                      Style="{StaticResource LinkButton}"
+                      Margin="5,0,0,0"
+                      Content="复制"
+                      Click="Action_Click" />
+                    <TextBlock
+                      Text="{Binding Entry.Id}"
+                      TextWrapping="Wrap"
+                      VerticalAlignment="Center" />
+                  </DockPanel>
+                  <TextBlock
+                    Text="版本"
+                    Style="{StaticResource Hint}" />
+                  <TextBlock
+                    TextWrapping="Wrap">
+                    <Run
+                      Text="{Binding Entry.Version, Mode=OneWay}" />
+                    <Run
+                      Text="  ·  " />
+                    <Run
+                      Text="{Binding ApiText, Mode=OneWay}" />
+                  </TextBlock>
+                  <TextBlock
+                    Text="来源"
+                    Style="{StaticResource Hint}" />
+                  <TextBlock
+                    Text="{Binding SourceLabel}"
+                    TextWrapping="Wrap" />
+                  <TextBlock
+                    Text="作用域"
+                    Style="{StaticResource Hint}" />
+                  <TextBlock
+                    Text="{Binding ScopeLabel}"
+                    TextWrapping="Wrap" />
+                </StackPanel>
+              </Border>
+            </Grid>
+          </TabItem>
+          <TabItem
+            Header="功能贡献">
+            <StackPanel
+              Margin="0,18,0,0">
+              <TextBlock
+                Text="插件命令"
+                Style="{StaticResource Heading}" />
+              <StackPanel
+                x:Name="CommandList" />
+              <TextBlock
+                x:Name="Contributions"
+                TextWrapping="Wrap"
+                Margin="0,12,0,0" />
+              <Button
+                Content="查看全部插件工具"
+                Style="{StaticResource LinkButton}"
+                Tag="Tools"
+                Click="Action_Click"
+                HorizontalAlignment="Left"
+                Margin="0,12,0,0" />
+            </StackPanel>
+          </TabItem>
+          <TabItem
+            Header="运行状态">
+            <StackPanel
+              Margin="0,18,0,0">
+              <TextBlock
+                Text="{Binding StateText}"
+                TextWrapping="Wrap"
+                Style="{StaticResource Heading}" />
+              <TextBlock
+                x:Name="Runtime"
+                TextWrapping="Wrap" />
+              <Button
+                Content="插件日志与诊断"
+                Tag="Log"
+                Click="Action_Click"
+                HorizontalAlignment="Left"
+                Margin="0,14,0,0" />
+            </StackPanel>
+          </TabItem>
+        </TabControl>
+      </StackPanel>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

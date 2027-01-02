@@ -109,20 +109,8 @@ def templates():
             common,
             id="freertos-mcu",
             displayName="FreeRTOS",
-            description="FreeRTOS 11.1.0，双任务、1 ms 节拍、32 KiB 堆；勾选下方特殊模式可加入 FPGA 内部回环。",
+            description="FreeRTOS 11.1.0 空白工程，1 ms 节拍、32 KiB 堆。保留调度器，不预置应用任务、IP 或引脚连线。",
             entryFile="templates/freertos/main.c",
             replacesTemplates=["freertos-mixed"],
-            ag32Sources=dict(
-                pinMapFile="templates/freertos/pins.ve",
-                verilogFile="templates/freertos/user_logic.v",
-                entryFile="templates/freertos/main-logic.c",
-                build=dict(
-                    defines=["STUDIOX_AG32_LOGIC_LOOPBACK=1"],
-                    includeDirectories=[],
-                    sources=[],
-                    compileOptions=[],
-                    linkOptions=[],
-                ),
-            ),
         )
     ]

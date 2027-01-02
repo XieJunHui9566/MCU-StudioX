@@ -98,6 +98,40 @@ public partial class MainWindow
         Check(View().State.Pins.Length == 44, "actual plugin provides all physical LQFP44 pins");
         if (View().State.Fields.Any(field => field.Id == "timer2"))
         {
+            var typography = typographySettings;
+            var projectWidth = ProjectColumn.Width;
+            Width = 1000;
+            Height = 720;
+            ProjectColumn.Width = new GridLength(470);
+            ApplyTypography(typography with
+            {
+                FontSize = 24
+            });
+            await Layout();
+            var pins = PluginDescendants(View()).OfType<PluginMcuDiagramViewport>().Single();
+            var scale = PluginDescendants(View()).OfType<Slider>().Single();
+            Check(pins.ActualWidth > 180 && scale.ActualWidth > 80, "compact configuration retains the package viewport and zoom slider");
+            FindButton("居中适配").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            pins.BringIntoView();
+            await Layout();
+            var fitted = Diagram().TransformToAncestor(pins).TransformBounds(new Rect(Diagram().RenderSize));
+            Check(fitted.Left >= -1 && fitted.Right <= pins.ActualWidth + 1, "narrow package fit includes both sides of the chip");
+            Render(this, Path.Combine(directory, "package-compact.png"));
+            var contextPin = View().State.Pins.FirstOrDefault(pin => pin.CanEditMetadata);
+            if (contextPin is not null)
+            {
+                var popup = await PinContextAsync(contextPin.Id);
+                Check(popup.LabelBox.IsVisible && popup.ApplyLabelItem.IsVisible && popup.LockItem.IsVisible, "pin name and lock actions are directly accessible");
+                Render(popup, Path.Combine(directory, "pin-compact.png"));
+                popup.Dismiss();
+            }
+            ApplyTypography(typography);
+            ProjectColumn.Width = projectWidth;
+            Width = 1500;
+            Height = 1100;
+            await Layout();
+            pluginActivities[entry.Id].Body.BringIntoView(new Rect(0, 0, 1, 1));
+            await Layout();
             await RenderExtendedClockPreviewAsync(directory, View, Wait, Layout, Check);
             await File.WriteAllTextAsync(Path.Combine(directory, "checks.txt"), string.Join("\n", checks));
             await File.WriteAllTextAsync(Path.Combine(directory, "result.txt"), "PASS: " + checks.Count + " extended clock and peripheral UI checks; no hardware.");

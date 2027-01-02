@@ -17,7 +17,6 @@ TARGETS = (
     ("ESP32-C3", "esp32c3", "esp32c3", "riscv"),
     ("ESP32-C5", "esp32c5", "esp32c5", "riscv"),
     ("ESP32-C6", "esp32c6", "esp32c6", "riscv"),
-    ("ESP8266", "esp8266", "esp8266", "xtensa"),
 )
 
 
@@ -106,16 +105,14 @@ def main():
         help="Complete verified local official ESP-IDF release root",
     )
     parser.add_argument(
-        "--esp8266-pack", type=Path, help="Existing unchanged ESP8266 0.1.0 archive"
-    )
-    parser.add_argument(
         "--template-sources",
         type=Path,
         help="Verified release-specific template hashes and provenance",
     )
     parser.add_argument("--pack-version", default=PACK_VERSION)
     parser.add_argument("--component-version")
-    parser.add_argument("--idf-only", action="store_true")
+    # 兼容既有多版本打包命令。所有输出现在都使用 ESP-IDF。
+    parser.add_argument("--idf-only", action="store_true", help=argparse.SUPPRESS)
     arguments = parser.parse_args()
     repository = Path(__file__).resolve().parents[1]
     cli = arguments.cli or repository / "src/StudioX.Cli/bin/Debug/net10.0/StudioX.Cli.dll"
@@ -143,45 +140,14 @@ def main():
         raise ValueError(
             "Require the verified official ESP-IDF " + sdk_release + " template source"
         )
-    legacy_archive = (
-        arguments.esp8266_pack
-        or repository / "artifacts/packs/Espressif-0.1.0/espressif.esp8266-0.1.0.mcupack"
-    )
     arguments.output.mkdir(parents=True, exist_ok=False)
     index = []
 
     for device_id, suffix, target, architecture in TARGETS:
-        is_8266 = target == "esp8266"
-        if is_8266 and arguments.idf_only:
+        if not (arguments.idf_root / "components/soc" / target / "include/soc/soc_caps.h").is_file():
             continue
-        if (
-            not is_8266
-            and not (
-                arguments.idf_root / "components/soc" / target / "include/soc/soc_caps.h"
-            ).is_file()
-        ):
-            continue
-        pack_version = "0.1.0" if is_8266 else arguments.pack_version
-        framework = "esp8266-rtos-sdk" if is_8266 else "esp-idf"
-        sdk_version = "3.4.0" if is_8266 else sdk_release
+        pack_version = arguments.pack_version
         pack_id = "espressif." + suffix
-        if is_8266:
-            if not legacy_archive.is_file():
-                raise FileNotFoundError(
-                    "Supply the unchanged ESP8266 0.1.0 archive with --esp8266-pack"
-                )
-            archive = arguments.output / "espressif.esp8266-0.1.0.mcupack"
-            shutil.copyfile(legacy_archive, archive)
-            entry = archive_index(archive)
-            if (
-                entry["id"] != pack_id
-                or entry["version"] != pack_version
-                or entry["target"] != "esp8266"
-                or entry["sdkVersion"] != "3.4.0"
-            ):
-                raise ValueError("Legacy ESP8266 archive identity mismatch")
-            index.append(entry)
-            continue
         stage = arguments.output / "source" / pack_id
         templates = stage / "templates"
         templates.mkdir(parents=True)
@@ -201,9 +167,9 @@ def main():
             "flashBytes": 4 * 1024 * 1024 if device_id == "ESP32-WROOM-32" else 0,
             "ramOrigin": 0,
             "ramBytes": 520 * 1024 if device_id == "ESP32-WROOM-32" else 0,
-            "toolsetId": "espressif.esp8266-rtos" if is_8266 else "espressif.idf",
+            "toolsetId": "espressif.idf",
             "toolsetVersion": component_version,
-            "compilerId": "esp8266-rtos" if is_8266 else "esp-idf",
+            "compilerId": "esp-idf",
             "cpuFlags": [],
             "defines": [],
             "includeDirectories": [],
@@ -212,7 +178,7 @@ def main():
             "compileOptions": [],
             "linkOptions": [],
             "templates": project_templates,
-            "espressif": {"framework": framework, "target": target, "sdkVersion": sdk_version},
+            "espressif": {"framework": "esp-idf", "target": target, "sdkVersion": sdk_release},
         }
         if arguments.pack_version != PACK_VERSION or arguments.component_version is not None:
             device["developmentComponents"] = [
@@ -230,32 +196,27 @@ def main():
                 "formatVersion": 1,
                 "id": pack_id,
                 "version": pack_version,
-                "displayName": f"{device_id} · {'RTOS SDK' if is_8266 else 'ESP-IDF'} {sdk_version}",
+                "displayName": f"{device_id} · ESP-IDF {sdk_release}",
                 "vendor": "Espressif",
                 "devices": [device],
             },
         )
-        upstream = (
-            "https://github.com/espressif/ESP8266_RTOS_SDK/tree/v3.4"
-            if is_8266
-            else "https://github.com/espressif/esp-idf/tree/"
-            + sources.get("upstreamTag", "v" + sdk_release)
+        upstream = "https://github.com/espressif/esp-idf/tree/" + sources.get(
+            "upstreamTag", "v" + sdk_release
         )
         write_json(
             stage / "provenance.json",
             {
                 "upstream": upstream,
-                "sdkVersion": sdk_version,
+                "sdkVersion": sdk_release,
                 "target": target,
                 "sdkIncluded": False,
                 "source": (
-                    "StudioX legacy ESP8266 templates."
-                    if is_8266
-                    else "Original ESP-IDF "
+                    "Original ESP-IDF "
                     + sdk_release
                     + " examples; shared SDK remains outside the pack."
                 ),
-                "officialTemplates": None if is_8266 else sources,
+                "officialTemplates": sources,
                 "capacityEvidence": (
                     "ESP32-WROOM-32 Datasheet v3.8, sections 1.1 and 1.2"
                     if device_id == "ESP32-WROOM-32"

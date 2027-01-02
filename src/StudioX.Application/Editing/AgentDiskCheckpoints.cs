@@ -145,6 +145,10 @@ internal sealed class AgentDiskCheckpoints(WorkbenchService services, string pro
                 {
                     throw Conflict(".studiox/project.json");
                 }
+                if (entry.Files.Any(f => f.Path == GraphicalSources.RelativePath))
+                {
+                    GraphicalSources.InvalidateBuild(project);
+                }
                 ApplyBatch(entry.Files.Select(f => new ProjectFileDelta(f.Path, f.After, f.Before)), null);
                 lock (entries)
                 {

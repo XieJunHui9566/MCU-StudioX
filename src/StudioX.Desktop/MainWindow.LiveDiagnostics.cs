@@ -208,7 +208,9 @@ public partial class MainWindow
         var build = new List<(string Text, BuildDiagnostic[] Items, string Origin)>();
         foreach (var (path, entry) in buildDiagnostics)
         {
-            if (liveFiles.Contains(path) || FindEditor(path) is { } editor && editor.Buffer.Text != entry.Text)
+            // Icarus 的实时分析不覆盖 Yosys 对设计层次和可综合性的诊断。
+            if ((liveFiles.Contains(path) && entry.Origin != VerilogSynthesisOrigin) ||
+                FindEditor(path) is { } editor && editor.Buffer.Text != entry.Text)
             {
                 continue;
             }

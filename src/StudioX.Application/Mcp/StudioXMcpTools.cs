@@ -28,6 +28,7 @@ public sealed class StudioXMcpTools : IAsyncDisposable
         [
             new WorkspaceMcpTools(context),
             new HardwareContextMcpTools(context),
+            new GraphicalProjectMcpTools(context),
             new CheckpointMcpTools(context),
             new BuildMcpTools(context),
             new Ag32PinMappingMcpTools(context),

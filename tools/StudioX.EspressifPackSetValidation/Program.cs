@@ -39,10 +39,19 @@ void Check(bool passed, string message)
 }
 foreach (var archive in Directory.GetFiles(Path.GetFullPath(packDirectory), "*.mcupack").Order(StringComparer.Ordinal))
 {
-    await repository.ImportAsync(archive);
+    try
+    {
+        await repository.ImportAsync(archive);
+    }
+    catch (StudioXException error) when (error.Code == "PACK_ESPRESSIF_RETIRED")
+    {
+        Check(Path.GetFileName(archive).StartsWith("espressif.esp8266-", StringComparison.OrdinalIgnoreCase),
+            "only retired ESP8266 archives may be rejected");
+    }
 }
-var packs = (await repository.ListCatalogAsync()).Where(pack => pack.Manifest.Devices.Single().Espressif?.Framework == "esp-idf").ToArray();
-Check(packs.Length == 24, "24 exact SDK/target packs pass full import validation");
+var packs = (await repository.ListCatalogAsync()).ToArray();
+Check(packs.Length == 24 && packs.All(pack => pack.Manifest.Devices.Single().Espressif?.Framework == "esp-idf"),
+    "24 exact SDK/target packs pass full import validation");
 Check(PackCatalogPolicy.SelectCurrentVersions(packs).Count == 24, "different SDK requirements coexist in the visible catalog");
 var selection = new EspressifProjectVersionService(repository, catalog);
 if (mode != "inspect" && !versions.ContainsKey(mode))

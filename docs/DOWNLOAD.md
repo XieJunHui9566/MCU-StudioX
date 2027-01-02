@@ -66,15 +66,34 @@ CubeMX 下载目录包含已有 F1/F4 包中的 244 个基础型号。容量、H
 python tools/New-CubeMxDeviceCatalog.py --mcu <db/mcu> --pdsc <pdsc-dir> --programmer <Data_Base> --targets <scripts/target> --output src/StudioX.Engine/Resources/stm32-cubemx.json
 ```
 
-导入、构建、下载和调试共用 `.ioc` 的 `Mcu.CPN`、`Mcu.UserName`、`ProjectManager.DeviceId` 和 `Mcu.Name`。例如 STM32F407ZGT6 和 STM32F407ZGTx 都能确定到 STM32F407ZG。仅有 `Z(E-G)Tx` 这类容量组时禁用硬件入口。字段冲突或与已记录的目标不一致时，先回到 CubeMX 核对、生成，再从文件菜单重新导入。若 CMake 报告的应用目标有冲突的 CMSIS 器件宏或 `-mcpu`，配置阶段就停止。即使宏一致也不据此推断精确容量。
+导入、构建、下载和调试共用 `.ioc` 的 `Mcu.CPN`、`Mcu.UserName`、`ProjectManager.DeviceId` 和 `Mcu.Name`。例如 STM32F407ZGT6 和 STM32F407ZGTx 都能确定到 STM32F407ZG。仅有 `Z(E-G)Tx` 这类容量组时禁用硬件入口。字段冲突或与已记录的目标不一致时，先回到 CubeMX 核对、生成，再用「文件 → 打开工程…」重新选择该目录并确认更新。若 CMake 报告的应用目标有冲突的 CMSIS 器件宏或 `-mcpu`，配置阶段就停止。即使宏一致也不据此推断精确容量。
 
 扩展系列在写入前检查 CPUID、DEV_ID 和容量，读取失败即停止。不同封装可能共享这些值，仍需核对板上料号。L5、U3、U5 还要求 TZEN 关闭和 RDP 0 级。调试复用这些条件，连接后校验 ELF。CubeMX 的 OpenOCD 在私有目录启动，避免工程内同名脚本遮蔽随附目标脚本。
 
 - 对有空洞的 1 MiB H7，分别接受从 `0x08000000` 和 `0x08100000` 开始的两个 512 KiB 区间。按每个 ELF 装载段的物理地址检查，跨空洞拒绝。参见 [OpenOCD H7 驱动](https://github.com/openocd-org/openocd/blob/e5888bda3/src/flash/nor/stm32h7x.c)。
 - G4 的 `0x469` 小容量版本在双银行模式下第二段从 `0x08040000` 开始。全部装载段必须能在同一个布局内成立。只用首半段时允许两种模式，涉及后半段则检查实板 DBANK。不会修改选项字节。参见 [OpenOCD G4/L4 驱动](https://github.com/openocd-org/openocd/blob/e5888bda3/src/flash/nor/stm32l4x.c#L2120-L2138)。
 - U0 的旧版编程器 XML 与容量寄存器定义不一致，采用随附驱动和 ST CMSIS 相符的地址。见 [U031](https://github.com/STMicroelectronics/cmsis-device-u0/blob/5fca202fc2c5c5273238cfd27943dd95759a44a6/Include/stm32u031xx.h)、[U073](https://github.com/STMicroelectronics/cmsis-device-u0/blob/5fca202fc2c5c5273238cfd27943dd95759a44a6/Include/stm32u073xx.h) 和 [U083](https://github.com/STMicroelectronics/cmsis-device-u0/blob/5fca202fc2c5c5273238cfd27943dd95759a44a6/Include/stm32u083xx.h)。
+- L5 和 U3 的普通下载完成身份、保护和容量检查后，在擦写前选择电压档位 Range 1 并限时等待就绪。未就绪则停止擦写，尝试复位并保留诊断。普通调试附加不执行电压准备。参见 [ST RM0438 第 181 页](https://www.st.com/resource/en/reference_manual/rm0438-.pdf#page=181) 和 [ST RM0487 第 205 页](https://www.st.com/resource/en/reference_manual/rm0487-stm32u3-series-armbased-32bit-mcus-stmicroelectronics.pdf#page=205)。
+
+### STM32 SWD
 
 调试与下载使用同一份 ELF 凭据。调试在启动 OpenOCD 前由本地 GDB 加载符号并确认有源码信息。ST-Link 和 CMSIS-DAP 可用于 STM32 源码调试，J-Link 仅开放下载。
+
+ST-Link 和 CMSIS-DAP 使用工程设定与随包目标脚本初始速度中的较小值，工程保存的数值不变。下表是传给 OpenOCD 的上限，探针可能选用更低的档位。
+
+| 系列 | SWD 上限（kHz） |
+| --- | ---: |
+| L0、L1 | 300 |
+| L4、L5、U3、U5 | 500 |
+| F0、F1、F2、F3 | 1000 |
+| H7 | 1800 |
+| C0、F4、F7、G0、G4、U0 | 2000 |
+
+旧版 ST-Link 固件明确要求 HLA 时，可在下载设置中按工程启用。调试连接单独选择。换用其他探针会清除旧序列号、兼容模式并采用新探针的默认值。MCP 的 `firmware_download_plan` 分别返回设定值 `requestedSpeedKhz` 和连接上限 `speedKhz`。执行时复述后者和 `useStLinkHla`，授权提示会显示驱动及速度。低速大映像按有效字节数和速度延长等待，普通下载为 5 至 30 分钟，调试校验为 2 至 30 分钟，支持取消。
+
+### 其他器件包
+
+### 其他器件包
 
 框架向所有工程类型开放，但并非任意芯片都支持三种烧录器。没有 `openOcd` 定义的器件包保持下载不可用，包括旧 `studiox.preview.ag32vf303 0.1.0` 包。已核实的 AG32VF303CCT6 提供 DAP-Link (CMSIS-DAP) 与 J-Link（V9 及以上）两种 SWD 入口，继续使用 AGM 专用 OpenOCD、156 KiB 应用区和 100 KiB 未压缩逻辑布局。旧工程保存的 `agm-blaster` 选择在读取时兼容为 `cmsis-dap`，不改写工程内的器件包。其余六款 AG32 的下载范围和当前验证记录见上文。
 

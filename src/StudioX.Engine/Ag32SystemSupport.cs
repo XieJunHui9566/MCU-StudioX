@@ -16,6 +16,17 @@ public static class Ag32SystemSupport
     private const string StatePath = ".studiox/ag32-system-files.json";
     private const string ModuleIncludes = "target_include_directories(studiox_device BEFORE INTERFACE \"${CMAKE_CURRENT_LIST_DIR}/../include\")";
     internal const string Marker = "/* StudioX generated AG32 system support v1.";
+    // 仅旧包的器件 CMake 声明回环。保留条件编译以兼容用户在 FreeRTOSConfig.h 中取消该宏。
+    private const string LegacyLoopback = """
+        #ifdef STUDIOX_AG32_LOGIC_LOOPBACK
+            /* 混合模板的内部回环由系统层初始化；不驱动外部封装脚。 */
+            SYS_EnableAPBClock(APB_MASK_GPIO4);
+            GPIO_SetSoftwareMode(GPIO4, GPIO_BIT0 | GPIO_BIT1);
+            GPIO_SetLow(GPIO4, GPIO_BIT0);
+            GPIO_SetOutput(GPIO4, GPIO_BIT0);
+            GPIO_SetInput(GPIO4, GPIO_BIT1);
+        #endif
+        """;
     public const string CMakeBlock = """
         # StudioX AG32 system support
         target_sources(studiox_device INTERFACE "${CMAKE_CURRENT_LIST_DIR}/studiox/StudioX_System.c")
@@ -388,6 +399,11 @@ public static class Ag32SystemSupport
             }
             before[relative] = old;
         }
+        var cmakePath = PathBoundary.Resolve(root, CMakeGenerator.DeviceListPath);
+        var cmakeBytes = File.Exists(cmakePath) ? await File.ReadAllBytesAsync(cmakePath, token) : null;
+        var text = cmakeBytes is null ? "" : Encoding.UTF8.GetString(cmakeBytes);
+        var loopback = text.Contains("STUDIOX_AG32_LOGIC_LOOPBACK", StringComparison.Ordinal) ? LegacyLoopback : "";
+        generated[SourcePath] = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(generated[SourcePath]).Replace("@@LEGACY_LOOPBACK@@", loopback));
         var updates = new Dictionary<string, byte[]>(generated, StringComparer.Ordinal);
         var previousModules = Ag32PeripheralModule.All.Where(m => previous.ContainsKey(m.Source)).ToArray();
         var manifest = await ProjectService.ReadAsync(root, token);
@@ -399,11 +415,9 @@ public static class Ag32SystemSupport
             before[entry] = bytes;
             updates[entry] = Ag32MainInitialization.Insert(bytes, active, previousModules);
         }
-        var cmakePath = PathBoundary.Resolve(root, CMakeGenerator.DeviceListPath);
-        if (File.Exists(cmakePath))
+        if (cmakeBytes is not null)
         {
-            var bytes = await File.ReadAllBytesAsync(cmakePath, token);
-            var text = Encoding.UTF8.GetString(bytes);
+            var bytes = cmakeBytes;
             if (!text.Contains(CMakeBlock, StringComparison.Ordinal))
             {
                 if (!CMakeGenerator.IsManagedFile(CMakeGenerator.DeviceListPath, text))

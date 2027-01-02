@@ -27,9 +27,11 @@ public partial class MainWindow
             {
                 interconnectLabel = label;
             }
+            if (tab == PluginDetailTab)
+            {
+                pluginDetailTitle = label;
+            }
             tab.Header = CreateTabHeader(tab, label);
-            tab.Padding = new Thickness(12, 4, 8, 4);
-            tab.MinHeight = 34;
             AttachTabMouseActions(tab);
         }
         WorkspaceTabs.SelectionChanged += WorkspaceTabs_SelectionChanged;
@@ -67,10 +69,11 @@ public partial class MainWindow
     }
 
     private EditorDocumentSession? FindEditor(string path) => editorDocuments.FirstOrDefault(session => string.Equals(session.Source.RelativePath, path, StringComparison.OrdinalIgnoreCase));
-    private EditorDocumentSession AddEditor(SourceDocument source)
+    private EditorDocumentSession AddEditor(SourceDocument source) => AddEditor(new EditorDocumentSession(source));
+
+    private EditorDocumentSession AddEditor(EditorDocumentSession session, int? restoreIndex = null)
     {
-        EditorTextSafety.Validate(source.Text);
-        var session = new EditorDocumentSession(source);
+        var source = session.Source;
         projectChangeSession?.TrackPath(source.RelativePath);
         session.Tab.Tag = session;
         var label = new StackPanel { Orientation = Orientation.Horizontal };
@@ -80,6 +83,7 @@ public partial class MainWindow
         session.Changed = (_, _) =>
         {
             UpdateEditorHeader(session);
+            QueueMarkdownPreview(session);
             InvalidateBuildAssembly("源码存在修改，请保存并重新编译后查看汇编。");
             guideSaved = false;
             guideBuild = null;
@@ -94,9 +98,19 @@ public partial class MainWindow
         };
         session.Buffer.TextChanged += session.Changed;
         editorDocuments.Add(session);
-        WorkspaceTabs.Items.Insert(editorDocuments.Count(e => e.Group == 0), session.Tab);
+        if (session.Group == 1)
+        {
+            DocumentTabs(session).Items.Add(session.Tab);
+        }
+        else
+        {
+            WorkspaceTabs.Items.Insert(restoreIndex ?? editorDocuments.Count(e => e.Group == 0), session.Tab);
+        }
         AttachTabMouseActions(session.Tab);
-        UpdateMatchingHeaders(session);
+        if (restoreIndex is null)
+        {
+            UpdateMatchingHeaders(session);
+        }
         QueuePluginDocumentEvent("document.opened", session);
         return session;
     }
@@ -118,6 +132,7 @@ public partial class MainWindow
         {
             CaptureEditorView();
             RefreshSplitMirror();
+            UpdateBreakpointCommands();
         }
         if (tabs.SelectedItem is TabItem selected)
         {
@@ -141,6 +156,7 @@ public partial class MainWindow
         {
             return;
         }
+        CaptureMarkdownOffset();
         session.CaretOffset = SourceEditor.CaretOffset;
         session.SelectionStart = SourceEditor.SelectionStart;
         session.SelectionLength = SourceEditor.SelectionLength;
@@ -152,8 +168,10 @@ public partial class MainWindow
     {
         if (activeEditor == session && SourceEditor.Document == session.Buffer)
         {
+            // 从工具页切回同一文件时，编辑器未重建，但源码命令需要恢复。
+            UpdateBreakpointCommands();
             RefreshSplitMirror();
-            SourceEditor.Focus();
+            FocusDocument();
             return;
         }
         CaptureEditorView();
@@ -187,9 +205,10 @@ public partial class MainWindow
             RefreshActiveEditorMetadata();
             UpdateEditorPosition();
             UpdateBreakpointAnchors();
+            UpdateBreakpointCommands();
             RefreshDebugMarkers();
             var revision = ++editorViewRevision;
-            SourceEditor.Focus();
+            FocusDocument();
             // 文档挂入选中标签后才有正确的滚动范围；过期的恢复任务不可影响后切换的文件。
             _ = Dispatcher.BeginInvoke(() =>
             {
@@ -293,7 +312,7 @@ public partial class MainWindow
     private async Task SaveAllSourcesAsync(string directory, CancellationToken token)
     {
         RequireAppliedInterconnect();
-        var savePinPlan = ag32PinPlanProject == directory && Ag32PinMapping.Planner.HasChanges;
+        var savePinPlan = ag32PinPlanProject == directory && Ag32PinMapping.ExistingPlanner is { HasChanges: true };
         if (savePinPlan && Ag32PinMapping.Planner.Snapshot is { } snapshot && FindEditor(snapshot.SourcePath)?.IsDirty == true)
         {
             throw new StudioX.Foundation.StudioXException("AG32_PIN_PLAN_DIRTY",
@@ -350,7 +369,7 @@ public partial class MainWindow
         try
         {
             // 先收集全部决定，再移除标签；后面的取消会保留前面选择不保存的内存副本。
-            if (ag32PinPlanProject == projectDirectory && Ag32PinMapping.Planner.HasChanges)
+            if (ag32PinPlanProject == projectDirectory && Ag32PinMapping.ExistingPlanner is { HasChanges: true })
             {
                 var choice = MessageBox.Show(this, "AG32 图形引脚配置尚未保存。\n是否保存并生成约束后关闭？",
                     "未保存的引脚配置", MessageBoxButton.YesNoCancel, MessageBoxImage.None);
@@ -455,6 +474,8 @@ public partial class MainWindow
                 editorViewRevision++;
                 session.Tab.Content = null;
                 activeEditor = null;
+                UpdateBreakpointCommands();
+                BindMarkdown();
                 sourceFolding!.SetDocument(null);
                 SourceEditor.IsReadOnly = true;
                 RefreshDiagnosticMarkers();

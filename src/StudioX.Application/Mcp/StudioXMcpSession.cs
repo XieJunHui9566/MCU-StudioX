@@ -7,6 +7,7 @@ using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using StudioX.Application.Skills;
+using StudioX.Engine;
 
 /// <summary>内置 Agent 通过真实 MCP 客户端发现并调用同进程的 MCP 服务端。</summary>
 public sealed class StudioXMcpSession : IAsyncDisposable
@@ -29,6 +30,9 @@ public sealed class StudioXMcpSession : IAsyncDisposable
 
     /// <summary>内置 Agent 的提示目录与 MCP 工具使用同一工程技能设置。</summary>
     public AgentSkillDiscovery DiscoverSkills() => tools.Services.AiSkills.Discover(Project);
+
+    internal Task<string?> ReadPackGuideAsync(ProjectManifest project, CancellationToken token) =>
+        tools.Services.AiPackGuides.ReadAsync(project, token);
 
     public static async Task<StudioXMcpSession> CreateAsync(StudioXMcpTools tools,
         CancellationToken token = default)

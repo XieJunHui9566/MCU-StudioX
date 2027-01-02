@@ -1,0 +1,2 @@
+# 保留 Arm 上游文件的五行行尾空格，恢复 CRLF 后须与发行哈希逐字节相同。
+cmsis_gcc.h whitespace=-blank-at-eol

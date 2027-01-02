@@ -132,8 +132,8 @@ public partial class MainWindow
             .SelectMany(p => p.Contribution.DebugAdapters.Select(a => new QuickPickItem(a.DisplayName, p.Manifest.DisplayName + " · " + p.Id, (p.Id, a.Id)))).ToArray();
         if (items.Length == 0)
         {
-            Status.Text = "当前没有运行中的调试快照扩展；可在插件管理页按“调试快照”筛选。";
-            ShowDocument(ExtensionsTab);
+            Status.Text = "当前没有运行中的调试快照扩展，可在插件侧栏按“调试快照”筛选。";
+            ShowPluginCatalog();
             return;
         }
         var selected = (ValueTuple<string, string>)items[0].Value!;

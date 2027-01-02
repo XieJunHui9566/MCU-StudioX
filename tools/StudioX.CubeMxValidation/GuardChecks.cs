@@ -53,6 +53,7 @@ internal static class GuardChecks
         var downloads = new OpenOcdService(catalog);
         var runner = new ProcessRunner();
         var environment = ToolsetEnvironment.Create(tools);
+        var passes = 0;
         var rejections = 0;
         foreach (var fixture in Fixtures)
         {
@@ -69,21 +70,47 @@ internal static class GuardChecks
                 throw new InvalidOperationException("Missing or incorrect CubeMX profile for " + fixture.Part);
             }
 
-            // 只载入目标定义，绝不传入下载、附加或复位命令。read_memory 在配置阶段由下方桩函数实现。
+            foreach (var adapter in new[] { "cmsis-dap", "stlink", "stlink-hla" })
+            {
+                var options = new DownloadOptions(adapter == "cmsis-dap" ? adapter : "stlink", 2000)
+                {
+                    UseStLinkHla = adapter == "stlink-hla"
+                };
+                var plan = OpenOcdService.CreateArguments(project, config, options, tools, "guard.elf", "elf");
+                var prepare = fixture.Die is 0x454 or 0x472 ? "studiox_prepare_flash; " : "";
+                if (!plan.Contains(Path.Combine(tools.ResourceDirectory("openocdScripts"), "interface", adapter + ".cfg")) ||
+                    !plan.Contains(script) || !plan[^1].Contains($"studiox_check_target; {prepare}echo [flash write_image erase", StringComparison.Ordinal))
+
+                {
+                    throw new InvalidOperationException($"{fixture.Part} incorrect {adapter} plan: {plan[^1]}");
+                }
+
+                // 绝不执行下载计划。只加载接口、目标定义和模拟寄存器，关闭初始化与监听端口。
+                await CheckScriptAsync(project, fixture, adapter, script);
+                passes++;
+            }
+        }
+        var summary = $"PASS: {Fixtures.Length} CubeMX profiles, {passes} CMSIS-DAP/ST-Link/HLA plans, {rejections} rejected mismatches and read failures. CPU selection, reset events, register addresses and widths, CPUID, DEV_ID, Flash size, L1 encoding, G4 DBANK, M33 TZEN/RDP and L5/U3 voltage preparation. OpenOCD noinit, no hardware access.";
+        await File.WriteAllTextAsync(Path.Combine(root, "result.txt"), summary);
+        Console.WriteLine(summary);
+        return 0;
+
+        async Task CheckScriptAsync(string project, Fixture fixture, string adapter, string script)
+        {
             var result = await runner.RunAsync(new(tools.Tool("openocd"),
                 ["-c", "noinit; gdb port disabled; tcl port disabled; telnet port disabled",
-                    "-s", tools.ResourceDirectory("openocdScripts"), "-f", "interface/cmsis-dap.cfg",
-                    "-c", "transport select swd", "-c", script, "-c", Checks(fixture)],
+                    "-s", tools.ResourceDirectory("openocdScripts"), "-f", $"interface/{adapter}.cfg",
+                    "-c", "transport select swd", "-c", script, "-c", Checks(fixture, adapter == "stlink-hla")],
                 project, TimeSpan.FromSeconds(15), environment, RemoveEnvironment: ToolsetEnvironment.AmbientVariables)
             {
                 WriteDirectories = []
             });
             var log = result.StandardOutput + result.StandardError;
-            await File.WriteAllTextAsync(Path.Combine(project, "guard.log"), log);
+            await File.WriteAllTextAsync(Path.Combine(project, $"guard-{adapter}.log"), log);
             if (!result.Success || !log.Contains("STUDIOX_GUARD_OK", StringComparison.Ordinal))
 
             {
-                throw new InvalidOperationException(fixture.Part + " guard failed. " + log);
+                throw new InvalidOperationException($"{fixture.Part} {adapter} guard failed. " + log);
             }
             foreach (var line in log.Split('\n').Where(line => line.StartsWith("Rejected ", StringComparison.Ordinal)))
             {
@@ -104,13 +131,9 @@ internal static class GuardChecks
                 rejections++;
             }
         }
-        var summary = $"PASS: {Fixtures.Length} CubeMX profiles, {rejections} rejected mismatches and read failures. Register addresses and widths, CPUID, DEV_ID, Flash size, L1 encoding, G4 DBANK and M33 TZEN/RDP. OpenOCD noinit, no hardware access.";
-        await File.WriteAllTextAsync(Path.Combine(root, "result.txt"), summary);
-        Console.WriteLine(summary);
-        return 0;
     }
 
-    private static string Checks(Fixture f)
+    private static string Checks(Fixture f, bool hla)
     {
         // L1 部分批次只使用低字节，另有批次以 0/1 区分 384/256 KiB。
         var raw = f.Die switch
@@ -131,6 +154,11 @@ internal static class GuardChecks
             _ => ""
         };
         return $$$"""
+            set selected [target current]
+            if {[$selected cget -type] ne "{{{(hla ? "hla_target" : "cortex_m")}}}" ||
+                [$selected cget -event reset-init] ne "" || [$selected cget -event reset-start] ne ""} {
+                error "UNEXPECTED_TARGET $selected"
+            }
             set core 0x410f{{{f.Cpu:x3}}}1
             set die 0x20000{{{f.Die:x3}}}
             set size {{{raw}}}
@@ -170,8 +198,72 @@ internal static class GuardChecks
             reject unreadable 2
             reject unreadable 3
             {{{extra}}}
+            {{{(f.Die switch { 0x454 => U3VoltageChecks, 0x472 => L5VoltageChecks, _ => "" })}}}
             echo STUDIOX_GUARD_OK
             shutdown
             """;
     }
+
+    // 独立模拟复位后的低电压档位、升压器和外设时钟。禁止越界写和继续擦写。
+    private const string VoltageChecks = """
+        set resets 0
+        proc reset {mode} {
+            if {$mode ne "halt"} {error UNEXPECTED_RESET}
+            incr ::resets
+        }
+        proc expect_timeout {} {
+            if {![catch {studiox_prepare_flash} message] || ![string match "*STUDIOX_STM32_VOS*not ready*" $message]} {
+                error "BAD_VOS_TIMEOUT $message"
+            }
+        }
+        """;
+
+    private const string L5VoltageChecks = VoltageChecks + "\n" + """
+        set rcc 0x800
+        set cr1 0x401
+        proc read_memory {address width count} {
+            if {$width != 32 || $count != 1} {error UNEXPECTED_WIDTH}
+            if {$address == 0x40021058} {return $::rcc}
+            if {$address == 0x40007000 && $::rcc == 0x10000800} {return $::cr1}
+            if {$address == 0x40007014} {return $::sr2}
+            error UNEXPECTED_READ
+        }
+        proc mww {address value} {
+            if {$address == 0x40021058 && $value == 0x10000800} {set ::rcc $value; return}
+            if {$address == 0x40007000 && $value == 0x201} {set ::cr1 $value; return}
+            error "UNEXPECTED_WRITE $address $value"
+        }
+        set sr2 0x400
+        expect_timeout
+        set sr2 0
+        studiox_prepare_flash
+        if {$resets != 1 || $cr1 != 0x201} {error "BAD_VOS_TRANSITION"}
+        """;
+
+    private const string U3VoltageChecks = VoltageChecks + "\n" + """
+        set rcc 0
+        set booster 0
+        set vos 0x20002
+        proc read_memory {address width count} {
+            if {$width != 32 || $count != 1} {error UNEXPECTED_WIDTH}
+            if {$address == 0x40030c94} {return $::rcc}
+            if {$address == 0x40030c28} {return $::booster}
+            if {$address == 0x4003080c && $::rcc == 4} {return $::vos}
+            error UNEXPECTED_READ
+        }
+        proc mww {address value} {
+            global rcc vos booster ready
+            if {$address == 0x40030c94 && $value == 4} {set rcc $value; return}
+            if {$address == 0x40030c28 && $value == 1} {set booster $value; return}
+            if {$address == 0x4003080c && $booster == 1 && ($value & 0x103) == 0x101} {
+                set vos [expr {$ready | 0x101}]
+                return
+            }
+            error "UNEXPECTED_WRITE $address $value"
+        }
+        foreach ready {0x10000 0x1000000} {expect_timeout}
+        set ready 0x1010000
+        studiox_prepare_flash
+        if {$resets != 2 || $vos != 0x1010101} {error "BAD_VOS_TRANSITION"}
+        """;
 }

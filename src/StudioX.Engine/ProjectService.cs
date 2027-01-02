@@ -298,6 +298,11 @@ public sealed partial class ProjectService(Func<string, CancellationToken, Task>
             throw new StudioXException("PROJECT_FORMAT", "不支持的工程格式。");
         }
         ProjectDevelopmentComponents.ValidateSnapshot(project);
+        if (project.Kind != ProjectKind.Vendor && project.Vendor is not null)
+
+        {
+            throw new StudioXException("VENDOR_SETTINGS", "非厂商工程不能带有厂商配置记录。");
+        }
         if (project.Kind == ProjectKind.Pic)
         {
             await Pic.PicProject.ValidateAsync(directory, project, cancellationToken);
@@ -333,6 +338,10 @@ public sealed partial class ProjectService(Func<string, CancellationToken, Task>
         {
             await ZephyrProjectSettings.ValidateAsync(directory, project, cancellationToken);
             return project;
+        }
+        else if (project.Kind == ProjectKind.Vendor)
+        {
+            VendorProjectService.Validate(directory, project);
         }
         else if (project.Kind != ProjectKind.Pack || project.CubeMx is not null)
         {
@@ -392,6 +401,20 @@ public sealed partial class ProjectService(Func<string, CancellationToken, Task>
 
             """;
         var source = verilogTemplate is null ? emptyLogic : await File.ReadAllTextAsync(verilogTemplate, token);
+        // 早期随附的 FreeRTOS 示例在 200 MHz 将 GPIO 输出组合直连回 MCU。只迁移已知的
+        // 原版示例，保留第三方模板的时序语义。此处只写新建工程的副本，不修改已安装包或旧工程。
+        if (verilogTemplate is not null &&
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(source.ReplaceLineEndings("\n"))))
+                == "2554076CD8C1146BFE2E420E593CD7CEBA625CAD12FB822D50F73C0FA0F718B2")
+        {
+            source = source.Replace("    assign logic_rx_in = resetn & logic_tx_out_en & logic_tx_out_data;",
+                """
+                    // 在系统时钟上升沿采样，回环增加一拍，避免 MCU 输出直接经组合逻辑返回输入。
+                    reg rx_level = 1'b0;
+                    always @(posedge sys_clock) rx_level <= resetn & logic_tx_out_en & logic_tx_out_data;
+                    assign logic_rx_in = rx_level;
+                """.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        }
         await File.WriteAllTextAsync(PathBoundary.Resolve(staging, logic.VerilogFile), portGuide + "\n" + source, token);
 
         var testbench = PathBoundary.Resolve(staging, Hdl.HdlSimulationSettings.DefaultTestbenchFile);
@@ -399,9 +422,11 @@ public sealed partial class ProjectService(Func<string, CancellationToken, Task>
         await File.WriteAllBytesAsync(testbench, [], token);
         await File.WriteAllTextAsync(Path.Combine(directory, "README.md"),
             "# AG32 逻辑/Verilog 特殊模式\n\n" +
-            $"此目录独立于 `src/main.c` 的 MCU 固件。`user_logic.v` 只是编辑起点，不能直接综合下载；`pins.ve` 用于定义逻辑信号、MCU 功能与物理引脚的映射。当前目标为 {profile.DeviceId} 的 {profile.TargetDevice}（{profile.PackageName}）。\n\n" +
+            "此目录独立于 `src/main.c` 的 MCU 固件。" +
+            (verilogTemplate is null ? "`user_logic.v` 只保留系统输入，未预置用户逻辑、IP 或连线。" : "模板已提供 `user_logic.v` 和配套的 `pins.ve`，可直接联合编译。") +
+            $"`pins.ve` 用于定义逻辑信号、MCU 功能与物理引脚的映射。当前目标为 {profile.DeviceId} 的 {profile.TargetDevice}（{profile.PackageName}）。\n\n" +
             "在 AG32 页面配置源文件、包含目录、宏和附加 SDC。顶部编译 / F7 联合运行 MCU GCC、VE 转换、内置原生 mapper 和 Supra 布局布线，生成两段独立镜像。无需外部 Quartus；Supra 许可须导入本机用户目录。\n\n" +
-            "构建设置在 `.studiox/ag32-logic-build.json`，源文件路径相对工程。顶层 pins.v 和接口模板生成在 `.build/ag32-logic/<运行编号>/`；按模板核对 user_logic 的接口，不手工维护生成的顶层。失败保留原始日志，成功才建立可下载凭据。\n\n" +
+            "构建设置在 `.studiox/ag32-logic-build.json`，源文件路径相对工程。顶层 pins.v 和接口模板生成在 `.build/ag32-logic/latest/`。按模板核对 user_logic 的接口，不手工维护生成的顶层。失败保留原始日志，成功才建立可下载凭据。\n\n" +
             "顶部下载先构建，在日志中展示 MCU 与逻辑两段镜像的地址和 SHA-256，再分别写入校验、复位运行。当前实板身份检查仅开放已验证的 CCT6。\n\n" +
             "RTL 仿真的空白 testbench 已放在 sim/tb_user_logic.v。编写测试后从 AG32 页面运行；内置 Icarus 输出可缩放、筛选的 VCD 数字波形，支持 #delay、断言和 X/Z。仿真设置在 `.studiox/hdl-simulation.json`。新建模板需要连接 DUT 并添加激励和断言；当前不包含 SDF 布局后延时仿真。\n\n" +
             "配置 `pins.ve` 前请检查板级原理图、封装引脚和 MCU 外设复用。这里未预设任何物理引脚。\n", token);

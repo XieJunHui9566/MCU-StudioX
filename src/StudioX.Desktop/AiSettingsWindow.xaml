@@ -18,13 +18,13 @@
       DockPanel.Dock="Top">
       <TextBlock
         Text="AI 接口设置"
-        FontSize="22"
+        FontSize="{DynamicResource WorkbenchHeadingSize}"
         FontWeight="SemiBold" />
       <TextBlock
         Text="支持 OpenAI 兼容接口（含 DeepSeek）"
         TextWrapping="Wrap"
         Foreground="{DynamicResource Muted}"
-        Margin="0,7,0,20" />
+        Margin="0,4,0,12" />
     </StackPanel>
     <StackPanel
       DockPanel.Dock="Bottom">
@@ -70,6 +70,14 @@
               x:Name="BaseUrlInput"
               ToolTip="使用 OpenAI 兼容的 Chat Completions 接口；请求中的工程内容会发送到此服务。" />
             <TextBlock
+              x:Name="AddressNotice"
+              Text="接口地址已更改。请核对 API Key，如需灰字补全，请重新勾选。"
+              TextWrapping="Wrap"
+              Foreground="{DynamicResource DiagnosticWarning}"
+              FontSize="{DynamicResource WorkbenchDetailSize}"
+              Visibility="Collapsed"
+              Margin="0,4,0,0" />
+            <TextBlock
               Text="模型"
               Margin="0,16,0,7" />
             <TextBox
@@ -92,14 +100,35 @@
             <TextBlock
               x:Name="KeyState"
               Foreground="{DynamicResource Muted}"
-              FontSize="11"
-              Margin="0,7,0,0" />
+              FontSize="{DynamicResource WorkbenchDetailSize}"
+              TextWrapping="Wrap"
+              Margin="0,4,0,0" />
             <Button
               x:Name="DeleteKeyButton"
               Content="删除已保存的 API Key"
               Click="DeleteKey_Click"
               HorizontalAlignment="Left"
+              Margin="0,8,0,0" />
+            <CheckBox
+              x:Name="InlineCompletion"
+              Content="启用 AI 灰字补全"
+              AutomationProperties.HelpText="{Binding Text, ElementName=InlineCompletionHint}"
               Margin="0,16,0,0" />
+            <TextBlock
+              x:Name="InlineCompletionHint"
+              Text="每次预测 1–8 行。按 Tab 接受整段，按 Esc 取消。启用后会自动向所选模型发送语言名和光标附近的代码。若有匹配的指南，还会发送器件包 ID、版本、型号、模板和编程提示。请求可能产生费用。"
+              TextWrapping="Wrap"
+              Foreground="{DynamicResource Muted}"
+              FontSize="{DynamicResource WorkbenchDetailSize}"
+              Margin="0,4,0,0" />
+            <TextBlock
+              x:Name="InlineCompletionKeyHint"
+              Text="灰字补全需要 API Key。可先保存设置，配置密钥后才会发送请求。"
+              TextWrapping="Wrap"
+              Foreground="{DynamicResource DiagnosticWarning}"
+              FontSize="{DynamicResource WorkbenchDetailSize}"
+              Visibility="Collapsed"
+              Margin="0,4,0,0" />
           </StackPanel>
         </ScrollViewer>
       </TabItem>

@@ -133,8 +133,15 @@ public partial class Ag32PinPlanningView
                             !assignments.Any(item => item.PinNumber == pin.Number)).OrderBy(pin => pin.Number)
                             .Select(pin => new PinChoice(pin.Number, $"PIN_{pin.Number}")));
         }
-        picker.ItemsSource = choices;
-        picker.SelectedValue = current;
+        if (picker.ItemsSource is not IEnumerable<PinChoice> previous || !previous.SequenceEqual(choices))
+
+        {
+            picker.ItemsSource = choices;
+        }
+        if (!Equals(picker.SelectedValue, current))
+        {
+            picker.SelectedValue = current;
+        }
     }
 
     private void RefreshBusPins()
@@ -259,7 +266,8 @@ public partial class Ag32PinPlanningView
         var detail = "";
         var code = "";
         string? firstError = null, localError = null;
-        foreach (var item in GetBuses())
+        var buses = GetBuses();
+        foreach (var item in buses)
         {
             try
             {
@@ -278,7 +286,7 @@ public partial class Ag32PinPlanningView
                 }
             }
         }
-        if (Ag32BusInitialization.DmaConflict(GetBuses()) is { } conflict)
+        if (Ag32BusInitialization.DmaConflict(buses) is { } conflict)
         {
             firstError ??= conflict;
             if (selected?.StartsWith("SPI", StringComparison.Ordinal) == true)

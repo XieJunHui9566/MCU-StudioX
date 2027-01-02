@@ -12,9 +12,18 @@ internal static class XmlSourceFormatter
         var document = XDocument.Parse(text, LoadOptions.PreserveWhitespace);
         foreach (var element in document.Descendants())
         {
-            if (!element.HasElements || element.AncestorsAndSelf().Any(ancestor =>
+            if (!element.HasElements)
+            {
+                continue;
+            }
+            if (element.AncestorsAndSelf().Any(ancestor =>
                 (string?)ancestor.Attribute(XNamespace.Xml + "space") == "preserve"))
             {
+                // 相邻 Run 之间没有文本时，XmlWriter 仍会插入可见缩进。空文本令它按混合内容写出。
+                if (element.FirstNode is not XText)
+                {
+                    element.AddFirst(new XText(string.Empty));
+                }
                 continue;
             }
             var texts = element.Nodes().OfType<XText>().ToArray();

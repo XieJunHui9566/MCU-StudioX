@@ -284,7 +284,10 @@ public partial class Ag32PinPlanningView
             ShowUartPort();
             UpdatePinDetails();
         }
-        SetBusy(busy);
+        else
+        {
+            RefreshPresentation();
+        }
     }
 
     private void LoadUarts(Ag32PinPlanSnapshot snapshot)
@@ -342,7 +345,7 @@ public partial class Ag32PinPlanningView
         AnalogInspector.Visibility = analog ? Visibility.Visible : Visibility.Collapsed;
         var verilog = Equals(UartPort.SelectedItem, VerilogModule);
         VerilogInspector.Visibility = verilog ? Visibility.Visible : Visibility.Collapsed;
-        if (verilog)
+        if (verilog && !loading)
         {
             RefreshVerilogPins();
         }
@@ -362,7 +365,7 @@ public partial class Ag32PinPlanningView
             }
             if (!loading)
             {
-                SetBusy(busy);
+                RefreshPresentation();
             }
             return;
         }
@@ -380,8 +383,11 @@ public partial class Ag32PinPlanningView
         UartMode.SelectedValue = draft.Settings.Direction;
         UartPriority.SelectedItem = draft.Settings.InterruptPriority;
         updatingUart = false;
-        RefreshUartPins();
-        SetBusy(busy);
+        if (!loading)
+        {
+            RefreshUartPins();
+            RefreshPresentation();
+        }
     }
 
     private void RefreshUartPins()
@@ -452,8 +458,7 @@ public partial class Ag32PinPlanningView
             });
         }
         selectedPin = number != 0 ? number : null;
-        MarkChanged();
-        UpdateDiagram();
+        MarkChanged(diagram: true);
     }
 
     private void UartField_Changed(object sender, RoutedEventArgs e)

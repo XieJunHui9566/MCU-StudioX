@@ -14,8 +14,8 @@ public static partial class BuildDiagnostics
         token.ThrowIfCancellationRequested();
         var result = new List<BuildDiagnostic>();
         var seen = new HashSet<BuildDiagnostic>();
-        // 路径只在本份日志中复用。CMake 与编译器查找相对路径时的优先目录不同。
-        var paths = new Dictionary<(string File, bool CMake), string>();
+        // CMake 与独立 RTL 检查均相对源码根目录，Ninja 的相对路径以 .build 为基准。
+        var paths = new Dictionary<(string File, bool FromRoot), string>();
         var lines = output.AsSpan().EnumerateLines();
         while (lines.MoveNext())
         {
@@ -25,8 +25,13 @@ public static partial class BuildDiagnostics
             {
                 continue;
             }
-            var compiler = current.Contains("error:", StringComparison.Ordinal) || current.Contains("warning:", StringComparison.Ordinal);
+            var compiler = current.Contains("error:", StringComparison.OrdinalIgnoreCase) || current.Contains("warning:", StringComparison.OrdinalIgnoreCase);
             var match = compiler ? Compiler().Match(current.TrimStart().ToString()) : Match.Empty;
+            if (compiler && !match.Success && current.Contains(" at ", StringComparison.Ordinal))
+
+            {
+                match = YosysLocation().Match(current.TrimStart().ToString());
+            }
             var cmake = !match.Success;
             if (cmake && current.StartsWith("CMake ", StringComparison.OrdinalIgnoreCase))
             {
@@ -37,14 +42,15 @@ public static partial class BuildDiagnostics
                 continue;
             }
             var file = match.Groups["file"].Value;
-            if (!paths.TryGetValue((file, cmake), out var path))
+            var fromRoot = cmake || StudioX.Engine.Hdl.HdlEditorAnalysis.Supports(file);
+            if (!paths.TryGetValue((file, fromRoot), out var path))
             {
-                path = ResolvePath(project, file, cmake);
+                path = ResolvePath(project, file, fromRoot);
                 if (path is null)
                 {
                     continue;
                 }
-                paths.Add((file, cmake), path);
+                paths.Add((file, fromRoot), path);
             }
             var column = int.TryParse(match.Groups["column"].ValueSpan, out var parsed) ? Math.Max(0, parsed) : 0;
             var message = match.Groups["message"].ValueSpan.Trim().ToString();
@@ -86,7 +92,7 @@ public static partial class BuildDiagnostics
     private static ReadOnlySpan<char> StripAnsi(ReadOnlySpan<char> line) =>
         line.Contains('\x1b') ? Ansi().Replace(line.ToString(), "").AsSpan() : line;
 
-    private static string? ResolvePath(string project, string file, bool cmake)
+    private static string? ResolvePath(string project, string file, bool fromRoot)
     {
         try
         {
@@ -96,8 +102,7 @@ public static partial class BuildDiagnostics
             {
                 return null;
             }
-            // Ninja 的相对路径以 .build 为基准；CMake 的位置通常相对源码根目录。
-            var candidates = Path.IsPathRooted(file) ? [file] : cmake
+            var candidates = Path.IsPathRooted(file) ? [file] : fromRoot
                 ? new[] { Path.Combine(root, file), Path.Combine(root, ".build", file) }
                 : [Path.Combine(root, ".build", file), Path.Combine(root, file)];
             foreach (var candidate in candidates)
@@ -127,8 +132,10 @@ public static partial class BuildDiagnostics
         return null;
     }
 
-    [GeneratedRegex(@"^(?<file>.+?):(?<line>\d+)(?::(?<column>\d+))?:\s*(?<severity>fatal error|error|warning):\s*(?<message>.*)$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?<file>.+?):(?<line>\d+)(?::(?<column>\d+)|\.(?<column>\d+)(?:-\d+\.\d+)?)?:\s*(?<severity>fatal error|error|warning):\s*(?<message>.*)$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex Compiler();
+    [GeneratedRegex(@"^(?<severity>ERROR|Warning):\s*(?<message>.+?) at (?<file>.+?\.s?vh?):(?<line>\d+)(?:\.(?<column>\d+)(?:-\d+\.\d+)?)?\.?$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex YosysLocation();
     [GeneratedRegex(@"^CMake (?<severity>Error|Warning)(?: \([^)]*\))? at (?<file>.+?):(?<line>\d+)(?: \([^)]*\))?:\s*(?<message>.*)$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex CMake();
     [GeneratedRegex(@"\x1B\[[0-?]*[ -/]*[@-~]")]

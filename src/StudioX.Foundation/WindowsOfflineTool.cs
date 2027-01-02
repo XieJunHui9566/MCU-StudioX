@@ -13,11 +13,21 @@ using Microsoft.Win32.SafeHandles;
 [SupportedOSPlatform("windows")]
 public static class WindowsOfflineTool
 {
-    public static async Task<ProcessResult> RunAsync(ToolWorkspace workspace, ProcessRequest request, CancellationToken token, bool useShortPaths = false)
+    public static Task<ProcessResult> RunAsync(ToolWorkspace workspace, ProcessRequest request, CancellationToken token, bool useShortPaths = false)
+        => RunStagedAsync(workspace, request, token, useShortPaths, null);
+
+    // 只供持有版本租约和工具文件只读句柄的宿主使用。工作目录必须仍在本次私有副本中。
+    internal static async Task<ProcessResult> RunStagedAsync(ToolWorkspace workspace, ProcessRequest request, CancellationToken token,
+        bool useShortPaths, string? verifiedComponent)
     {
         token.ThrowIfCancellationRequested();
+        if (request.RequiresDeviceAccess || request.RequiresUserAccess || request.IsPackageDownload || request.WriteDirectories is { Count: > 0 })
+
+        {
+            throw new StudioXException("TOOL_MODE", "AppContainer 只能访问本次暂存区，不能申请外部写入或设备权限。");
+        }
         var root = workspace.DirectoryPath;
-        var executable = ResolveStaged(root, request.Executable);
+        var executable = ResolveStaged(verifiedComponent ?? root, request.Executable);
         var directory = ResolveStaged(root, request.WorkingDirectory);
         // 容器内部查询短名时不一定能枚举上级目录。在已校验边界内先由父进程解析，不能仅检查空格或非 ASCII 字符。
         if (useShortPaths)
@@ -25,24 +35,70 @@ public static class WindowsOfflineTool
             executable = ShortPath(executable);
             directory = ShortPath(directory);
         }
+        SecurityIdentifier[]? capabilities = verifiedComponent is null ? null :
+            [ToolCapability.EnsureReadAccess(verifiedComponent, token)];
         using var profile = new Profile(workspace);
-        return await RunCoreAsync(workspace, request, executable, directory, profile.Sid, null, token).ConfigureAwait(false);
+        GrantStagedAccess(root, new SecurityIdentifier(profile.Sid), token);
+        return await RunCoreAsync(workspace, request, executable, directory, profile.Sid, null, token, capabilities).ConfigureAwait(false);
+    }
+
+    internal static void GrantStagedAccess(string root, SecurityIdentifier sid, CancellationToken token)
+    {
+        // ACL 继承会修改子项。在授权前排除目录链接和与外部共享文件身份的硬链接。
+        var folder = new DirectoryInfo(root);
+        for (var parent = folder; parent is not null; parent = parent.Parent)
+
+        {
+            if ((parent.Attributes & FileAttributes.ReparsePoint) != 0)
+
+            {
+                throw new StudioXException("PATH_LINK", "离线运行目录不能是链接：" + parent.FullName);
+            }
+        }
+        OutputLabel.RequireSingleLinks(root, token);
+
+        // 工具副本和脚本可读、可执行。只有临时数据和运行区可写，禁止在根目录替换工具。
+        Grant(folder, FileSystemRights.ReadAndExecute);
+        foreach (var name in new[] { "tmp", "local", "roaming", "run" })
+        {
+            var child = new DirectoryInfo(PathBoundary.Resolve(root, name));
+            if (child.Exists)
+            {
+                Grant(child, FileSystemRights.Modify);
+            }
+        }
+
+        void Grant(DirectoryInfo directory, FileSystemRights rights)
+        {
+            token.ThrowIfCancellationRequested();
+            var acl = directory.GetAccessControl(AccessControlSections.Access);
+            acl.AddAccessRule(new FileSystemAccessRule(sid, rights, InheritanceFlags.ObjectInherit |
+                InheritanceFlags.ContainerInherit, PropagationFlags.None, AccessControlType.Allow));
+            directory.SetAccessControl(acl);
+        }
     }
 
     internal static async Task<ProcessResult> RunRestrictedAsync(ToolWorkspace workspace, ProcessRequest request, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        using var access = new WindowsToolWriteAccess(workspace, request.WriteDirectories ?? [], request.RequiresDeviceAccess, token);
+        using var access = new WindowsToolWriteAccess(workspace, request.WriteDirectories ?? [], request.RequiresDeviceAccess, token,
+            request.CompilerScope?.CompilerAccess.Stage);
+        if (request.WriteDirectories is { Count: > 0 })
+
+        {
+            request.CompilerScope?.GrantCliTemporaryDirectory(workspace.TemporaryDirectory, token);
+        }
         var cwd = string.IsNullOrEmpty(request.WorkingDirectory) ? workspace.DirectoryPath : Path.GetFullPath(request.WorkingDirectory);
         return await RunCoreAsync(workspace, request, request.Executable, cwd, 0, access, token).ConfigureAwait(false);
     }
 
-    private static async Task<ProcessResult> RunCoreAsync(ToolWorkspace workspace, ProcessRequest request, string executable, string directory,
-        nint sid, WindowsToolWriteAccess? restricted, CancellationToken token)
+    internal static async Task<ProcessResult> RunCoreAsync(ToolWorkspace workspace, ProcessRequest request, string executable, string directory,
+        nint sid, WindowsToolWriteAccess? restricted, CancellationToken token, IReadOnlyList<SecurityIdentifier>? toolAccess = null)
     {
         using var timeout = new CancellationTokenSource(request.Timeout);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, token);
-        using var process = ToolProtocolProcess.Start(workspace, request, executable, directory, sid, restricted);
+        token.ThrowIfCancellationRequested();
+        using var process = ToolProtocolProcess.Start(workspace, request, executable, directory, sid, restricted, toolAccess);
         return await ProcessRunner.MonitorAsync(process.Child, process.Job, process.StandardOutput, process.StandardError,
             process.StandardInput, request, linked, token).ConfigureAwait(false);
     }
@@ -71,25 +127,24 @@ public static class WindowsOfflineTool
         return PathBoundary.Resolve(root, Path.GetRelativePath(root, path).Replace('\\', '/'));
     }
 
-    internal static Process Launch(nint sid, WindowsToolWriteAccess? restricted, string root, string executable, IReadOnlyList<string> arguments, string directory,
-        Dictionary<string, string> environment, SafeFileHandle job, SafePipeHandle input, SafePipeHandle output, SafePipeHandle error)
+    internal static Process Launch(nint sid, WindowsToolWriteAccess? restricted, string executable, IReadOnlyList<string> arguments, string directory,
+        Dictionary<string, string> environment, SafeFileHandle job, SafePipeHandle input, SafePipeHandle output, SafePipeHandle error,
+        IReadOnlyList<SecurityIdentifier>? toolAccess)
     {
         // 只给本次私有副本添加权限，保持工程和已安装工具的 ACL 不变。
         try
         {
-            using var attributes = new Attributes(restricted is null ? 3 : 2);
+            // 离线工具不加载 AppInit、全局窗口钩子等旧式扩展。硬件进程保留原有驱动和厂商运行环境。
+            var mitigate = restricted is null || !restricted.DeviceAccess;
+            using var attributes = new Attributes((restricted is null ? 3 : 2) + (mitigate ? 1 : 0));
+            if (mitigate)
+            {
+                // PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY，EXTENSION_POINT_DISABLE_ALWAYS_ON (1ULL << 32)。
+                attributes.Add(0x00020007, IntPtr.Size == 8 ? [unchecked((nint)(1L << 32))] : [0, 1]);
+            }
             if (restricted is null)
             {
-                var folder = new DirectoryInfo(root);
-                if ((folder.Attributes & FileAttributes.ReparsePoint) != 0)
-                {
-                    throw new StudioXException("PATH_LINK", "离线运行目录不能是链接。");
-                }
-                var acl = folder.GetAccessControl(AccessControlSections.Access);
-                acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid), FileSystemRights.Modify,
-                    InheritanceFlags.ObjectInherit | InheritanceFlags.ContainerInherit, PropagationFlags.None, AccessControlType.Allow));
-                folder.SetAccessControl(acl);
-                attributes.Add(0x00020009, IntPtr.Size == 8 ? [sid, 0, 0] : [sid, 0, 0, 0]); // SECURITY_CAPABILITIES，零 capability
+                attributes.AddSecurityCapabilities(sid, toolAccess ?? []);
             }
             attributes.Add(0x0002000D, job.DangerousGetHandle()); // JOB_LIST
             var info = new StartupInfo
@@ -158,7 +213,7 @@ public static class WindowsOfflineTool
         }
     }
 
-    private sealed class Profile : IDisposable
+    internal sealed class Profile : IDisposable
     {
         private readonly ToolWorkspace workspace;
         private readonly string id;
@@ -172,6 +227,10 @@ public static class WindowsOfflineTool
             this.workspace = workspace;
             id = Path.GetFileName(workspace.DirectoryPath);
             var name = ProfilePrefix + id;
+            // Windows 会把容器内的 TEMP/TMP 重定向到私有 LOCALAPPDATA 下的包路径。
+            // 在授权运行区前创建，编译器及其子进程才能创建临时目标文件。
+            Directory.CreateDirectory(PathBoundary.Resolve(workspace.DirectoryPath,
+                "local/Packages/" + name.ToLowerInvariant() + "/AC/Temp"));
             workspace.SetProfilePending(true);
             var result = CreateAppContainerProfile(name, name, name, 0, 0, out var sid);
             if (result < 0)
@@ -238,6 +297,37 @@ public static class WindowsOfflineTool
                 Marshal.FreeHGlobal(Pointer);
                 throw new Win32Exception(code);
             }
+        }
+
+        internal void AddSecurityCapabilities(nint containerSid, IReadOnlyList<SecurityIdentifier> capabilities)
+        {
+            nint entries = 0;
+            if (capabilities.Count != 0)
+            {
+                // SID_AND_ATTRIBUTES 在 x86/x64 均占两个指针宽度，SE_GROUP_ENABLED = 4。
+                var records = new nint[checked(capabilities.Count * 2)];
+                for (var i = 0; i < capabilities.Count; i++)
+                {
+                    var sid = capabilities[i];
+                    if (!sid.Value.StartsWith("S-1-15-3-1024-", StringComparison.Ordinal))
+
+                    {
+                        throw new InvalidOperationException("仅接受私有工具能力 SID。");
+                    }
+                    var data = new byte[sid.BinaryLength];
+                    sid.GetBinaryForm(data, 0);
+                    var pointer = Marshal.AllocHGlobal(data.Length);
+                    values.Add(pointer);
+                    Marshal.Copy(data, 0, pointer, data.Length);
+                    records[i * 2] = pointer;
+                    records[i * 2 + 1] = 4;
+                }
+                entries = Marshal.AllocHGlobal(checked(records.Length * IntPtr.Size));
+                values.Add(entries);
+                Marshal.Copy(records, 0, entries, records.Length);
+            }
+            Add(0x00020009, IntPtr.Size == 8 ? [containerSid, entries, capabilities.Count] :
+                [containerSid, entries, capabilities.Count, 0]);
         }
 
         internal void Add(nuint key, params nint[] data)

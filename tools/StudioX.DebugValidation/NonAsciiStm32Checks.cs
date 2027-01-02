@@ -56,6 +56,16 @@ internal static class NonAsciiStm32Checks
             {
                 throw new InvalidOperationException("GDB could not bind " + main + ":" + line + " / " + point?.String("fullname"));
             }
+            var address = Convert.ToUInt32(point.String("addr"), 16);
+            var record = new FaultEvidence(1, "STM32F103C8", "offline", DateTimeOffset.UtcNow,
+                null, null, null, null, address, null, "synthetic");
+            var located = await new FirmwareFaultService(tools).SymbolizeAsync(project, new(record, [], [address]));
+            if (located.ElfSha256 is null || !located.SymbolInformation.Contains("main.c", StringComparison.Ordinal))
+
+            {
+                throw new InvalidOperationException("Offline ELF lookup failed. " + located.SymbolInformation);
+            }
+            Console.WriteLine("PASS isolated offline GDB resolved main.c from a verified ELF");
         }
 
         // 仅解析普通附加参数并用 Tcl 读取快照。复位、连接探针及 GDB attach 命令都不执行。

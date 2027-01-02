@@ -48,7 +48,7 @@ public sealed class ArduinoBuildService(ToolsetCatalog catalog, string dataDirec
         var artifacts = PathBoundary.Resolve(root, run + "/output");
         var board = ArduinoBoard.Require(project.Arduino!.BoardId);
         using var workspace = new ArduinoBuildWorkspace(dataDirectory, build, board.PlatformId == "esp32", artifacts);
-        var arguments = new List<string> { "compile", "--fqbn", board.Fqbn, "--warnings", "all", "--jobs", "4",
+        var arguments = new List<string> { "compile", "--fqbn", board.Fqbn, "--warnings", "all", "--jobs", BuildParallelism.CompileJobsArgument,
             "--build-path", workspace.NativeDirectory, "--output-dir", workspace.NativeArtifactsDirectory! };
         if (board.PlatformId == "esp32")
         {
@@ -334,6 +334,12 @@ public sealed class ArduinoBuildService(ToolsetCatalog catalog, string dataDirec
     private static async Task RequireLibrariesAsync(ArduinoRuntime.Execution execution, ArduinoProjectSettings settings, CancellationToken token)
     {
         Directory.CreateDirectory(execution.LibraryRoot);
+        // 空库集没有可枚举的第三方库。保留首次 CLI 初始化、非空目录检查和后续内容锁验证。
+        if (settings.Libraries.Length == 0 && execution.HasInventory && !Directory.EnumerateFileSystemEntries(execution.LibraryRoot).Any())
+
+        {
+            return;
+        }
         var actual = await ReadLibrariesAsync(execution, execution.LibraryRoot, token);
         if (!settings.Libraries.OrderBy(item => item.Name, StringComparer.Ordinal)
             .SequenceEqual(actual.OrderBy(item => item.Name, StringComparer.Ordinal)))

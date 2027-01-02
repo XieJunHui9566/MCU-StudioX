@@ -35,7 +35,7 @@ public sealed class SerialScriptClient : IAsyncDisposable
         };
         start.ArgumentList.Add("--serial-script");
         process = ToolProtocolProcess.Launch(start);
-        replies = PluginLineReader.ForScript(process.StandardOutput);
+        replies = PluginLineReader.ForScript(process.StandardOutput.BaseStream);
         stderr = DrainErrorsAsync();
         monitor = MonitorAsync();
     }

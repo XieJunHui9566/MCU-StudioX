@@ -1,7 +1,9 @@
 namespace StudioX.Desktop;
 
+using System.Diagnostics;
 using System.Windows.Threading;
 using StudioX.Application.Editing;
+using StudioX.Engine;
 
 public partial class MainWindow
 {
@@ -78,7 +80,7 @@ public partial class MainWindow
         restoringEditorSession = true;
         try
         {
-            var snapshot = await services.EditorSessions.ClaimLatestAsync(token);
+            var snapshot = await Task.Run(() => services.EditorSessions.ClaimLatestAsync(token), token);
             if (snapshot?.Project is null)
             {
                 return;
@@ -88,11 +90,10 @@ public partial class MainWindow
             {
                 return;
             }
-            IReadOnlyList<RecoveredEditorDocument> documents;
             try
             {
-                documents = await services.EditorSessions.RestoreDocumentsAsync(snapshot, token);
-                await OpenProjectAsync(snapshot.Project, token);
+                Status.Text = "正在恢复编辑现场…";
+                await OpenProjectAsync(snapshot.Project, token, recovery: snapshot);
             }
             catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
             {
@@ -103,63 +104,114 @@ public partial class MainWindow
                 }
                 return;
             }
-            if (projectDirectory != snapshot.Project)
-            {
-                return;
-            }
-            ClearEditorDocuments();
-            foreach (var document in documents)
-            {
-                var editor = AddEditor(document.Source);
-                editor.Buffer.Text = document.Text;
-                editor.Buffer.UndoStack.ClearAll();
-                editor.CaretOffset = Math.Clamp(document.View.Caret, 0, editor.Buffer.TextLength);
-                editor.SelectionStart = Math.Clamp(document.View.SelectionStart, 0, editor.Buffer.TextLength);
-                editor.SelectionLength = Math.Clamp(document.View.SelectionLength, 0, editor.Buffer.TextLength - editor.SelectionStart);
-                editor.VerticalOffset = double.IsFinite(document.View.Vertical) ? Math.Max(0, document.View.Vertical) : 0;
-                editor.HorizontalOffset = double.IsFinite(document.View.Horizontal) ? Math.Max(0, document.View.Horizontal) : 0;
-                if (document.View.Group == 1)
-                {
-                    MoveEditorGroup(editor, 1);
-                }
-                if (document.Notice is not null)
-                {
-                    Log(document.Notice);
-                }
-            }
-            changingEditor = true;
-            try
-            {
-                foreach (var group in editorDocuments.GroupBy(e => e.Group))
-                {
-                    var visible = group.FirstOrDefault(e => documents.Any(d => d.View.Path == e.Source.RelativePath && d.View.Selected)) ?? group.First();
-                    DocumentTabs(visible).SelectedItem = visible.Tab;
-                }
-            }
-            finally
-            {
-                changingEditor = false;
-            }
-            var selected = FindEditor(snapshot.ActivePath ?? "") ?? editorDocuments.FirstOrDefault();
-            if (selected is not null)
-            {
-                ShowDocument(selected.Tab);
-            }
-            else
-            {
-                ShowDocument(WelcomeTab);
-            }
-            services.EditorSessions.CompleteRecovery();
-            recoveryPending = false;
-            Status.Text = $"已恢复 {documents.Count} 个标签，其中 {editorDocuments.Count(e => e.IsDirty)} 个保留未保存内容" +
-                (documents.Any(d => d.Notice is not null) ? "；磁盘差异说明见构建日志。" : "。");
-            QueueLiveDiagnostics();
         }
         finally
         {
             restoringEditorSession = false;
         }
     });
+
+    private sealed record RestoredTab(EditorDocumentSession.Prepared Document, StoredEditorDocument View, string? Notice);
+    private sealed record PreparedEditors(EditorDocumentSession.Prepared? Entry, IReadOnlyList<RestoredTab> Restored);
+
+    private async Task<PreparedEditors> PrepareEditorsAsync(string directory, ProjectManifest project,
+        EditorWorkspaceSnapshot? recovery, Thread owner, CancellationToken token)
+    {
+        if (recovery is null)
+        {
+            // 官方 SDK 示例可能沿用原文件名和目录，旧工程继续使用默认入口。
+            var path = project.EntryFile ?? (project.Kind == ProjectKind.CubeMx ? "Core/Src/main.c" : "src/main.c");
+            if (!services.Files.FileExists(directory, path))
+            {
+                return new(null, []);
+            }
+            var source = await services.Files.ReadAsync(directory, path, token);
+            return new(new(source, owner, token: token), []);
+        }
+        var documents = await services.EditorSessions.RestoreDocumentsAsync(recovery, token);
+        var restored = new List<RestoredTab>(documents.Count);
+        foreach (var document in documents)
+        {
+            token.ThrowIfCancellationRequested();
+            restored.Add(new(new(document.Source, owner, document.Text, token), document.View, document.Notice));
+        }
+        return new(null, restored);
+    }
+
+    private async Task RestoreEditorTabsAsync(EditorWorkspaceSnapshot snapshot, IReadOnlyList<RestoredTab> tabs)
+    {
+        // 全部正文已准备妥当，挂入时只创建最终分栏和选中项，不逐一激活标签或回放输入事件。
+        // 从这里开始即使用户取消后续索引，也必须先完成全部草稿的交接。
+        var primary = 0;
+        var visible = new EditorDocumentSession?[2];
+        var batch = Stopwatch.StartNew();
+        var wasEnabled = editorGroups!.IsEnabled;
+        editorGroups.IsEnabled = false;
+        changingEditor = true;
+        try
+        {
+            foreach (var tab in tabs)
+            {
+                var view = tab.View;
+                var length = tab.Document.Buffer.TextLength;
+                var start = Math.Clamp(view.SelectionStart, 0, length);
+                var editor = new EditorDocumentSession(tab.Document)
+                {
+                    Group = view.Group == 1 ? 1 : 0,
+                    CaretOffset = Math.Clamp(view.Caret, 0, length),
+                    SelectionStart = start,
+                    SelectionLength = Math.Clamp(view.SelectionLength, 0, length - start),
+                    VerticalOffset = double.IsFinite(view.Vertical) ? Math.Max(0, view.Vertical) : 0,
+                    HorizontalOffset = double.IsFinite(view.Horizontal) ? Math.Max(0, view.Horizontal) : 0
+                };
+                if (editor.Group == 0)
+                {
+                    primary++;
+                }
+                AddEditor(editor, primary);
+                if (visible[editor.Group] is null || view.Selected)
+                {
+                    visible[editor.Group] = editor;
+                }
+                if (batch.ElapsedMilliseconds >= 8)
+                {
+                    await Dispatcher.InvokeAsync(static () =>
+                    {
+                    }, DispatcherPriority.Background);
+                    batch.Restart();
+                }
+            }
+            UpdateEditorHeaders();
+            foreach (var editor in visible)
+            {
+                if (editor is not null)
+                {
+                    DocumentTabs(editor).SelectedItem = editor.Tab;
+                }
+            }
+            UpdateSplitVisibility();
+        }
+        finally
+        {
+            changingEditor = false;
+            editorGroups.IsEnabled = wasEnabled;
+        }
+        var selected = FindEditor(snapshot.ActivePath ?? "") ?? editorDocuments.FirstOrDefault();
+        ShowDocument(selected?.Tab ?? WelcomeTab);
+        services.EditorSessions.CompleteRecovery();
+        recoveryPending = false;
+        restoringEditorSession = false;
+        foreach (var tab in tabs)
+        {
+            if (tab.Notice is not null)
+            {
+                Log(tab.Notice);
+            }
+        }
+        Status.Text = $"已恢复 {tabs.Count} 个标签，其中 {editorDocuments.Count(e => e.IsDirty)} 个保留未保存内容" +
+            (tabs.Any(d => d.Notice is not null) ? "；磁盘差异说明见构建日志。" : "。");
+        Log(Status.Text);
+    }
 
     private async Task<bool> SkipMissingEditorProjectAsync(string directory, CancellationToken token)
     {

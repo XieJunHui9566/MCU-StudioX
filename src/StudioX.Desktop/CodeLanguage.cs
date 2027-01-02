@@ -7,8 +7,15 @@ using ICSharpCode.AvalonEdit.Highlighting.Xshd;
 internal static class CodeLanguage
 {
     private static readonly Dictionary<(string, bool), IHighlightingDefinition> Cache = new();
+    internal static bool IsMarkdown(string? path) =>
+        Path.GetExtension(path)?.ToLowerInvariant() is ".md" or ".markdown";
+
     public static string ForFile(string path)
     {
+        if (IsMarkdown(path))
+        {
+            return "Markdown";
+        }
         if (Path.GetFileName(path).Equals("CMakeLists.txt", StringComparison.OrdinalIgnoreCase) || Path.GetExtension(path).Equals(".cmake", StringComparison.OrdinalIgnoreCase))
         {
             return "CMake";
@@ -77,6 +84,27 @@ internal static class CodeLanguage
         {
             rules.Add(Span("Comment", "<!--", "-->", true), Span("String", "\"", "\"", true), Span("String", "'", "'", true));
             rules.Add(Rule("Keyword", @"</?[\w:.-]+|/?>"), Rule("Variable", @"[\w:.-]+(?=\s*=)"));
+        }
+        else if (language == "Markdown")
+        {
+            // XSHD 忽略非转义空白，# 也需要显式转义。代码块优先于行内语法。
+            // 长围栏中往往包含三反引号示例。XSHD 始末规则独立，按常用长度从长到短匹配。
+            foreach (var marker in new[] { '`', '~' })
+            {
+                for (var length = 8; length >= 3; length--)
+                {
+                    var fence = "^[ ]{0,3}" + new string(marker, length) + "+";
+                    rules.Add(Span("String", fence + (marker == '`' ? "[^`]*$" : ".*$"), fence + @"[ \t]*$", true));
+                }
+            }
+            rules.Add(Span("Comment", "<!--", "-->", true));
+            rules.Add(Rule("TypeDefinition", @"^[ ]{0,3}\#{1,6}(?:[ \t]+.*|$)"),
+                Rule("TypeDefinition", @"^[ ]{0,3}(?:=+|-+)[ \t]*$"),
+                Rule("Macro", @"^[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t]))"),
+                Rule("String", @"`[^`\r\n]+`"),
+                Rule("Preprocessor", @"!?\[[^\[\]\r\n]*\]\([^()\r\n]*\)"),
+                Rule("Function", @"\*\*[^*\r\n]+\*\*|__[^_\r\n]+__"),
+                Rule("Keyword", @"\[[ xX]\]"));
         }
         else if (language == "Python")
         {

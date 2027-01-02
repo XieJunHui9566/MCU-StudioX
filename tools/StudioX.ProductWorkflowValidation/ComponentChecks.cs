@@ -70,7 +70,8 @@ internal static class ComponentChecks
             DeviceId = "ESP8266",
             Espressif = new("esp8266-rtos-sdk", "esp8266", "3.4.0")
         });
-        await Reject(() => service.InstallAsync(otherSdk, one, "firmware"), "COMPONENT_FRAMEWORK", "other SDK is not silently treated as native CMake", check);
+        await Reject(() => service.InstallAsync(otherSdk, one, "firmware"), "PROJECT_ESPRESSIF_RETIRED", "retired SDK project cannot receive native CMake components", check);
+        check(!Directory.Exists(Path.Combine(otherSdk, "studiox-components")), "retired project receives no component files");
     }
     private static async Task Reject(Func<Task> action, string code, string message, Action<bool, string> check)
     {

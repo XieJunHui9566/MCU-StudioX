@@ -70,6 +70,8 @@ internal sealed class EditorOutlineNode : INotifyPropertyChanged
         null => (null, "Transparent", ""),
         255 => ("N", "#63BC92", "节点"),
         256 => ("p", "#58B9D8", "属性"),
+        >= MarkdownOutlineParser.FirstHeading and < MarkdownOutlineParser.FirstHeading + 6 =>
+            ($"H{Symbol.Kind - MarkdownOutlineParser.FirstHeading + 1}", "#58B9D8", $"{Symbol.Kind - MarkdownOutlineParser.FirstHeading + 1} 级标题"),
         6 or 9 or 12 => ("f", "#D5A859", "函数"),
         7 or 8 => ("m", "#58B9D8", "成员变量"),
         13 => ("v", "#62A2F5", "变量"),

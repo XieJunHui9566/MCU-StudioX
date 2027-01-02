@@ -24,7 +24,7 @@ internal sealed class CodeTemplateEditorWindow : Window
     {
         Title = editing ? "编辑代码模板" : "保存代码模板";
         Width = 900;
-        Height = 750;
+        Height = Math.Min(750, SystemParameters.WorkArea.Height - 48);
         MinWidth = 650;
         MinHeight = 540;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -52,25 +52,32 @@ internal sealed class CodeTemplateEditorWindow : Window
             });
         }
         AddField("名称", NameField, 0, 0);
-        AddField("缩写（可留空，输入后按 Ctrl+Space 调用）", ShortcutField, 0, 1);
+        AddField("缩写（可留空）", ShortcutField, 0, 1);
+        ShortcutField.ToolTip = "输入缩写后按 Ctrl+Space 调用";
         AddField("适用语言", LanguageField, 1, 0);
         AddField("保存位置", scopeField, 1, 1);
         AddField("说明", descriptionField, 2, 0);
         Grid.SetColumnSpan(fields.Children[^1], 2);
-        root.Children.Add(fields);
+        // 缩小窗口时先滚动属性表单，正文、保存和错误信息仍可操作。
+        var properties = new ScrollViewer { Content = fields, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        root.SizeChanged += (_, e) => properties.MaxHeight = Math.Max(120, e.NewSize.Height - 235);
+        root.Children.Add(properties);
         var body = new Grid { Margin = new(0, 10, 0, 10) };
         body.RowDefinitions.Add(new()
         {
             Height = GridLength.Auto
         });
         body.RowDefinitions.Add(new());
-        body.Children.Add(new TextBlock { Text = "正文：${name:默认值} 填写变量 · ${cursor} 光标 · ${selection} 选区 · ${fileName}/${fileStem} 文件名 · $$ 普通 $", TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 0, 8) });
+        var help = new TextBlock { Text = "正文  ·  ${name:默认值} 变量  ·  ${cursor} 光标", TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 0, 8) };
+        help.ToolTip = BodyField.ToolTip = "${name:默认值} 填写变量 · ${cursor} 光标 · ${selection} 选区 · ${fileName}/${fileStem} 文件名 · $$ 普通 $";
+        body.Children.Add(help);
+        System.Windows.Automation.AutomationProperties.SetName(BodyField, "模板正文");
         Grid.SetRow(BodyField, 1);
         body.Children.Add(BodyField);
         Grid.SetRow(body, 1);
         root.Children.Add(body);
         var footer = new StackPanel();
-        footer.Children.Add(status);
+        footer.Children.Add(new ScrollViewer { Content = status, MaxHeight = 64, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 10, 0, 0) };
         var save = new Button { Content = "保存模板", IsDefault = true, MinWidth = 100, Margin = new(0, 0, 8, 0) };
         buttons.Children.Add(save);
@@ -142,7 +149,7 @@ internal sealed class CodeTemplateEditorWindow : Window
         void AddField(string label, Control control, int row, int column)
         {
             var panel = new StackPanel { Margin = new(column == 0 ? 0 : 12, 0, 0, 10) };
-            panel.Children.Add(new TextBlock { Text = label, Margin = new(0, 0, 0, 5) });
+            panel.Children.Add(new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 0, 5) });
             panel.Children.Add(control);
             Grid.SetRow(panel, row);
             Grid.SetColumn(panel, column);

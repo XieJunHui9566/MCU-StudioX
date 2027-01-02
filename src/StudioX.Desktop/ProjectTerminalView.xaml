@@ -16,40 +16,54 @@
         Height="Auto" />
     </Grid.RowDefinitions>
     <DockPanel
+      SizeChanged="TerminalToolbar_SizeChanged"
+      ToolTip="{Binding Text, ElementName=ProjectPath}"
       Margin="8,4">
       <StackPanel
         Orientation="Horizontal"
         DockPanel.Dock="Right">
+        <StackPanel.Resources>
+          <Style
+            TargetType="Button"
+            BasedOn="{StaticResource {x:Type Button}}">
+            <Setter
+              Property="Padding"
+              Value="4,3" />
+            <Setter
+              Property="Margin"
+              Value="2,0" />
+          </Style>
+        </StackPanel.Resources>
         <Button
           Content="启动"
           x:Name="StartButton"
-          Click="Start_Click"
-          Padding="9,3"
-          Margin="3,0" />
+          IsEnabled="False"
+          Click="Start_Click" />
         <Button
           Content="中断"
           x:Name="InterruptButton"
+          IsEnabled="False"
           Click="Interrupt_Click"
-          ToolTip="发送 Ctrl+C，中断当前命令"
-          Padding="9,3"
-          Margin="3,0" />
+          ToolTip="发送 Ctrl+C，中断当前命令" />
         <Button
           Content="结束"
+          IsEnabled="{Binding IsEnabled, ElementName=InterruptButton}"
           Click="Stop_Click"
-          ToolTip="结束终端及其子进程"
-          Padding="9,3"
-          Margin="3,0" />
+          ToolTip="结束终端及其子进程" />
         <Button
+          x:Name="ClearButton"
           Content="清空历史"
-          Click="Clear_Click"
-          Padding="9,3"
-          Margin="3,0" />
+          AutomationProperties.Name="清空历史"
+          ToolTip="清空滚动历史和输入框的命令历史，保留当前屏幕"
+          Click="Clear_Click" />
         <CheckBox
           x:Name="FollowCheck"
           Content="跟随输出"
+          AutomationProperties.Name="跟随输出"
+          ToolTip="跟随终端最新输出"
           IsChecked="True"
           VerticalAlignment="Center"
-          Margin="8,0" />
+          Margin="6,0,0,0" />
       </StackPanel>
       <TextBlock
         x:Name="ProjectPath"
@@ -78,45 +92,30 @@
       <Button
         DockPanel.Dock="Right"
         Content="输入 ↵"
+        IsEnabled="{Binding IsEnabled, ElementName=InterruptButton}"
         Click="Send_Click"
         Padding="12,4"
         Margin="8,0,0,0" />
-      <CheckBox
-        DockPanel.Dock="Right"
-        Content="私密输入"
-        x:Name="PrivateCheck"
-        Checked="Private_Changed"
-        Unchecked="Private_Changed"
-        VerticalAlignment="Center"
-        Margin="8,0"
-        ToolTip="在程序询问密码时使用：遮挡输入框且不记录历史；终端回显由正在运行的程序决定。" />
       <TextBlock
         Text="&gt;"
         VerticalAlignment="Center"
         Foreground="{DynamicResource Accent}"
         Margin="2,0,8,0" />
-      <Grid>
-        <TextBox
-          x:Name="CommandInput"
-          FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"
-          Padding="7,4"
-          AutomationProperties.Name="工程终端命令"
-          ToolTip="输入命令或交互回答后按 Enter；上下键浏览本次会话历史。"
-          PreviewKeyDown="Command_KeyDown" />
-        <PasswordBox
-          x:Name="SecretInput"
-          Padding="7,4"
-          Visibility="Collapsed"
-          PreviewKeyDown="Command_KeyDown"
-          AutomationProperties.Name="终端私密输入" />
-      </Grid>
+      <TextBox
+        x:Name="CommandInput"
+        IsEnabled="False"
+        FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"
+        Padding="7,4"
+        AutomationProperties.Name="工程终端命令"
+        ToolTip="按 Enter 发送，上下键浏览历史。输入会记入历史，请勿在此输入密码。"
+        PreviewKeyDown="Command_KeyDown" />
     </DockPanel>
     <TextBlock
       Grid.Row="3"
       x:Name="TerminalStatus"
-      Text="终端未启动"
+      Text="请先创建或打开工程。"
       Foreground="{DynamicResource Muted}"
-      FontSize="11"
+      FontSize="{DynamicResource WorkbenchCaptionSize}"
       TextTrimming="CharacterEllipsis"
       Margin="10,0,8,4" />
   </Grid>

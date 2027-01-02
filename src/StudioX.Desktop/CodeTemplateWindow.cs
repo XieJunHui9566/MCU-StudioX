@@ -24,7 +24,7 @@ internal sealed class CodeTemplateWindow : Window
         this.library = library;
         Title = "代码模板";
         Width = 1100;
-        Height = 760;
+        Height = Math.Min(760, SystemParameters.WorkArea.Height - 48);
         MinWidth = 750;
         MinHeight = 520;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -79,7 +79,8 @@ internal sealed class CodeTemplateWindow : Window
             Height = GridLength.Auto
         });
         right.RowDefinitions.Add(new());
-        right.Children.Add(detail);
+        var details = new ScrollViewer { Content = detail, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 150 };
+        right.Children.Add(details);
         Grid.SetRow(Preview, 1);
         right.Children.Add(Preview);
         Grid.SetColumn(right, 1);
@@ -87,7 +88,7 @@ internal sealed class CodeTemplateWindow : Window
         Grid.SetRow(content, 1);
         root.Children.Add(content);
         var footer = new StackPanel();
-        footer.Children.Add(status);
+        footer.Children.Add(new ScrollViewer { Content = status, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 78 });
         var buttons = new WrapPanel { Margin = new(0, 12, 0, 0) };
         var create = Button("新建…");
         var edit = Button("编辑…");
@@ -113,7 +114,16 @@ internal sealed class CodeTemplateWindow : Window
         Query.TextChanged += (_, _) => Refresh();
         language.SelectionChanged += (_, _) => Refresh();
         Templates.SelectionChanged += (_, _) => Describe();
-        Templates.MouseDoubleClick += (_, _) => Accept();
+        Templates.MouseDoubleClick += (_, e) =>
+        {
+            // 列表会预选首项，只有双击模板行才执行插入。
+            if (e.ChangedButton == MouseButton.Left && e.OriginalSource is DependencyObject source &&
+                ItemsControl.ContainerFromElement(Templates, source) is ListBoxItem { IsSelected: true })
+            {
+                e.Handled = true;
+                Accept();
+            }
+        };
         Templates.PreviewKeyDown += (_, e) =>
         {
             if (e.Key == Key.Enter)
@@ -162,6 +172,7 @@ internal sealed class CodeTemplateWindow : Window
             var entry = Selected;
             var template = entry?.Template;
             Preview.Text = template?.Body ?? "";
+            details.ScrollToTop();
             detail.Text = template is null ? "选择一个模板查看正文。" : $"{template.Name}  ·  {entry!.ScopeLabel}  ·  {template.Language}\n{template.Description}\n缩写：{(template.Shortcut.Length == 0 ? "未设置" : template.Shortcut)}";
             edit.IsEnabled = delete.IsEnabled = !busy && entry is { Scope: not CodeTemplateScope.BuiltIn };
             copy.IsEnabled = !busy && entry is not null;
@@ -231,9 +242,13 @@ internal sealed class CodeTemplateWindow : Window
             {
                 Templates.SelectedIndex = 0;
             }
+            if (Templates.SelectedItem is { } item)
+            {
+                Templates.ScrollIntoView(item);
+            }
             status.Text = $"{Templates.Items.Count} 个模板 · 内置模板可复制后修改\n个人：{this.library.User.Path}" + (this.library.Project is null ? "" : "\n工程：" + this.library.Project.Path);
             Describe();
         }
     }
-    private static Button Button(string label) => new() { Content = label, MinWidth = 80, Margin = new(0, 0, 8, 0) };
+    private static Button Button(string label) => new() { Content = label, MinWidth = 80, Padding = new(8, 7, 8, 7), Margin = new(0, 0, 8, 0) };
 }

@@ -26,6 +26,8 @@ public partial class ProjectTerminalView : UserControl
         timer.Tick += (_, _) => Refresh();
         Loaded += (_, _) => timer.Start();
         Unloaded += (_, _) => timer.Stop();
+        // 停止滚动后即使暂时没有新输出，重新勾选也应定位到终端光标。
+        FollowCheck.Checked += (_, _) => version = -1;
         OutputEditor.PreviewTextInput += async (_, e) =>
         {
             e.Handled = true;
@@ -40,6 +42,14 @@ public partial class ProjectTerminalView : UserControl
                 CommandInput.SelectedText = SingleLine(text);
             }
         });
+    }
+    private void TerminalToolbar_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        // 双侧栏和大字号下优先保留全部操作，工程路径仍可通过悬停查看。
+        var compact = e.NewSize.Width < 150 + 14 * FontSize;
+        ClearButton.Content = compact ? "清空" : "清空历史";
+        FollowCheck.Content = compact ? "跟随" : "跟随输出";
+        ProjectPath.Visibility = e.NewSize.Width < 100 + 14 * FontSize ? Visibility.Hidden : Visibility.Visible;
     }
     public void Attach(ProjectTerminalService value) => service = value;
     public async Task SetProjectAsync(string? directory)
@@ -58,14 +68,13 @@ public partial class ProjectTerminalView : UserControl
         history.Clear();
         historyIndex = 0;
         CommandInput.Clear();
-        SecretInput.Clear();
         ProjectPath.Text = directory ?? "尚未打开工程";
         ProjectPath.ToolTip = directory;
         OutputEditor.Clear();
         version = -1;
         StartButton.IsEnabled = directory is not null;
         InterruptButton.IsEnabled = false;
-        CommandInput.IsEnabled = SecretInput.IsEnabled = directory is not null;
+        CommandInput.IsEnabled = directory is not null;
         TerminalStatus.Text = directory is null ? "请先创建或打开工程。" : "终端未启动";
     }
     public async Task EnsureStartedAsync()
@@ -129,9 +138,15 @@ public partial class ProjectTerminalView : UserControl
     private void Clear_Click(object sender, RoutedEventArgs e)
     {
         service?.ClearHistory();
+        history.Clear();
+        historyIndex = 0;
         Refresh();
     }
-    private async void Send_Click(object sender, RoutedEventArgs e) => await SubmitAsync();
+    private async void Send_Click(object sender, RoutedEventArgs e)
+    {
+        CommandInput.Focus();
+        await SubmitAsync();
+    }
     private async Task SubmitAsync()
     {
         if (service?.Snapshot().Running != true)
@@ -139,10 +154,9 @@ public partial class ProjectTerminalView : UserControl
             TerminalStatus.Text = "请先启动工程终端。";
             return;
         }
-        var privateInput = PrivateCheck.IsChecked == true;
-        var text = SingleLine(privateInput ? SecretInput.Password : CommandInput.Text);
+        var text = SingleLine(CommandInput.Text);
         // 输入框不自动执行粘贴的多行；将命令提交和粘贴明确分开。
-        if (!privateInput && text.Length > 0)
+        if (text.Length > 0)
         {
             history.Add(text);
             if (history.Count > 100)
@@ -151,14 +165,7 @@ public partial class ProjectTerminalView : UserControl
             }
             historyIndex = history.Count;
         }
-        if (privateInput)
-        {
-            SecretInput.Clear();
-        }
-        else
-        {
-            CommandInput.Clear();
-        }
+        CommandInput.Clear();
         await SendRawAsync(text + "\r");
     }
     private async void Command_KeyDown(object sender, KeyEventArgs e)
@@ -168,36 +175,17 @@ public partial class ProjectTerminalView : UserControl
             e.Handled = true;
             await SubmitAsync();
         }
-        else if (e.Key == Key.C && Keyboard.Modifiers == ModifierKeys.Control && (sender == SecretInput || CommandInput.SelectionLength == 0))
+        else if (e.Key == Key.C && Keyboard.Modifiers == ModifierKeys.Control && CommandInput.SelectionLength == 0)
         {
             e.Handled = true;
             await SendRawAsync("\x03");
         }
-        else if (sender == CommandInput && e.Key is Key.Up or Key.Down && history.Count > 0)
+        else if (e.Key is Key.Up or Key.Down && history.Count > 0)
         {
             e.Handled = true;
             historyIndex = Math.Clamp(historyIndex + (e.Key == Key.Up ? -1 : 1), 0, history.Count);
             CommandInput.Text = historyIndex < history.Count ? history[historyIndex] : "";
             CommandInput.CaretIndex = CommandInput.Text.Length;
-        }
-    }
-    private void Private_Changed(object sender, RoutedEventArgs e)
-    {
-        if (CommandInput is null || SecretInput is null)
-        {
-            return;
-        }
-        var secret = PrivateCheck.IsChecked == true;
-        CommandInput.Visibility = secret ? Visibility.Collapsed : Visibility.Visible;
-        SecretInput.Visibility = secret ? Visibility.Visible : Visibility.Collapsed;
-        SecretInput.Clear();
-        if (secret)
-        {
-            SecretInput.Focus();
-        }
-        else
-        {
-            CommandInput.Focus();
         }
     }
     private async void Output_KeyDown(object sender, KeyEventArgs e)

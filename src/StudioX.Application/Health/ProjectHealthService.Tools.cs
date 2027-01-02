@@ -87,11 +87,11 @@ public sealed partial class ProjectHealthService
                 checks.Add(new("HEALTH_TOOL_HASH", title, HealthState.Passed, $"完整哈希校验通过，共 {manifest.Sha256.Count:N0} 个索引文件。",
                     "tool-environment", HealthAction.Tools, ToolsetId: id, ToolsetVersion: version));
                 // 只调用固定的 --version，不执行配置、用户源码或探针连接命令。
-                foreach (var role in roles.Where(role => role is "gcc" or "sdcc" or "cmake" or "ninja" or "python" or "git"))
+                var probes = roles.Where(role => role is "gcc" or "sdcc" or "cmake" or "ninja" or "python" or "git");
+                foreach (var (role, result) in await ToolVersionProbe.RunBatchAsync(resolved, probes, TimeSpan.FromSeconds(15),
+                    token, name => progress?.Report("启动检查：" + name + "…")))
                 {
                     token.ThrowIfCancellationRequested();
-                    progress?.Report("启动检查：" + role + "…");
-                    var result = await ToolVersionProbe.RunAsync(resolved, role, TimeSpan.FromSeconds(15), token);
                     var raw = result.StandardOutput + result.StandardError;
                     checks.Add(new(result.Success ? "HEALTH_TOOL_START" : "TOOL_EXECUTE", "启动：" + role, result.Success ? HealthState.Passed : HealthState.Error,
                         result.Success ? "--version 启动成功。" : $"启动失败：exit={result.ExitCode}, timeout={result.TimedOut}, truncated={result.OutputTruncated}。",

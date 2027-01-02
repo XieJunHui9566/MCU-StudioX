@@ -34,26 +34,42 @@ public sealed class PicBuildService(ToolsetCatalog catalog, string dataDirectory
             File.Delete(PathBoundary.Resolve(stage, "firmware.hex"));
             File.Delete(PathBoundary.Resolve(stage, "firmware.elf"));
             var binary = Path.Combine(native, ".build", "cmake");
+            var build = Directory.CreateDirectory(Path.Combine(stage, ".build")).FullName;
             var environment = ToolsetEnvironment.Create(tools);
+            using var compiler = OperatingSystem.IsWindows() ? new PicCompilerScope(tools, environment, token) : null;
+            using var runner = new CMakeBuildSession(dataDirectory, stage, build, buildTools, tools)
+            {
+                SupportFiles = OperatingSystem.IsWindows() ? compiler!.Files : []
+            };
+            var executable = OperatingSystem.IsWindows() ? compiler!.Compiler : WindowsToolPath.Compatible(tools.Tool("xc8-cc"));
             string[] arguments = ["-S", native, "-B", binary, "-G", "Ninja", "-DCMAKE_MAKE_PROGRAM=" + buildTools.Tool("ninja"),
-                "-DPIC_XC8_COMPILER=" + WindowsToolPath.Compatible(tools.Tool("xc8-cc")), "-DPIC_DFP=" + WindowsToolPath.Compatible(tools.ResourceDirectory("pic-dfp")), "-DPIC_DEBUGGER=" + debugger,
+                "-DPIC_XC8_COMPILER=" + executable, "-DPIC_DFP=" + WindowsToolPath.Compatible(tools.ResourceDirectory("pic-dfp")), "-DPIC_DEBUGGER=" + debugger,
                 "-DPIC_EXPECTED_MCU=" + project.Pic!.CompilerTarget, .. ToolsetEnvironment.CMakeRegistryOptions];
             output?.Report(project.DeviceId + " · CMake + Ninja + XC8；" + (debugger == "none" ? "普通构建。" : "预留 PICkit3 调试资源。"));
-            var runner = new ProcessRunner();
             var result = await runner.RunAsync(new(buildTools.Tool("cmake"), arguments, native, TimeSpan.FromMinutes(3),
                 environment, RemoveEnvironment: ToolsetEnvironment.AmbientVariables, Output: output, ContainProcessTree: true)
             {
-                WriteDirectories = [stage]
+                WriteDirectories = [build]
             }, token);
             var log = result.StandardOutput + "\n" + result.StandardError;
             if (result.Success && !configureOnly)
             {
-                result = await runner.RunAsync(new(buildTools.Tool("cmake"), ["--build", binary, "--verbose"], native, TimeSpan.FromMinutes(3),
+                // XC8 保留整程序编译和链接，仅由 Ninja 调度构建图中的独立任务。
+                result = await runner.RunAsync(new(buildTools.Tool("cmake"), ["--build", binary, "--parallel", BuildParallelism.CompileJobsArgument, "--verbose"], native, TimeSpan.FromMinutes(3),
                     environment, RemoveEnvironment: ToolsetEnvironment.AmbientVariables, Output: output, ContainProcessTree: true)
                 {
-                    WriteDirectories = [stage]
+                    WriteDirectories = [build]
                 }, token);
                 log += "\n" + result.StandardOutput + "\n" + result.StandardError;
+            }
+            // 必须先结束全部子进程并撤权，再读取任何产物或发布下载凭据。
+            runner.Dispose();
+            if (OperatingSystem.IsWindows())
+            {
+                compiler!.Dispose();
+            }
+            if (result.Success && !configureOnly)
+            {
                 foreach (var name in new[] { "firmware.hex", "firmware.elf", "pic-inputs.json" })
                 {
                     if (File.Exists(Path.Combine(binary, name)))

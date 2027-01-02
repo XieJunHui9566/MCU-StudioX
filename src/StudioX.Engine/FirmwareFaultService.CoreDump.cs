@@ -24,11 +24,13 @@ public sealed partial class FirmwareFaultService
                 throw new StudioXException("FAULT_IDF", "Core Dump 解码需要明确目标的 ESP-IDF 工程。");
             }
             var selectedElf = archivedElf;
+            string? expectedHash = null;
             ResolvedToolset resolved;
             if (selectedElf is null)
             {
                 var symbols = await SymbolsAsync(project, token);
                 selectedElf = symbols.Elf;
+                expectedHash = symbols.Hash;
                 resolved = symbols.Tools;
             }
             else
@@ -36,6 +38,7 @@ public sealed partial class FirmwareFaultService
                 resolved = (await tools.ResolveAsync(manifest.ToolsetId, manifest.ToolsetVersion, manifest.CompilerId, token)).ForEspressifTarget(sdk.Target);
             }
             await EspressifSdkIdentity.ValidateAsync(resolved, sdk, token);
+            using var lease = ToolUsageLease.Acquire(resolved.RootDirectory);
             using var workspace = new ToolWorkspace();
             var root = Path.Combine(workspace.DirectoryPath, "faults");
             Directory.CreateDirectory(root);
@@ -47,6 +50,11 @@ public sealed partial class FirmwareFaultService
                 var elfCopy = Path.Combine(root, "application.elf");
                 var dumpHash = await SnapshotAsync(dump, dumpCopy, 64 * 1024 * 1024, token);
                 var elfHash = await SnapshotAsync(selectedElf, elfCopy, 256 * 1024 * 1024, token);
+                if (expectedHash is not null && expectedHash != elfHash)
+
+                {
+                    throw new StudioXException("FAULT_ELF", "制作快照期间 ELF 与构建凭据不一致。");
+                }
                 var bridge = Path.Combine(root, "decode.py");
                 await using (var resource = typeof(FirmwareFaultService).Assembly.GetManifestResourceStream("StudioX.Engine.Resources.studiox-coredump.py")!)
                 {
@@ -59,19 +67,34 @@ public sealed partial class FirmwareFaultService
                 environment["IDF_PATH"] = resolved.ResourceDirectory("idf");
                 environment["PYTHONHOME"] = resolved.ResourceDirectory("python-env");
                 environment["PYTHONUTF8"] = "1";
-                var metadata = Path.Combine(root, "evidence.json");
-                var result = await runner.RunAsync(new(resolved.Tool("python"), ["-I", "-B", bridge, sdk.Target, type, dumpCopy, elfCopy, resolved.Tool("gdb"), metadata], root,
+                // 解码器和 GDB 共用离线容器。只读快照与可写结果分开，不向容器开放用户工程和归档目录。
+                var run = Directory.CreateDirectory(Path.Combine(root, "run")).FullName;
+                var metadata = Path.Combine(run, "evidence.json");
+                var python = resolved.Tool("python");
+                var request = new ProcessRequest(python, ["-I", "-B", bridge, sdk.Target, type, dumpCopy, elfCopy, resolved.Tool("gdb"), metadata], run,
                     TimeSpan.FromMinutes(2), environment, RemoveEnvironment: ToolsetEnvironment.AmbientVariables)
                 {
-                    WriteDirectories = [root]
-                }, token);
+                    WriteDirectories = [run]
+                };
+                ProcessResult result;
+                if (OperatingSystem.IsWindows())
+                {
+                    // GDB 打开符号文件前会查询其所在目录。仅开放本次快照目录本身，不向子项继承。
+                    using var sandbox = new WindowsBuildSandbox(python, bridge, run, run, [resolved.RootDirectory], [root, dumpCopy, elfCopy], token);
+                    result = await sandbox.RunAsync(request, token);
+                }
+                else
+                {
+                    result = await runner.RunAsync(request, token);
+                }
                 var output = result.StandardOutput + "\n" + result.StandardError;
                 diagnostic = output;
                 if (result.ExitCode != 0 || result.TimedOut || result.OutputTruncated || !File.Exists(metadata))
                 {
                     throw new StudioXException("FAULT_DUMP", $"本地转储解析失败（exit={result.ExitCode}, timeout={result.TimedOut}, truncated={result.OutputTruncated}）：\n" + output);
                 }
-                var detail = await JsonStore.ReadAsync<DecoderEvidence>(metadata, token);
+                var detail = await JsonStore.ReadBoundedAsync<DecoderEvidence>(PathBoundary.Resolve(root, "run/evidence.json"),
+                    4 * 1024 * 1024, "FAULT_DUMP", token);
                 if (detail.Target != sdk.Target)
                 {
                     throw new StudioXException("FAULT_TARGET", "转储目标与工程不一致。\n" + output);
@@ -140,11 +163,18 @@ public sealed partial class FirmwareFaultService
         {
             throw new StudioXException("FAULT_SIZE", "转储或 ELF 为空或超过大小限制。");
         }
-        await using (var output = File.Create(target))
+        // 哈希和快照取自同一批字节，避免再扫描一次大转储及程序镜像。
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        await using (var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, true))
         {
-            await input.CopyToAsync(output, token);
+            var buffer = new byte[65536];
+            int count;
+            while ((count = await input.ReadAsync(buffer, token)) > 0)
+            {
+                hash.AppendData(buffer, 0, count);
+                await output.WriteAsync(buffer.AsMemory(0, count), token);
+            }
         }
-        input.Position = 0;
-        return Convert.ToHexString(await SHA256.HashDataAsync(input, token));
+        return Convert.ToHexString(hash.GetHashAndReset());
     }
 }

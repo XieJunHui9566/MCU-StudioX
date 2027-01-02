@@ -47,13 +47,13 @@ SDK 源码原有版权与许可注释原样保留。本机 `framework-agrv_sdk` 
 
 ## FreeRTOS 模板
 
-七个型号均提供一个 `freertos-mcu` 模板，界面名称为 **FreeRTOS**。与其它普通 MCU 模板一致，新建工程时勾选 **启用 AG32 逻辑/Verilog 特殊模式** 才创建 MCU + FPGA 工程；切换模板不改变复选框状态。清单 `ag32Sources` 声明勾选后的配套入口、VE、Verilog 与构建增量，不锁定模式。
+七个型号均提供一个 **FreeRTOS** 空白模板（`freertos-mcu`）。普通模式和勾选 **启用 AG32 逻辑/Verilog 特殊模式** 后使用同一份 MCU 入口。两种模式都不预置应用任务、IP、GPIO 连线或示例程序。
 
 - 使用本机 AGM 配套内核 11.1.0、RISC-V 单核移植和 MIT 许可证。厂商网页仍描述旧版 10.4.6，芯片扩展头也保留旧版注释；实际内核版本按 `task.h` 核对，全部输入由 `freertos/source-lock.json` 锁定。
-- 新工程时钟预填外部输入 8 MHz、系统 200 MHz、总线 100 MHz，1 ms tick、32 KiB heap_4、512 字 ISR 栈、两个 256 字应用任务；支持静态/动态分配、软件定时器、队列及信号量。VH 默认堆仍位于片内 SRAM。
-- `main.c` 只保留应用任务及调度入口；时钟、PLIC 初始化、节拍、故障钩子和空闲/定时器任务内存放在 `device/studiox/StudioX_System.c`，统一头文件同时提供外设和 RTOS API。用户配置在 `include/FreeRTOSConfig.h`。
+- 新工程时钟预填外部输入 8 MHz、系统 200 MHz、总线 100 MHz，1 ms tick、32 KiB heap_4、512 字 ISR 栈。支持静态和动态分配、软件定时器、队列及信号量。VH 默认堆仍位于片内 SRAM。
+- `src/main.c` 直接启动调度器，并在启动失败时触发断言。需要应用任务时，在 `vTaskStartScheduler()` 之前创建并检查返回值。时钟、PLIC 初始化、节拍、故障钩子和内核空闲及定时器任务内存位于 `device/studiox/StudioX_System.c`。用户配置在 `include/FreeRTOSConfig.h`。
 - 任务等待使用 `vTaskDelay`；`Delay_ms/us` 是基于 mcycle 的忙等待，不占用 RTOS 的 MTIME，但不会主动让出 CPU。启动调度后不得直接切换系统时钟或覆盖 CLINT tick。
 - 系统层在启动调度器时读取实际系统时钟，包含 PLL 失败退回 HSI 的情况。AGM 浮点扩展派生副本保留 `mepc` 槽位、保存 32 个浮点寄存器和 `fcsr`；外设中断显式转给原厂非嵌套分派表，避免弱符号竞争。差异和原始/派生 SHA-256 记录在 `vendor/provenance.json`。
-- 未勾选特殊模式时不预设封装脚，按原理图填写 `pins.ve` 后联合编译映射。勾选后附带 GPIO4_0 → FPGA → GPIO4_1 内部回环，不占用封装脚。新版模板在 SYSCLK 上升沿采样发送位、输出使能和复位，回传值延迟一拍。任务变量 `app_logic_value` 可用于后续实板观察。删除演示回环时，在 `include/FreeRTOSConfig.h` 添加 `#undef STUDIOX_AG32_LOGIC_LOOPBACK`，并调整应用任务。
+- 普通模式保留初始时钟配置时可单独编译 MCU 固件。按原理图配置 `logic/pins.ve` 后再联合编译映射并下载。勾选特殊模式后会生成空的 `user_logic.v` 模块和空仿真文件，逻辑和连线由用户添加。
 
-本轮验证为离线工程生成、真实编译及逻辑综合，不代表 RTOS 实板调度验收。器件包内容采用新包版本（VF303 0.1.6，其余 0.1.4），明确合并旧 `freertos-mixed` 条目，旧工程的锁定副本保持原样；IDE 产品版本不变。
+空白模板从 VF303 0.1.7、其余三个子系列 0.1.5 起提供。旧工程的锁定副本保持原样。离线编译不代表 RTOS 实板调度验收。

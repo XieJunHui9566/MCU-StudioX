@@ -28,15 +28,52 @@
             <Grid
               Margin="10"
               x:Name="BuildSettingsPanel">
+              <Grid.RowDefinitions>
+                <RowDefinition
+                  Height="Auto" />
+                <RowDefinition
+                  Height="Auto" />
+                <RowDefinition
+                  Height="Auto" />
+              </Grid.RowDefinitions>
               <Grid.ColumnDefinitions>
                 <ColumnDefinition
                   Width="*" />
                 <ColumnDefinition
                   Width="*" />
               </Grid.ColumnDefinitions>
+              <WrapPanel
+                Grid.ColumnSpan="2"
+                Margin="0,0,0,8">
+                <Label
+                  Content="时序优化"
+                  Target="{Binding ElementName=TimingOptimization}"
+                  Padding="0"
+                  Margin="0,0,8,4"
+                  VerticalAlignment="Center"
+                  Foreground="{DynamicResource Text}" />
+                <ComboBox
+                  x:Name="TimingOptimization"
+                  MinWidth="120"
+                  Margin="0,0,12,4"
+                  DisplayMemberPath="Label"
+                  SelectedValuePath="Mode"
+                  SelectionChanged="BuildChanged"
+                  AutomationProperties.Name="时序优化"
+                  AutomationProperties.HelpText="{Binding SelectedItem.Hint, RelativeSource={RelativeSource Self}}" />
+                <TextBlock
+                  x:Name="TimingOptimizationHint"
+                  VerticalAlignment="Center"
+                  Text="{Binding SelectedItem.Hint, ElementName=TimingOptimization}"
+                  TextWrapping="Wrap"
+                  Foreground="{DynamicResource Muted}"
+                  Margin="0,0,0,4" />
+              </WrapPanel>
               <StackPanel
+                Grid.Row="1"
                 Margin="0,0,14,0">
                 <TextBlock
+                  TextWrapping="Wrap"
                   Text="Verilog 源文件（每行一个工程相对路径）" />
                 <TextBox
                   x:Name="BuildSources"
@@ -45,57 +82,71 @@
                   VerticalScrollBarVisibility="Auto"
                   TextChanged="BuildChanged" />
                 <TextBlock
+                  TextWrapping="Wrap"
                   Text="附加 SDC 文件（每行一个）"
                   Margin="0,8,0,0" />
                 <TextBox
                   x:Name="SdcFiles"
                   AcceptsReturn="True"
-                  Height="45"
+                  MinHeight="45"
+                  MaxHeight="92"
+                  VerticalScrollBarVisibility="Auto"
                   TextChanged="BuildChanged" />
               </StackPanel>
               <StackPanel
+                Grid.Row="1"
                 Grid.Column="1">
                 <TextBlock
+                  TextWrapping="Wrap"
                   Text="包含目录（每行一个）" />
                 <TextBox
                   x:Name="BuildIncludes"
                   AcceptsReturn="True"
-                  Height="55"
+                  MinHeight="55"
+                  MaxHeight="92"
+                  VerticalScrollBarVisibility="Auto"
                   TextChanged="BuildChanged" />
                 <TextBlock
+                  TextWrapping="Wrap"
                   Text="宏（每行 NAME 或 NAME=值）"
                   Margin="0,8,0,0" />
                 <TextBox
                   x:Name="BuildDefines"
                   AcceptsReturn="True"
-                  Height="55"
+                  MinHeight="55"
+                  MaxHeight="92"
+                  VerticalScrollBarVisibility="Auto"
                   TextChanged="BuildChanged" />
-                <WrapPanel
-                  Margin="0,10,0,0">
-                  <Button
-                    x:Name="SaveBuildButton"
-                    Content="保存构建配置"
-                    Click="SaveBuild_Click"
-                    Margin="0,0,10,0" />
-                  <ComboBox
-                    x:Name="TimingReport"
-                    SelectedIndex="0"
-                    Width="118"
-                    Margin="0,0,8,0">
-                    <ComboBoxItem
-                      Content="setup.rpt" />
-                    <ComboBoxItem
-                      Content="hold.rpt" />
-                    <ComboBoxItem
-                      Content="fmax.rpt" />
-                    <ComboBoxItem
-                      Content="coverage.rpt" />
-                  </ComboBox>
-                  <Button
-                    Content="打开时序报告"
-                    Click="TimingReport_Click" />
-                </WrapPanel>
               </StackPanel>
+              <WrapPanel
+                Grid.Row="2"
+                Grid.ColumnSpan="2"
+                Margin="0,12,0,0">
+                <Button
+                  x:Name="SaveBuildButton"
+                  Content="保存构建配置"
+                  Click="SaveBuild_Click"
+                  Margin="0,0,12,4" />
+                <ComboBox
+                  x:Name="TimingReport"
+                  SelectedIndex="0"
+                  MinWidth="130"
+                  AutomationProperties.Name="时序报告文件"
+                  Margin="0,0,8,4">
+                  <ComboBoxItem
+                    Content="setup.rpt" />
+                  <ComboBoxItem
+                    Content="hold.rpt" />
+                  <ComboBoxItem
+                    Content="fmax.rpt" />
+                  <ComboBoxItem
+                    Content="coverage.rpt" />
+                </ComboBox>
+                <Button
+                  Content="打开时序报告"
+                  Click="TimingReport_Click"
+                  Margin="0,0,0,4" />
+              </WrapPanel>
             </Grid>
           </TabItem>
           <TabItem

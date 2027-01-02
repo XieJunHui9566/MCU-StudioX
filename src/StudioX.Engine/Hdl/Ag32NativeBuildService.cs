@@ -18,6 +18,18 @@ public sealed partial class Ag32NativeBuildService(ToolsetCatalog catalog, strin
         get; init;
     }
 
+    private async Task<(ResolvedToolset Mapping, ResolvedToolset Native)> ResolveToolsAsync(ProjectManifest project,
+        CancellationToken token, IProgress<string>? progress = null)
+    {
+        var mapping = project.PinMapping!;
+        var logic = project.Logic!;
+        var tools = await catalog.ResolveComponentsAsync([
+            new(mapping.ToolsetId, mapping.ToolsetVersion, mapping.CompilerId),
+            new(logic.ToolsetId, logic.ToolsetVersion, logic.CompilerId)
+        ], token, progress: progress);
+        return (tools[0], tools[1]);
+    }
+
     // 即使只有一个外设，LOCAL_INT 也要从逻辑寄存器跨到固定的 RV32 端点。
     internal static bool HighEffort(Ag32SoftIp[] ips) =>
         ips.Any(p => p.IsSerial || p.IsExpandedBank || p.Map is { Interrupt: >= 0 }) ||
@@ -26,6 +38,19 @@ public sealed partial class Ag32NativeBuildService(ToolsetCatalog catalog, strin
     public Task<BuildReport> BuildAsync(string projectDirectory, IProgress<string>? progress = null,
         CancellationToken token = default, IProgress<string>? output = null) =>
         Task.Run(() => BuildCoreAsync(Path.GetFullPath(projectDirectory), progress, output, token), token);
+
+    private static async Task<bool> HasWideAddAsync(string run, CancellationToken token)
+    {
+        await foreach (var line in File.ReadLinesAsync(Path.Combine(run, "mapper.log"), token))
+
+        {
+            if (line.Trim() == "SX_WIDE_ADD")
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 
     private async Task<BuildReport> BuildCoreAsync(string root, IProgress<string>? progress, IProgress<string>? output, CancellationToken token)
     {
@@ -39,7 +64,7 @@ public sealed partial class Ag32NativeBuildService(ToolsetCatalog catalog, strin
         var logPath = Path.Combine(run, "build.log");
         var log = new StringBuilder();
         var licensing = new Ag32PinMappingBuildService(catalog, licenseDirectory);
-        string? privateRuntime = null;
+        Ag32SupraSession? privateRuntime = null;
         var prepared = false;
         try
         {
@@ -51,10 +76,8 @@ public sealed partial class Ag32NativeBuildService(ToolsetCatalog catalog, strin
             var settings = await ReadSettingsAsync(root, token);
             ValidateSettings(root, settings);
             await licensing.ValidateLicenseAsync(token);
-            var mapping = project.PinMapping!;
             var logicTools = project.Logic!;
-            var tools = await catalog.ResolveAsync(mapping.ToolsetId, mapping.ToolsetVersion, mapping.CompilerId, token, progress: progress);
-            var native = await catalog.ResolveAsync(logicTools.ToolsetId, logicTools.ToolsetVersion, logicTools.CompilerId, token, progress: progress);
+            var (tools, native) = await ResolveToolsAsync(project, token, progress);
             var toolLock = new ToolchainLock(1, logicTools.ToolsetId, logicTools.ToolsetVersion, native.Fingerprint);
             var lockPath = PathBoundary.Resolve(root, ToolLockPath);
             if (File.Exists(lockPath))
@@ -130,9 +153,9 @@ public sealed partial class Ag32NativeBuildService(ToolsetCatalog catalog, strin
                 aliases = logic.Aliases(document.Assignments);
             }
             await File.WriteAllBytesAsync(Path.Combine(run, "pins.ve"), Ag32CustomPinPorts.ConverterSource(veSource, aliases), token);
-            var environment = ToolsetEnvironment.Create(tools);
-            await RunAsync(tools.Tool("python"), ["-I", "-B", tools.Tool("converter"), "-d", project.Logic!.TargetDevice,
-                "-s", "-m", "user_logic.v", "-c", "pins.hx", "pins.ve", "pins.v", "-x", "pins.vex"], "VE 接口生成", environment);
+            progress?.Report("VE 接口生成…");
+            await RecordAsync("VE 接口生成", await Ag32VeConverter.RunAsync(tools, project.Logic!.TargetDevice, run,
+                token, ["-s", "-m", "user_logic.v"], output, native: true));
 
             await logic.ReconnectAsync(Path.Combine(run, "pins.v"), Path.Combine(run, "user_logic.v"), aliases, links, token);
             File.Delete(Path.Combine(run, "user_logic.v")); // 仅清理厂商生成的模板，实际源位于 source/logic。
@@ -142,28 +165,65 @@ public sealed partial class Ag32NativeBuildService(ToolsetCatalog catalog, strin
                 await File.WriteAllBytesAsync(Path.Combine(run, "pins.ve"), veSource, token);
             }
             var includes = HdlSchematicInputs.PrepareIncludes(source, settings.Inputs, hashes.Keys.Where(key => key != Ag32NativeBuildSettings.RelativePath), token);
-            const string mappingPhase = "Verilog 原生综合";
-            progress?.Report(mappingPhase + "…");
             var preserveRegisters = ipDesign.Any(p => p.NeedsRegisteredPaths);
-            await RecordAsync(mappingPhase, await YosysRunner.MapAsync(native, tools, run, settings, includes.Count, output, token,
-                preserveRegisters: preserveRegisters));
-            await Ag32PinMappingClockVerification.CreateSdcAsync(run, token, native: settings, ips: ipDesign);
-            await Ag32GpioElectrical.CreateAsync(run, veSource, token);
-            foreach (var file in settings.SdcFiles)
+            var automatic = !CompareAllLayouts && Verification is null;
+            var constrained = automatic && (ipDesign.Length != 0 || settings.SdcFiles.Length != 0);
+            // 专项验证使用固定布局序列，不受工程日常优化偏好影响。
+            var mode = automatic ? settings.TimingOptimization : Ag32TimingOptimization.Balanced;
+            var thorough = mode == Ag32TimingOptimization.HighPerformance;
+            if (automatic)
+
             {
-                await File.AppendAllTextAsync(Path.Combine(run, "studiox-clocks.sdc"), "\n" + await File.ReadAllTextAsync(PathBoundary.Resolve(source, file), token), token);
+                ReportLayout(mode switch
+                {
+                    Ag32TimingOptimization.Fast => "时序优化 · 快速",
+                    Ag32TimingOptimization.HighPerformance => "时序优化 · 高性能",
+                    _ => "时序优化 · 均衡"
+                });
             }
+            var vex = await File.ReadAllTextAsync(Path.Combine(run, "pins.vex"), token);
+            var portOnly = true;
+            if (constrained)
+
+            {
+                foreach (var file in settings.SdcFiles)
+
+                {
+                    portOnly &= Ag32ConstraintGuard.PortDelaysOnly(
+                                            await File.ReadAllTextAsync(PathBoundary.Resolve(source, file), token), vex);
+                }
+            }
+            async Task MapAsync(bool splitIncrements = false, bool lookAhead = false, bool optimizeLogic = false)
+            {
+                var phase = optimizeLogic ? "Verilog 组合逻辑优化" : splitIncrements ? "Verilog 分段进位综合" : "Verilog 原生综合";
+                progress?.Report(phase + "…");
+                await RecordAsync(phase, await YosysRunner.MapAsync(native, tools, run, settings, includes.Count, output, token,
+                    preserveRegisters || constrained && optimizeLogic, splitIncrements, lookAhead, optimizeLogic));
+                await Ag32PinMappingClockVerification.CreateSdcAsync(run, token, native: settings, ips: ipDesign);
+                foreach (var file in settings.SdcFiles)
+
+                {
+                    await File.AppendAllTextAsync(Path.Combine(run, "studiox-clocks.sdc"),
+                                            "\n" + await File.ReadAllTextAsync(PathBoundary.Resolve(source, file), token), token);
+                }
+            }
+            await MapAsync();
+            await Ag32GpioElectrical.CreateAsync(run, veSource, token);
             privateRuntime = await licensing.PreparePrivateRuntimeAsync(tools, token);
-            environment["ALTA_HOME"] = privateRuntime.Replace('\\', '/');
             var highEffort = HighEffort(ipDesign);
             // 混挂工程每个种子只运行一次，连同厂商内部的重试一起关闭。
             var singlePass = CompareAllLayouts || storeMhz > 0 && ipDesign.Any(p => p.IsSerial);
-            async Task<Ag32NativeTiming> RouteAsync(int? seed)
+            async Task<Ag32NativeTiming> RouteAsync(int? seed, bool tune)
             {
-                var route = Ag32NativeScripts.PlaceAndRoute(highEffort, seed, singlePass);
+                // 优化布局允许本地复位布线，避免全局复位网的插入延时。复位极性与异步触发方式不变。
+                var localReset = tune && ipDesign.Length == 0 && portOnly;
+                var route = Ag32NativeScripts.PlaceAndRoute(highEffort || tune, seed, singlePass, localReset, constrained);
                 await File.WriteAllTextAsync(Path.Combine(run, "route.tcl"), route, token);
-                await RunAsync(tools.Tool("supra"), ["-L", "supra.log", "-X", "set DEVICE " + project.Logic.TargetDevice, "-F", "route.tcl"],
-                    seed is null ? "布局布线与位流" : $"布局布线与位流（种子 {seed}）", environment);
+                var phase = seed is null ? "布局布线与位流" : $"布局布线与位流（种子 {seed}）";
+                progress?.Report(phase + "…");
+                await RecordAsync(phase, await privateRuntime.RunAsync(new(tools.Tool("supra"),
+                    ["-L", "supra.log", "-X", "set DEVICE " + project.Logic.TargetDevice, "-F", "route.tcl"],
+                    run, TimeSpan.FromMinutes(10), Output: output), token, native: true));
                 // Supra 某些失败仍返回 0；检查完整厂商日志，不能只依赖进程退出码或截断输出。
                 var diagnostic = await File.ReadAllTextAsync(Path.Combine(run, "supra.log"), token);
                 if (Regex.IsMatch(diagnostic, @"(?im)^\s*(Error:|Fatal:|Warn: IO .*not assigned)"))
@@ -176,20 +236,100 @@ public sealed partial class Ag32NativeBuildService(ToolsetCatalog catalog, strin
                     log.AppendLine(resources);
                     output?.Report(resources + Environment.NewLine);
                 }
-                var result = await Ag32NativeTiming.ReadAsync(run, diagnostic, preserveRegisters || Verification != null, token, storeMhz);
+                var result = await Ag32NativeTiming.ReadAsync(run, diagnostic, tune || preserveRegisters || Verification != null, token, storeMhz);
                 Verification?.Record(seed, result, diagnostic);
                 return result;
             }
-            // 小字数的串行混挂同样会碰到 RV32 反馈和状态清除的长路径。
+            void ReportLayout(string message)
+            {
+                log.AppendLine(message);
+                output?.Report(message + Environment.NewLine);
+            }
             var timing = await Ag32RouteSelection.RunAsync(run, preserveRegisters || CompareAllLayouts, highEffort,
-                RouteAsync, message =>
-                {
-                    log.AppendLine(message);
-                    output?.Report(message + Environment.NewLine);
-                }, token, CompareAllLayouts);
-            Verification?.Select(timing);
-            await Ag32GpioElectrical.VerifyAsync(run, veSource, await File.ReadAllTextAsync(Path.Combine(run, "pins.vex"), token),
+                seed => RouteAsync(seed, false), ReportLayout, token, CompareAllLayouts, mode: mode);
+            async Task VerifyPinsAsync() => await Ag32GpioElectrical.VerifyAsync(run, veSource, vex,
                 await File.ReadAllTextAsync(Path.Combine(run, "pins_routed.v"), token), token);
+            var optimize = automatic && Ag32RouteSelection.ShouldOptimize(timing, constrained, mode);
+            if (optimize && constrained && (!preserveRegisters || timing.Total == timing.Covered))
+            {
+                timing = await ImproveConstrainedAsync(run, timing, mode, ipDesign.Length != 0, portOnly, preserveRegisters,
+                    () => MapAsync(optimizeLogic: true), seed => RouteAsync(seed, true), VerifyPinsAsync, ReportLayout, token);
+            }
+            // 计数前瞻会改变寄存器集合。仅普通自定义逻辑允许这种时序变换。
+            if (optimize && !constrained)
+            {
+                var original = timing;
+                ReportLayout($"常规布局建立余量 {original.Setup} ns，比较优化布局。\n{original.Critical}");
+                var hasIncrement = false;
+                var hasCounter = false;
+                async Task<Ag32NativeTiming> OptimizeRouteAsync()
+                {
+                    var candidate = await Ag32RouteSelection.RunAsync(run, false, true,
+                        seed => RouteAsync(seed, true), ReportLayout, token, baseline: timing, mode: mode);
+                    if (candidate.Margin >= 0)
+                    {
+                        await VerifyPinsAsync();
+                    }
+                    return candidate;
+                }
+                if ((original.Setup < 0 || thorough) && await HasWideAddAsync(run, token))
+                {
+                    timing = await Ag32RouteSelection.TryImproveAsync(run, original, async () =>
+                    {
+                        await MapAsync(splitIncrements: true, lookAhead: true);
+                        var mapper = await File.ReadAllTextAsync(Path.Combine(run, "mapper.log"), token);
+                        hasCounter = Regex.IsMatch(mapper, @"(?m)^SX_COUNTER_LOOKAHEAD width=\d+ ");
+                        hasIncrement = mapper.Contains(@"\sx_inc for cells of type $add", StringComparison.Ordinal);
+                        if (!hasCounter && !hasIncrement)
+
+                        {
+                            throw new StudioXException("AG32_LOGIC_MAP", "宽加法未匹配可分段的加一运算，继续检查组合逻辑。");
+                        }
+                        if (hasCounter)
+                        {
+                            ReportLayout("识别到计数反馈环，检查终值与进位前瞻映射的实际时序。");
+                        }
+                        var candidate = await OptimizeRouteAsync();
+                        if (!hasCounter || candidate.Margin >= 0)
+                        {
+                            return candidate;
+                        }
+                        ReportLayout($"前瞻方案未通过，回退到组合分段加一。\n{candidate.Summary}");
+                        File.Delete(Path.Combine(run, "pins.bin"));
+                        Ag32RouteSelection.MoveMapping(run, Path.Combine(run, "counter-route"));
+                        await MapAsync(splitIncrements: true);
+                        return await OptimizeRouteAsync();
+                    }, ReportLayout, token, "rejected-increment");
+                }
+                if (thorough || ReferenceEquals(timing, original))
+                {
+                    timing = await Ag32RouteSelection.TryImproveAsync(run, timing, async () =>
+                    {
+                        await MapAsync(hasCounter || hasIncrement, hasCounter, optimizeLogic: true);
+                        return await OptimizeRouteAsync();
+                    }, ReportLayout, token, "rejected-logic");
+                }
+                if (thorough || ReferenceEquals(timing, original) && original.Setup < 0)
+                {
+                    // 展开组合逻辑可能增加扇出或超出器件容量。最后单独尝试原始网表的高强度布局。
+                    ReportLayout("沿用原始网表和约束，尝试优化布线。");
+                    timing = await Ag32RouteSelection.TryImproveAsync(run, timing, () =>
+                    {
+                        foreach (var name in Ag32RouteSelection.MapFiles)
+
+                        {
+                            File.Copy(Path.Combine(run, "original-route", name), Path.Combine(run, name));
+                        }
+                        return OptimizeRouteAsync();
+                    }, ReportLayout, token);
+                }
+                if (!ReferenceEquals(timing, original))
+                {
+                    ReportLayout($"采用优化布局，建立余量 {original.Setup} → {timing.Setup} ns。");
+                }
+            }
+            Verification?.Select(timing);
+            await VerifyPinsAsync();
             var image = Path.Combine(run, "pins.bin");
             if (!File.Exists(image) || new FileInfo(image).Length is <= 0 or > 102400)
             {
@@ -219,14 +359,33 @@ public sealed partial class Ag32NativeBuildService(ToolsetCatalog catalog, strin
                     throw new StudioXException("AG32_LOGIC_CHANGED", "构建期间输入已变化：" + relative);
                 }
             }
+            var currentTools = await ResolveToolsAsync(project, token);
             if (!await InputsCurrentAsync(root, hashes, settings, token) ||
-                (await catalog.ResolveAsync(logicTools.ToolsetId, logicTools.ToolsetVersion, logicTools.CompilerId, token)).Fingerprint != native.Fingerprint ||
-                (await catalog.ResolveAsync(mapping.ToolsetId, mapping.ToolsetVersion, mapping.CompilerId, token)).Fingerprint != tools.Fingerprint)
+                currentTools.Native.Fingerprint != native.Fingerprint || currentTools.Mapping.Fingerprint != tools.Fingerprint)
             {
                 throw new StudioXException("AG32_LOGIC_CHANGED", "构建期间源码集合或工具发生变化，请重新编译。");
             }
             var artifacts = new Dictionary<string, string>();
-            foreach (var name in new[] { "pins.bin", "pins.v", "pins.hx", "pins.vex", "pins.vqm", "pins_routed.v", "studiox-clocks.sdc", "studiox-gpio.asf", "fmax.rpt" }.Concat(Ag32NativeTiming.ReportFiles))
+            var files = new[] { "pins.bin", "pins.v", "pins.hx", "pins.vex", "pins.vqm", "pins_routed.v", "studiox-clocks.sdc", "studiox-gpio.asf", "fmax.rpt" }.Concat(Ag32NativeTiming.ReportFiles);
+            files = files.Concat(["map.tcl", "route.tcl"]);
+            if (File.Exists(Path.Combine(run, "increment.v")))
+            {
+                files = files.Append("increment.v");
+            }
+            if (File.Exists(Path.Combine(run, "Counter.tcl")))
+            {
+                files = files.Concat(YosysRunner.CounterResources);
+            }
+            if (File.Exists(Path.Combine(run, "Logic.v")))
+            {
+                files = files.Concat(YosysRunner.LogicResources);
+            }
+            if (constrained && Directory.Exists(Path.Combine(run, "original-route")))
+
+            {
+                files = files.Concat(Ag32ConstraintGuard.Reports).Append("alta_db/alta.termmap");
+            }
+            foreach (var name in files)
             {
                 var file = Path.Combine(run, name);
                 artifacts[Path.GetRelativePath(root, file).Replace('\\', '/')] = await HashAsync(file, token);
@@ -262,26 +421,12 @@ public sealed partial class Ag32NativeBuildService(ToolsetCatalog catalog, strin
         {
             try
             {
-                if (privateRuntime is not null)
-                {
-                    licensing.RemovePrivateRuntime(privateRuntime);
-                }
+                privateRuntime?.Dispose();
             }
             finally
             {
                 gate.Release();
             }
-        }
-
-        async Task RunAsync(string executable, string[] arguments, string phase, Dictionary<string, string> environment)
-        {
-            progress?.Report(phase + "…");
-            var request = new ProcessRequest(executable, arguments, run, TimeSpan.FromMinutes(10), environment,
-                RemoveEnvironment: ToolsetEnvironment.AmbientVariables.Concat(["ALTA_HOME", "YOSYS_DATDIR", "YOSYS_ABC_EXECUTABLE"]).ToArray(), Output: output);
-            await RecordAsync(phase, await new ProcessRunner().RunAsync(request with
-            {
-                WriteDirectories = privateRuntime is null ? [run] : [run, privateRuntime]
-            }, token));
         }
 
         async Task RecordAsync(string phase, ProcessResult result)

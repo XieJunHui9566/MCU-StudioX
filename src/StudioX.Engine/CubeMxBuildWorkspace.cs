@@ -11,13 +11,15 @@ internal sealed class CubeMxBuildWorkspace : IDisposable
 {
     private readonly string root;
     private readonly ToolUsageLease lease;
+    private readonly bool vendor;
     internal string DirectoryPath
     {
         get;
     }
 
-    private CubeMxBuildWorkspace(string original, string directory, ToolUsageLease exclusive)
+    private CubeMxBuildWorkspace(string original, string directory, ToolUsageLease exclusive, bool vendor)
     {
+        this.vendor = vendor;
         root = original;
         DirectoryPath = directory;
         lease = exclusive;
@@ -25,14 +27,19 @@ internal sealed class CubeMxBuildWorkspace : IDisposable
 
     internal static bool RequiresMirror(string path) => OperatingSystem.IsWindows() && !Ascii.IsValid(path);
 
-    internal static async Task<CubeMxBuildWorkspace> CreateAsync(string? data, string root, string stamp,
-        IProgress<string>? progress, CancellationToken token)
+    internal static string Parent(string data, string root, bool vendor = false)
     {
-        progress?.Report("正在准备 CubeMX 兼容构建目录…");
-        data ??= Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MCUStudioX");
         var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(root.ToUpperInvariant())))[..24];
+        return PathBoundary.Resolve(data, (vendor ? "vendor-gcc/" : "cubemx/") + key);
+    }
+
+    internal static async Task<CubeMxBuildWorkspace> CreateAsync(string? data, string root, string stamp,
+        IProgress<string>? progress, CancellationToken token, bool vendor = false, bool standaloneCMake = false)
+    {
+        progress?.Report(vendor ? "正在准备厂商工程私有构建目录…" : "正在准备 CubeMX 兼容构建目录…");
+        data ??= Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MCUStudioX");
         // 保留空格，使 CMake 在编译数据库中为路径加引号，映回含空格的工程目录后参数仍然有效。
-        var parent = PathBoundary.Resolve(data, $"cubemx/{key}");
+        var parent = Parent(data, root, vendor);
         var directory = PathBoundary.Resolve(parent, "project files");
         if (directory.StartsWith(Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar, HostPlatform.PathComparison))
 
@@ -40,7 +47,13 @@ internal sealed class CubeMxBuildWorkspace : IDisposable
             throw new StudioXException("CUBEMX_WORKSPACE", "兼容构建目录不能位于工程内。");
         }
         Directory.CreateDirectory(directory);
-        if (RequiresMirror(parent))
+        // GNU as 从第一个等号拆分 --debug-prefix-map。私有路径里的等号会把目录后半段写进 ELF。
+        if (vendor && OperatingSystem.IsWindows() && parent.Contains('='))
+
+        {
+            directory = Path.Combine(WindowsToolPath.Compatible(parent, forPrefixMap: true), "project files");
+        }
+        else if (RequiresMirror(parent))
         {
             var encoding = CodePagesEncodingProvider.Instance.GetEncoding(0);
             if (encoding is null || encoding.GetString(encoding.GetBytes(parent)) != parent)
@@ -49,10 +62,10 @@ internal sealed class CubeMxBuildWorkspace : IDisposable
                 directory = Path.Combine(WindowsToolPath.Compatible(parent), "project files");
             }
         }
-        var workspace = new CubeMxBuildWorkspace(root, directory, ToolUsageLease.Acquire(directory, maintenance: true));
+        var workspace = new CubeMxBuildWorkspace(root, directory, ToolUsageLease.Acquire(directory, maintenance: true), vendor);
         try
         {
-            await workspace.SyncAsync(stamp, token);
+            await workspace.SyncAsync(stamp, token, standaloneCMake);
             return workspace;
         }
         catch
@@ -62,18 +75,23 @@ internal sealed class CubeMxBuildWorkspace : IDisposable
         }
     }
 
-    private static IEnumerable<string> Inputs(string path, CancellationToken token)
+    internal static IEnumerable<string> Inputs(string path, CancellationToken token, bool vendor, bool standaloneCMake = false)
     {
         foreach (var relative in ProjectSourceSnapshot.Files(path, token: token))
         {
-            if (!relative.StartsWith("build/", StringComparison.OrdinalIgnoreCase) &&
+            if (standaloneCMake && StandaloneCMakeInputs.Excludes(relative))
+            {
+                continue;
+            }
+            if (vendor || !relative.StartsWith("build/", StringComparison.OrdinalIgnoreCase) &&
                 !relative.StartsWith("cmake-build-", StringComparison.OrdinalIgnoreCase))
 
             {
                 yield return relative;
             }
         }
-        foreach (var metadata in new[] { ".studiox/project.json", ProjectBuildSettings.RelativePath, DevelopmentComponentLock.RelativePath })
+        foreach (var metadata in new[] { ".studiox/project.json", ProjectBuildSettings.RelativePath, DevelopmentComponentLock.RelativePath,
+                     GraphicalSources.RelativePath })
         {
             if (File.Exists(PathBoundary.Resolve(path, metadata)))
             {
@@ -82,11 +100,12 @@ internal sealed class CubeMxBuildWorkspace : IDisposable
         }
     }
 
-    private async Task SyncAsync(string stamp, CancellationToken token)
+    private async Task SyncAsync(string stamp, CancellationToken token, bool standaloneCMake)
     {
         // 内容签名也包括文件名大小写。旧文件和空父目录先退场，使大小写改名及目录改文件都能同步。
-        var inputs = Inputs(root, token).ToHashSet(StringComparer.Ordinal);
-        foreach (var old in Inputs(DirectoryPath, token).Where(path => !inputs.Contains(path)).ToArray())
+        var inputs = Inputs(root, token, vendor, standaloneCMake).ToHashSet(StringComparer.Ordinal);
+        // 枚举旧副本时不要排除 MDK 文件。迁移前的镜像可能仍有这些文件，必须先撤下，避免被用户 CMake 误读。
+        foreach (var old in Inputs(DirectoryPath, token, vendor).Where(path => !inputs.Contains(path)).ToArray())
         {
             var obsolete = PathBoundary.Resolve(DirectoryPath, old);
             File.Delete(obsolete);
@@ -97,11 +116,9 @@ internal sealed class CubeMxBuildWorkspace : IDisposable
                 parent = Path.GetDirectoryName(parent)!;
             }
         }
-        foreach (var relative in inputs)
-
-        {
-            await CopyChangedAsync(root, DirectoryPath, relative, token);
-        }
+        // 清退旧路径后再并行同步互不重叠的文件，仍按内容比较，全部完成后核验两侧输入。
+        var options = new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = BuildParallelism.FileWorkers };
+        await Parallel.ForEachAsync(inputs, options, (path, stop) => new ValueTask(CopyChangedAsync(root, DirectoryPath, path, stop)));
 
         if (stamp != await DebugSourceStamp.ComputeAsync(DirectoryPath, token) ||
             stamp != await DebugSourceStamp.ComputeAsync(root, token))
@@ -197,12 +214,17 @@ internal sealed class CubeMxBuildWorkspace : IDisposable
                     command[key] = Display(value.GetValue<string>());
                 }
             }
+            if (project.Vendor?.StandaloneCMake == true && command is JsonObject item)
+
+            {
+                MapMdkSource(item);
+            }
         }
         await JsonStore.WriteAsync(PathBoundary.Resolve(root, database), commands, token);
         // 整个英文工程迁移到中文路径时，旧原地配置仍指向搬迁前的目录，会让 clangd 拒绝新数据库。
         // 与 --fresh 一样只失效 CMake 生成的缓存和 IDE 标识，保留用户固件、下载记录和日志。
         var previous = PathBoundary.Resolve(root, ".build/studiox-runtime.json");
-        if (File.Exists(previous))
+        if (!vendor && File.Exists(previous))
         {
             File.Delete(PathBoundary.Resolve(root, ".build/CMakeCache.txt"));
             File.Delete(previous);
@@ -213,6 +235,38 @@ internal sealed class CubeMxBuildWorkspace : IDisposable
             await CopyChangedAsync(DirectoryPath, root, ".build/" + RelativeArtifact(path), token);
         }
         return true;
+    }
+
+    // 仅还原独立 CMake 为非 ASCII 路径生成的编译单元。不要把私有副本发布给 clangd。
+    private void MapMdkSource(JsonObject item)
+    {
+        if (item["file"] is not JsonValue file || item["command"] is not JsonValue command)
+        {
+            return;
+        }
+        var unit = file.GetValue<string>();
+        if (!Path.GetFileName(unit).StartsWith("mdk-unit-SX_", StringComparison.Ordinal) ||
+            !HostPlatform.PathComparer.Equals(Path.GetDirectoryName(unit), Path.Combine(root, ".build")))
+        {
+            return;
+        }
+        var prefix = "-ffile-prefix-map=" + unit.Replace('\\', '/') + "=./";
+        var args = CMakeCommandLine.Split(command.GetValue<string>());
+        var map = Array.FindIndex(args, a => a.StartsWith(prefix, HostPlatform.PathComparison));
+        if (map < 0)
+        {
+            return;
+        }
+        var original = PathBoundary.Resolve(root, args[map][prefix.Length..]);
+        var input = Array.FindIndex(args, a => HostPlatform.PathComparer.Equals(a.Replace('\\', '/'), unit.Replace('\\', '/')));
+        if (input < 0 || !File.Exists(original))
+        {
+            return;
+        }
+        args[input] = original;
+        item["file"] = original;
+        item.Remove("command");
+        item["arguments"] = new JsonArray(args.Where((_, i) => i != map).Select(a => (JsonNode?)JsonValue.Create(a)).ToArray());
     }
 
     public void Dispose() => lease.Dispose();

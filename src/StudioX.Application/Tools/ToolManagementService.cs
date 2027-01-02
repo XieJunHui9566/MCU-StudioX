@@ -72,7 +72,7 @@ public sealed partial class ToolManagementService(ToolsetCatalog catalog, PackRe
                         throw new StudioXException("TOOLS_RETIREMENT", "可恢复目录身份无效：" + key);
                     }
                     var record = await JsonStore.ReadAsync<ToolRetirement>(PathBoundary.Resolve(retired, key + "/retirement.json"), token);
-                    if (record.State == "restored")
+                    if (record.State == "restored" || EspressifPackProfile.IsRetiredToolset(record.Id))
                     {
                         continue;
                     }

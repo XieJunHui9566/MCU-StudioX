@@ -26,7 +26,7 @@ def sync_component(source, target):
     removed = linked = copied = 0
     for path in target.rglob("*"):
         if path.is_file() and path.relative_to(target).as_posix() not in expected:
-            # 仅删除 bin 中这两个由打包工具管理的组件，绝不处理用户工程或系统 SDK。
+            # 仅清理 bin 中由打包工具管理的组件，绝不处理用户工程或系统 SDK。
             path.unlink()
             removed += 1
     for relative in paths:
@@ -75,15 +75,12 @@ def main():
     if not target.is_relative_to(permitted):
         raise ValueError("目标必须留在本工程的 Desktop bin 开发输出内。")
     no_redirects(target)
-    for component, version in (
-        ("espressif.idf", "5.5.4"),
-        ("espressif.esp8266-rtos", "3.4.0"),
-    ):
-        incoming = (source / component / version).resolve()
-        outgoing = (target / component / version).resolve()
-        if not incoming.is_relative_to(source) or not outgoing.is_relative_to(target):
-            raise ValueError("组件根目录越过已授权的开发输出边界：" + component)
-        sync_component(incoming, outgoing)
+    component = "espressif.idf/5.5.4"
+    incoming = (source / component).resolve()
+    outgoing = (target / component).resolve()
+    if not incoming.is_relative_to(source) or not outgoing.is_relative_to(target):
+        raise ValueError("组件根目录越过已授权的开发输出边界：" + component)
+    sync_component(incoming, outgoing)
 
 
 if __name__ == "__main__":

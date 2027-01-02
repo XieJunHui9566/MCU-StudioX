@@ -12,27 +12,10 @@ public sealed partial class ProjectHealthService
         try
         {
             var settings = project.Espressif!;
-            if (tools.Manifest.Purpose != settings.Framework || EspressifSdkIdentity.DeclaredVersion(tools.Manifest) != settings.SdkVersion)
-            {
-                throw new StudioXException("ESPRESSIF_TOOLSET", "SDK 用途或版本与工程锁定不一致。");
-            }
-            foreach (var role in new[] { "idf", "tools", "python-env" })
-            {
-                if (!Directory.Exists(tools.ResourceDirectory(role)))
-                {
-                    throw new StudioXException("TOOL_RESOURCE", "SDK 资源目录缺失：" + role);
-                }
-            }
+            await EspressifSdkIdentity.ValidateAsync(tools, settings, token);
             var sdkRoot = tools.ResourceDirectory("idf");
-            foreach (var relative in new[] { "tools/idf.py", "tools/cmake/project.cmake" })
-            {
-                if (!File.Exists(PathBoundary.Resolve(sdkRoot, relative)))
-                {
-                    throw new StudioXException("TOOL_RESOURCE", "缺少原生 SDK 入口：" + relative);
-                }
-            }
             checks.Add(new("HEALTH_SDK", "SDK 身份与入口", HealthState.Passed,
-                $"{settings.Framework} / {settings.SdkVersion} · target={settings.Target}\nSDK：{sdkRoot}\n版本来源为工程与工具清单；快速检查未校验 SDK 全部内容。", "esp-idf", HealthAction.SdkSettings));
+                $"{settings.Framework} / {settings.SdkVersion} · target={settings.Target}\nSDK：{sdkRoot}\n已核对工程、工具清单、版本文件与目标支持。快速检查未校验 SDK 全部内容。", "esp-idf", HealthAction.SdkSettings));
             var config = PathBoundary.Resolve(root, "sdkconfig");
             if (File.Exists(config))
             {
@@ -55,7 +38,7 @@ public sealed partial class ProjectHealthService
         }
     }
 
-    private static async Task InspectCacheAsync(string root, ProjectManifest project, ResolvedToolset? tools, List<HealthCheck> checks, CancellationToken token)
+    private async Task InspectCacheAsync(string root, ProjectManifest project, ResolvedToolset? tools, List<HealthCheck> checks, CancellationToken token)
     {
         try
         {
@@ -70,10 +53,15 @@ public sealed partial class ProjectHealthService
                 .Select(line => line.Split('=', 2)).Where(parts => parts.Length == 2).GroupBy(parts => parts[0].Split(':', 2)[0], StringComparer.Ordinal)
                 .ToDictionary(group => group.Key, group => group.Last()[1], StringComparer.Ordinal);
             var issues = false;
-            if (values.TryGetValue("CMAKE_HOME_DIRECTORY", out var home) && !SamePath(home, root))
+            // 旧版在发布时保留了这个工程的私有执行路径。只接受精确匹配，后续仍核对编译器和目标。
+            if (values.TryGetValue("CMAKE_HOME_DIRECTORY", out var home) && !SamePath(home, root) &&
+                (project.Espressif is null || !AnalysisEnvironmentInspector.IsEspressifWorkspace(home, root, builds.UserDataDirectory)))
             {
-                checks.Add(new("HEALTH_CACHE_PROJECT", "缓存属于其他工程目录", HealthState.Error,
-                    "工程可能被复制或移动。确认后仅将已知 CMake 生成缓存移入备份，再由下次构建重新配置。", "build-errors", HealthAction.ResetCache,
+                var isolated = EspressifWorkspacePath.UsesPrivateBuild(project);
+                checks.Add(new("HEALTH_CACHE_PROJECT", isolated ? "工程目录已变化，可直接编译" : "缓存属于其他工程目录",
+                    isolated ? HealthState.Warning : HealthState.Error,
+                    isolated ? "检测到旧目录的 ESP 缓存。编译时将在私有目录重新配置，成功后刷新代码提示，无需手动清理。"
+                        : "工程可能被复制或移动。确认后仅将已知 CMake 生成缓存移入备份，再由下次构建重新配置。", "build-errors", HealthAction.ResetCache,
                     "CMAKE_HOME_DIRECTORY=" + home + "\n当前目录=" + root));
                 issues = true;
             }

@@ -5,6 +5,11 @@ using StudioX.Packages;
 
 var root = Path.GetFullPath(args.Length > 0 ? args[0] : ".");
 var runtime = args.Length > 1 ? Path.GetFullPath(args[1]) : Path.Combine(root, "artifacts", "git-runtime");
+if (args.Length == 3 && args[2] == "--project-init")
+{
+    await ProjectInitChecks.RunAsync(runtime);
+    return;
+}
 var git = new GitRepositoryService(runtime);
 var output = Path.Combine(root, ".artifacts", "git-terminal-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"));
 Directory.CreateDirectory(output);

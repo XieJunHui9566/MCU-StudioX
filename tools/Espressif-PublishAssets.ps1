@@ -38,43 +38,20 @@ function Get-EspressifReleasePacks([string]$CatalogRoot)
         'espressif.esp32c3'        = @('ESP32-C3', 'esp32c3')
         'espressif.esp32c5'        = @('ESP32-C5', 'esp32c5')
         'espressif.esp32c6'        = @('ESP32-C6', 'esp32c6')
-        'espressif.esp8266'        = @('ESP8266', 'esp8266')
     }
+    $packVersion = '0.1.1'
+    $framework = 'esp-idf'
+    $sdkVersion = '5.5.4'
     $indexPath = Resolve-EspressifPublishPath $CatalogRoot 'index.json'
     $index = @(Get-Content -LiteralPath $indexPath -Raw | ConvertFrom-Json)
     if ($index.Count -ne $expected.Count)
     {
-        throw 'Espressif release requires exactly seven device packs.'
+        throw 'Espressif release requires exactly six ESP32 device packs.'
     }
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($entry in $index)
     {
         $source = Resolve-EspressifPublishPath $CatalogRoot $entry.file
-        $is8266 = $entry.id -eq 'espressif.esp8266'
-        $packVersion = if ($is8266)
-        {
-            '0.1.0'
-        }
-        else
-        {
-            '0.1.1'
-        }
-        $framework = if ($is8266)
-        {
-            'esp8266-rtos-sdk'
-        }
-        else
-        {
-            'esp-idf'
-        }
-        $sdkVersion = if ($is8266)
-        {
-            '3.4.0'
-        }
-        else
-        {
-            '5.5.4'
-        }
         if (!$expected.ContainsKey($entry.id) -or !$seen.Add($entry.id) -or $entry.version -ne $packVersion -or
             $entry.file -ne ($entry.id + '-' + $packVersion + '.mcupack') -or $entry.framework -ne $framework -or
             $entry.sdkVersion -ne $sdkVersion -or $entry.target -ne $expected[$entry.id][1] -or
@@ -136,113 +113,79 @@ function Get-EspressifReleasePacks([string]$CatalogRoot)
 
 function Test-EspressifPublishToolsets([string]$ToolsetsRoot, [string]$ToolsetId = '')
 {
-    if ($ToolsetId -and $ToolsetId -notin @('espressif.idf', 'espressif.esp8266-rtos'))
+    if ($ToolsetId -and $ToolsetId -ne 'espressif.idf')
     {
         throw "Unknown Espressif toolset verification filter: $ToolsetId"
     }
-    foreach ($profile in @(@('espressif.idf', '5.5.4', 'esp-idf'), @('espressif.esp8266-rtos', '3.4.0', 'esp8266-rtos-sdk')))
+    $root = Resolve-EspressifPublishPath $ToolsetsRoot 'espressif.idf/5.5.4'
+    $manifestPath = Resolve-EspressifPublishPath $root 'toolset.json'
+    $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json -AsHashtable
+    if ($manifest.formatVersion -ne 1 -or $manifest.id -ne 'espressif.idf' -or $manifest.version -ne '5.5.4' -or
+        $manifest.host -ne 'win-x64' -or $manifest.compilerId -ne 'esp-idf' -or $manifest.purpose -ne 'esp-idf' -or
+        $manifest.componentVersions['esp-idf'] -ne '5.5.4' -or !$manifest.sha256 -or !$manifest.executables)
     {
-        if ($ToolsetId -and $profile[0] -ne $ToolsetId)
-        {
-            continue
-        }
-        $root = Resolve-EspressifPublishPath $ToolsetsRoot ($profile[0] + '/' + $profile[1])
-        $manifestPath = Resolve-EspressifPublishPath $root 'toolset.json'
-        $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json -AsHashtable
-        $compilerId = if ($profile[2] -eq 'esp-idf')
-        {
-            'esp-idf'
-        }
-        else
-        {
-            'esp8266-rtos'
-        }
-        if ($manifest.formatVersion -ne 1 -or $manifest.id -ne $profile[0] -or $manifest.version -ne $profile[1] -or
-            $manifest.host -ne 'win-x64' -or $manifest.compilerId -ne $compilerId -or $manifest.purpose -ne $profile[2] -or
-            $manifest.componentVersions[$profile[2]] -ne $profile[1] -or !$manifest.sha256 -or !$manifest.executables)
-        {
-            throw "Espressif toolset identity mismatch: $root"
-        }
-        foreach ($role in @('idf', 'tools', 'python-env'))
-        {
-            if (!$manifest.resourceDirectories[$role] -or !(Test-Path -LiteralPath (Resolve-EspressifPublishPath $root $manifest.resourceDirectories[$role]) -PathType Container))
-            {
-                throw "Espressif resource missing: $($profile[0]) / $role"
-            }
-            $resource = Resolve-EspressifPublishPath $root $manifest.resourceDirectories[$role]
-            if (!@([IO.Directory]::EnumerateFileSystemEntries($resource)).Count)
-            {
-                throw "Espressif resource directory would disappear from file-based publish: $resource"
-            }
-        }
-        if ($profile[2] -eq 'esp8266-rtos-sdk' -and !$manifest.sha256.Contains('idf-tools/README.txt'))
-        {
-            throw 'ESP8266 tool-state resource must contain its indexed README.'
-        }
-        $targets = if ($profile[2] -eq 'esp-idf')
-        {
-            @('esp32', 'esp32s3', 'riscv')
-        }
-        else
-        {
-            @('esp8266')
-        }
-        $roles = @('python', 'cmake', 'ninja', 'git') + @($targets | ForEach-Object { "gcc-$_"; "gxx-$_"; "size-$_" })
-        foreach ($role in $roles)
-        {
-            $relative = $manifest.executables[$role]
-            if (!$relative -or !$manifest.sha256.Contains($relative))
-            {
-                throw "Unindexed Espressif executable: $role"
-            }
-        }
-        foreach ($relative in @('SOURCE.json', 'sdk/version.txt', 'sdk/LICENSE', 'sdk/tools/idf.py', 'sdk/tools/cmake/project.cmake'))
-        {
-            if (!$manifest.sha256.Contains($relative))
-            {
-                throw "Unindexed Espressif SDK evidence: $relative"
-            }
-        }
-        # 发布是独立校验入口，不能沿用 IDE 进程中的元数据快照。
-        $actualFiles = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-        foreach ($item in Get-ChildItem -LiteralPath $root -Force -Recurse)
-        {
-            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
-            {
-                throw "Espressif toolset link is unsupported: $($item.FullName)"
-            }
-            if (!$item.PSIsContainer)
-            {
-                $null = $actualFiles.Add([IO.Path]::GetRelativePath($root, $item.FullName).Replace('\', '/'))
-            }
-        }
-        $null = $actualFiles.Remove('toolset.json')
-        if (!$actualFiles.SetEquals([string[]]$manifest.sha256.Keys))
-        {
-            throw "Espressif toolset file inventory mismatch: $root"
-        }
-        foreach ($relative in $manifest.sha256.Keys)
-        {
-            $path = Resolve-EspressifPublishPath $root $relative
-            $digest = $manifest.sha256[$relative]
-            if ($digest -notmatch '^[0-9a-f]{64}$' -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $digest)
-            {
-                throw "Espressif toolset file hash mismatch: $path"
-            }
-        }
-        $sdkVersion = Get-Content -LiteralPath (Resolve-EspressifPublishPath $root 'sdk/version.txt') -Raw
-        $expectedVersion = if ($profile[2] -eq 'esp-idf')
-        {
-            'v5.5.4'
-        }
-        else
-        {
-            'v3.4'
-        }
-        if ($sdkVersion.Trim() -ne $expectedVersion)
-        {
-            throw "Espressif SDK version file mismatch: $root"
-        }
-        Write-Host "Verified Espressif publish assets: $($profile[0]) $($profile[1]), $($actualFiles.Count) files"
+        throw "Espressif toolset identity mismatch: $root"
     }
+    foreach ($role in @('idf', 'tools', 'python-env'))
+    {
+        if (!$manifest.resourceDirectories[$role] -or !(Test-Path -LiteralPath (Resolve-EspressifPublishPath $root $manifest.resourceDirectories[$role]) -PathType Container))
+        {
+            throw "Espressif resource missing: espressif.idf / $role"
+        }
+        $resource = Resolve-EspressifPublishPath $root $manifest.resourceDirectories[$role]
+        if (!@([IO.Directory]::EnumerateFileSystemEntries($resource)).Count)
+        {
+            throw "Espressif resource directory would disappear from file-based publish: $resource"
+        }
+    }
+    $targets = @('esp32', 'esp32s3', 'riscv')
+    $roles = @('python', 'cmake', 'ninja', 'git') + @($targets | ForEach-Object { "gcc-$_"; "gxx-$_"; "size-$_" })
+    foreach ($role in $roles)
+    {
+        $relative = $manifest.executables[$role]
+        if (!$relative -or !$manifest.sha256.Contains($relative))
+        {
+            throw "Unindexed Espressif executable: $role"
+        }
+    }
+    foreach ($relative in @('SOURCE.json', 'sdk/version.txt', 'sdk/LICENSE', 'sdk/tools/idf.py', 'sdk/tools/cmake/project.cmake'))
+    {
+        if (!$manifest.sha256.Contains($relative))
+        {
+            throw "Unindexed Espressif SDK evidence: $relative"
+        }
+    }
+    # 发布是独立校验入口，不能沿用 IDE 进程中的元数据快照。
+    $actualFiles = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($item in Get-ChildItem -LiteralPath $root -Force -Recurse)
+    {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
+        {
+            throw "Espressif toolset link is unsupported: $($item.FullName)"
+        }
+        if (!$item.PSIsContainer)
+        {
+            $null = $actualFiles.Add([IO.Path]::GetRelativePath($root, $item.FullName).Replace('\', '/'))
+        }
+    }
+    $null = $actualFiles.Remove('toolset.json')
+    if (!$actualFiles.SetEquals([string[]]$manifest.sha256.Keys))
+    {
+        throw "Espressif toolset file inventory mismatch: $root"
+    }
+    foreach ($relative in $manifest.sha256.Keys)
+    {
+        $path = Resolve-EspressifPublishPath $root $relative
+        $digest = $manifest.sha256[$relative]
+        if ($digest -notmatch '^[0-9a-f]{64}$' -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $digest)
+        {
+            throw "Espressif toolset file hash mismatch: $path"
+        }
+    }
+    $sdkVersion = Get-Content -LiteralPath (Resolve-EspressifPublishPath $root 'sdk/version.txt') -Raw
+    if ($sdkVersion.Trim() -ne 'v5.5.4')
+    {
+        throw "Espressif SDK version file mismatch: $root"
+    }
+    Write-Host "Verified Espressif publish assets: espressif.idf 5.5.4, $($actualFiles.Count) files"
 }

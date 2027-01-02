@@ -1,8 +1,8 @@
 namespace StudioX.Desktop;
 
 using System.Windows;
-using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using StudioX.Extensions.Abstractions;
@@ -20,9 +20,9 @@ internal sealed partial class PluginMcuConfigurationView
 
     private FrameworkElement Pins()
     {
-        var body = new StackPanel { Margin = new Thickness(12) };
-        body.Children.Add(Text(State.PackageName + " · 顶视封装示意", 15, true));
-        var legend = new WrapPanel { Margin = new Thickness(0, 8, 0, 10) };
+        var body = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+        body.Children.Add(Text(State.PackageName + " · 顶视封装示意", true));
+        var legend = new WrapPanel { Margin = new Thickness(0, 4, 0, 8) };
         AddLegend(legend, "未分配", "#9AA2AD");
         AddLegend(legend, "已分配", "#58B67D");
         AddLegend(legend, "电源", "#CB8993");
@@ -31,56 +31,68 @@ internal sealed partial class PluginMcuConfigurationView
         var selectedLegend = new Border { Width = 8, Height = 8, Margin = new Thickness(0, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center };
         selectedLegend.SetResourceReference(BackgroundProperty, "Accent");
         legend.Children.Add(selectedLegend);
-        legend.Children.Add(Text("选中外框", 12));
+        legend.Children.Add(Text("选中外框"));
         body.Children.Add(legend);
 
         var workspace = new Grid();
-        workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(300) });
-        workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var drawing = new StackPanel { Margin = new Thickness(0, 0, 18, 0) };
-        var zoomBar = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
-        zoomBar.Children.Add(Button("居中适配", () =>
-        {
-            packageViewport?.ResetView();
-            return Task.CompletedTask;
-        }));
-        var zoomText = Text(packageZoom.ToString("P0"), 12);
-        zoomText.Width = 44;
-        DockPanel.SetDock(zoomText, Dock.Right);
-        zoomBar.Children.Add(zoomText);
-        var zoom = new Slider { Minimum = 0.35, Maximum = 2.5, Value = packageZoom, SmallChange = 0.05, TickFrequency = 0.05, Margin = new Thickness(14, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
-        AutomationProperties.SetName(zoom, "封装图缩放");
-        zoomBar.Children.Add(zoom);
-        drawing.Children.Add(zoomBar);
+        var sidebar = new ColumnDefinition();
+        workspace.ColumnDefinitions.Add(sidebar);
+        workspace.ColumnDefinitions.Add(new ColumnDefinition());
+        workspace.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        workspace.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var drawing = new StackPanel();
         packageDiagram = new PluginMcuPackageDiagram(State, async pin => await SelectPackagePinAsync(pin), pin => SelectPackagePinAsync(pin, context: true));
         var viewport = new PluginMcuDiagramViewport(packageDiagram, packageZoom, packagePan);
-        packageViewport = viewport;
-        drawing.Children.Add(viewport);
-        drawing.Children.Add(Text("左键分配功能 · 右键命名和锁定 · 拖动平移 · 滚轮缩放", 12));
-        viewport.ViewChanged += () =>
+        drawing.Children.Add(ZoomBar(viewport, "封装图缩放", 0.35, () =>
         {
             packageZoom = viewport.Zoom;
             packagePan = viewport.Pan;
-            zoom.Value = packageZoom;
-            zoomText.Text = packageZoom.ToString("P0");
-        };
-        zoom.ValueChanged += (_, _) =>
+        }));
+        viewport.SizeChanged += (_, _) =>
         {
-            if (Math.Abs(viewport.Zoom - zoom.Value) > 0.0001)
+            if (packagePan == default && packageZoom <= 0.7 && viewport.ActualWidth > 20 &&
+                packageDiagram.Width * packageZoom > viewport.ActualWidth)
+
             {
-                viewport.SetZoom(zoom.Value);
+                viewport.ResetView();
             }
         };
-        Grid.SetColumn(drawing, 1);
-        workspace.Children.Add(drawing);
-        var settings = new StackPanel { Margin = new Thickness(0, 0, 16, 0) };
+        drawing.Children.Add(viewport);
+        drawing.Children.Add(Text("左键分配功能 · 右键命名和锁定 · 拖动平移 · 滚轮缩放"));
+        var settings = new StackPanel();
         AddFieldGroups(settings, "peripherals");
-        workspace.Children.Add(new ScrollViewer { Content = settings, MaxHeight = 560, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        var parameters = new ScrollViewer { Content = settings, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        parameters.PreviewMouseWheel += (_, e) =>
+        {
+            // 参数已完整展开或到达边界时让外层文档继续滚动，避免鼠标停在参数区后无法返回工具栏。
+            if (e.Delta > 0 ? parameters.VerticalOffset > 0 : parameters.VerticalOffset < parameters.ScrollableHeight)
+            {
+                return;
+            }
+            e.Handled = true;
+            workspace.RaiseEvent(new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta) { RoutedEvent = Mouse.MouseWheelEvent });
+        };
+        workspace.Children.Add(parameters);
+        workspace.Children.Add(drawing);
+        // 按插件正文可用宽度分栏。窄屏下让图形和参数各自占满整行，复用原控件和未提交输入。
+        void FitWorkspace()
+        {
+            var width = workspace.ActualWidth;
+            var column = Math.Max(290, 16 * parameters.FontSize);
+            var compact = width < column + 440;
+            sidebar.Width = new GridLength(compact ? 0 : column);
+            Grid.SetColumn(drawing, 1);
+            Grid.SetColumn(parameters, compact ? 1 : 0);
+            Grid.SetRow(parameters, compact ? 1 : 0);
+            parameters.MaxHeight = compact ? double.PositiveInfinity : 560;
+            parameters.Margin = compact ? new Thickness(0, 8, 0, 0) : new Thickness(0, 0, 14, 0);
+            viewport.Height = compact ? Math.Clamp(width, 270, 500) : 500;
+        }
+        FitWorkspace();
+        workspace.SizeChanged += (_, _) => FitWorkspace();
         body.Children.Add(workspace);
         return body;
     }
-
-    private PluginMcuDiagramViewport? packageViewport;
 
     private async Task SelectPackagePinAsync(PluginMcuPin pin, bool context = false)
     {
@@ -178,9 +190,9 @@ internal sealed partial class PluginMcuConfigurationView
 
     private static void AddLegend(Panel panel, string label, string color)
     {
-        panel.Children.Add(new Border { Width = 8, Height = 8, Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color)), CornerRadius = new CornerRadius(1), Margin = new Thickness(0, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center });
-        var text = Text(label, 12);
-        text.Margin = new Thickness(0, 0, 12, 0);
-        panel.Children.Add(text);
+        var item = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 12, 0) };
+        item.Children.Add(new Border { Width = 8, Height = 8, Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color)), CornerRadius = new CornerRadius(1), Margin = new Thickness(0, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center });
+        item.Children.Add(Text(label));
+        panel.Children.Add(item);
     }
 }

@@ -42,6 +42,8 @@ internal static partial class Stm32DownloadCatalog
     [GeneratedRegex(@"^STM32[A-Z][0-9][0-9A-Z]{2}(?:x[0-9A-Z]|[A-Z]x)[AXQ]?\z", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex CmsisMacro();
 
+    internal static bool IsCmsisMacro(string name) => CmsisMacro().IsMatch(name);
+
     [GeneratedRegex(@"(?:^|\s)-mcpu=([a-zA-Z0-9-]+)(?:\+[^\s]*)?(?=\s|$)", RegexOptions.CultureInvariant)]
     private static partial Regex CpuOption();
 

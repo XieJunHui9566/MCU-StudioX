@@ -11,6 +11,12 @@ if (args is ["--process-plugin"] or ["--process-bad-version"])
     return await ProcessFixtureHost.RunAsync(args[0] == "--process-bad-version");
 }
 
+if (args is ["--verify-protocol-frames"])
+{
+    Console.WriteLine(await ProtocolFrameChecks.RunAsync(Check));
+    return 0;
+}
+
 var explicitPaths = args is ["--verify", _, _, _, _];
 if (args.Length != 0 && !explicitPaths)
 {
@@ -30,6 +36,7 @@ var originalSecret = Environment.GetEnvironmentVariable("STUDIOX_VALIDATION_SECR
 Environment.SetEnvironmentVariable("STUDIOX_VALIDATION_SECRET", "must-not-reach-plugin");
 try
 {
+    results.Add(await ProtocolFrameChecks.RunAsync(Check));
     results.Add(await OrderedEventChecks.RunAsync(scratch, Check));
     results.Add(await ManifestCapabilitiesChecks.RunAsync(scratch, Check));
     results.Add(await SdkErrorContractChecks.RunAsync(root, scratch, hostExecutable));

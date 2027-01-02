@@ -87,7 +87,7 @@ public sealed partial class ProjectToolPreparationService(ToolsetCatalog catalog
                 {
                     try
                     {
-                        await CheckEntrypointsAsync(folder, need, locked, need.Id == project.ToolsetId ? project.Espressif?.Target : null, token);
+                        await CheckEntrypointsAsync(folder, need, locked, need.Id == project.ToolsetId ? project.Espressif : null, token);
                         state = ProjectToolState.Installed;
                         diagnostic = "清单身份和入口存在；尚未完整校验 SDK 文件。构建前仍执行完整内容校验。";
                     }
@@ -180,7 +180,7 @@ public sealed partial class ProjectToolPreparationService(ToolsetCatalog catalog
         return [new(drive, checked(2 * preview.Bytes), new DriveInfo(drive).AvailableFreeSpace)];
     }
 
-    private static async Task CheckEntrypointsAsync(string folder, Need need, string? pin, string? target, CancellationToken token)
+    private static async Task CheckEntrypointsAsync(string folder, Need need, string? pin, EspressifProjectSettings? sdk, CancellationToken token)
     {
         var path = Path.Combine(folder, "toolset.json");
         if (new FileInfo(path).Length > 32 * 1024 * 1024)
@@ -200,6 +200,12 @@ public sealed partial class ProjectToolPreparationService(ToolsetCatalog catalog
         {
             throw new StudioXException("TOOLCHAIN_LOCK", "工具清单指纹与工程内容锁不一致，请恢复相同内容的开发环境组件。");
         }
+        var resolved = new ResolvedToolset(manifest, folder, "");
+        if (sdk is not null)
+        {
+            await EspressifSdkIdentity.ValidateEntrypointsAsync(resolved, sdk, token);
+            return;
+        }
         var roles = manifest.Purpose switch
         {
             "ag32-mapping" => new[] { "python", "converter", "supra" },
@@ -214,8 +220,7 @@ public sealed partial class ProjectToolPreparationService(ToolsetCatalog catalog
             _ when need.Id == "stc.sdcc" => ["cmake", "ninja", "sdcc", "sdar", "sdas8051", "sdld", "packihx"],
             _ => ["cmake", "ninja", "gcc", "gxx", "objcopy", "size"]
         };
-        var resolved = new ResolvedToolset(manifest, folder, "");
-        if (manifest.Purpose is "esp-idf" or "esp8266-rtos-sdk")
+        if (manifest.Purpose == "esp-idf")
         {
             roles = roles.Concat(["python", "git"]).ToArray();
             foreach (var resource in new[] { "idf", "tools", "python-env" })
@@ -224,18 +229,6 @@ public sealed partial class ProjectToolPreparationService(ToolsetCatalog catalog
                 {
                     throw new StudioXException("TOOL_RESOURCE", "SDK 目录缺失：" + resource);
                 }
-            }
-            if (target is not null)
-            {
-                var suffix = target is "esp32c3" or "esp32c5" or "esp32c6" or "esp32p4" ? "riscv" : target;
-                foreach (var role in new[] { "gcc", "gxx", "objcopy", "size" })
-                {
-                    if (!manifest.Executables.ContainsKey(role + "-" + suffix))
-                    {
-                        throw new StudioXException("TOOL_ROLE", "缺少工程目标的工具：" + role + "-" + suffix);
-                    }
-                }
-                resolved = resolved.ForEspressifTarget(target);
             }
         }
         foreach (var role in roles)

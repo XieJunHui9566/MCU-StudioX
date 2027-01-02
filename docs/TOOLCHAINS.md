@@ -15,7 +15,6 @@ CH32V203 的 11 个型号使用现有 `wch.riscv/1.0.0`，独立包制作、CCT6
 | wch.riscv / 1.0.0 | wch-gcc-12.2.0-v1.4 | MounRiver 沁恒 GCC 12.2.0 v1.4，WCH OpenOCD 0.11.0+dev（2026-08-25） |
 | stc.sdcc / 1.0.0 | sdcc-4.5.0-15242 | SDCC 4.5.0 MCS-51，CMake 4.4.0，Ninja 1.10.2；不含下载或调试工具 |
 | espressif.idf / 5.5.4 | esp-idf | ESP-IDF 5.5.4，Espressif GCC esp-14.2.0_20260121，Python 3.11.2，CMake 3.30.2，Ninja 1.12.1 |
-| espressif.esp8266-rtos / 3.4.0 | esp8266-rtos | ESP8266 RTOS SDK v3.4，Xtensa LX106 GCC 8.4.0-esp-2020r3，Python 3.8.10；独立于 ESP-IDF |
 
 前四套 GCC 开发环境组件包含 CMake 4.4.0、Ninja 1.10.2 及匹配的 GDB、binutils、运行库、标准库、头文件、OpenOCD 脚本。STC 开发环境组件包含 SDCC、CMake、Ninja 及 SDCC 的 MCS-51 标准头文件和库，不包含 OpenOCD。AG32 使用厂商专用版本，不能直接替换为通用 RISC-V GCC/OpenOCD。
 
@@ -89,7 +88,7 @@ WCH 扩展 ISA 只交给沁恒编译器，clangd 使用标准 ISA 分析并读�
 
 ### Espressif 共享 SDK
 
-两套 SDK 开发环境组件均锁定 `purpose`、SDK 版本、目标编译器、资源相对目录和逐文件 SHA-256。ESP32-WROOM-32/P4/S3/C3/C5/C6 共用 `espressif.idf/5.5.4`；ESP8266 使用 `espressif.esp8266-rtos/3.4.0`，不会混用 IDF 5.5.4 的目标列表。开发构建采用硬链接复用只读资源，同一卷上的重复文件不再次占用完整空间；工程仅保存组件源码、配置和构建产物。
+ESP-IDF 开发环境组件锁定 `purpose`、SDK 版本、目标编译器、资源相对目录和逐文件 SHA-256。ESP32-WROOM-32/P4/S3/C3/C5/C6 共用 `espressif.idf/5.5.4`。开发构建采用硬链接复用只读资源，同一卷上的重复文件不再次占用完整空间；工程仅保存组件源码、配置和构建产物。
 
 F7 路由到 SDK `idf.py reconfigure/build`，实际 `sdkconfig`、组件依赖和链接布局由原生 SDK 处理。保留应用 ELF/MAP/BIN、bootloader、partition table、`flasher_args.json`、原始日志和编译凭据；下载按 SDK 布局校验每个映像。生成工程不使用通用 MCU 链接脚本。优化与调试开关按当前工程设置作用于原生应用编译，SDK 自身配置仍可在 `sdkconfig` 中审查。
 

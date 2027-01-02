@@ -25,6 +25,48 @@ public static class OpenOcdDownloadDiagnostics
             ContainsAny(text, "Error connecting DP: cannot read IDR", "unable to find a matching CMSIS-DAP device");
     }
 
+    internal static string FailureSummary(DownloadConfiguration configuration, string log, bool timedOut, bool verificationFailed)
+    {
+        if (!Stm32SwdPolicy.Applies(configuration))
+
+        {
+            return FailureSummary(log);
+        }
+
+        // 目标保护和写入阶段的错误优先于 OpenOCD 退出时附带的连接报错。
+        if (TargetFailure(log) is { } targetFailure)
+
+        {
+            return targetFailure + "。已在擦写前停止";
+        }
+        if (timedOut)
+
+        {
+            return "下载超时，未确认完整写入和校验。请检查供电、SWD 连接及日志中最后完成的步骤";
+        }
+        if (ContainsAny(log, "read protection enabled", "Assertion failed"))
+
+        {
+            return FailureSummary(log);
+        }
+        if (ContainsAny(log, "failed erasing sectors", "failed writing file", "error writing to flash", "flash write failed"))
+
+        {
+            return "Flash 擦写失败，固件可能不完整。请检查写保护、供电和 Flash 布局";
+        }
+        if (ContainsAny(log, "diff 0 address", "verify failed", "verify_image: read failed"))
+
+        {
+            return "固件校验失败，请核对 Flash 地址、读保护和 SWD 连接";
+        }
+        if (Stm32SwdPolicy.Diagnose(configuration, log) is { } diagnosis)
+
+        {
+            return diagnosis.Advice.TrimEnd('。');
+        }
+        return verificationFailed ? "未取得完整映像的校验证据，请检查原始下载日志" : FailureSummary(log);
+    }
+
     public static string FailureSummary(string log)
     {
         // 保留全部原始日志；摘要用于状态栏和 MCP，让 exit=1 对应到实际失败原因。
@@ -65,6 +107,11 @@ public static class OpenOcdDownloadDiagnostics
 
     public static string? TargetFailure(string log)
     {
+        if (ContainsAny(log, "STUDIOX_STM32_VOS"))
+
+        {
+            return "STM32L5/U3 未能进入擦写所需的电压档位 Range 1，请检查供电、复位和探针连接";
+        }
         if (ContainsAny(log, "STUDIOX_STM32_DBANK"))
 
         {

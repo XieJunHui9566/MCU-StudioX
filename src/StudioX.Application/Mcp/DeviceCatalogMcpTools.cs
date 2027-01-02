@@ -107,6 +107,7 @@ internal sealed class DeviceCatalogMcpTools(McpSessionContext context) : StudioX
             omittedDefines = Math.Max(0, device.Defines.Count - 60),
             templates = device.Templates.Select(item => new { item.Id, item.DisplayName }).ToArray(),
             downloadSource = download is null ? null : device.OpenOcd is null ? "ide-catalog" : "pack",
+            requiresBoardBinding = download?.RequiresBoardBinding == true,
             probes = download?.OpenOcd.Probes.Select(item => new
             {
                 item.Id,

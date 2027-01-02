@@ -10,7 +10,8 @@ internal static class FirmwareImage
     public static ulong Validate(byte[] bytes, string format, DeviceDefinition device)
         => Validate(bytes, format, device, out _);
 
-    public static ulong Validate(byte[] bytes, string format, DeviceDefinition device, out bool? dualBank)
+    public static ulong Validate(byte[] bytes, string format, DeviceDefinition device, out bool? dualBank,
+        bool strictArmLayout = false, LegacyMdkRamPool[]? ramPools = null)
     {
         dualBank = null;
         if (device.OpenOcd?.ApplicationFlashBytes is { } applicationBytes)
@@ -66,6 +67,10 @@ internal static class FirmwareImage
             Fail("ELF 段表无效。");
         }
         var ranges = new List<(ulong Start, ulong End)>();
+        List<(uint Start, ulong End)>? reservations = strictArmLayout && ramPools?.Any(p => p.Heap != null) == true ? [] : null;
+        var vectors = false;
+        var resetCode = false;
+        var entryPoint = U32(bytes, 24);
         for (var index = 0; index < count; index++)
         {
             var row = checked((int)offset + index * size);
@@ -77,6 +82,36 @@ internal static class FirmwareImage
             var address = U32(bytes, row + 12);
             var length = U32(bytes, row + 16);
             var memoryLength = U32(bytes, row + 20);
+            var virtualAddress = U32(bytes, row + 8);
+            // 显式静态池只允许原地址、读写且不可执行的 NOLOAD 段。任何实际数据仍须通过 Flash 范围检查。
+            if (strictArmLayout && memoryLength > 0 && ramPools is { Length: > 0 } &&
+                ramPools.Any(p => virtualAddress < p.End && (ulong)virtualAddress + memoryLength > p.Origin))
+            {
+                // 片内数组位于合法 SRAM 中，属性或长度不符时不能再按普通 BSS 放行。
+                if (length != 0 || address != virtualAddress || U32(bytes, row + 24) != 6 ||
+                    !ramPools.Any(p => p.Contains(address, memoryLength)))
+
+                {
+                    Fail("MDK 转换映像中的固定地址数据段长度、属性或地址不符，或与其他数据段重叠。");
+                }
+                if (reservations != null)
+                {
+                    var last = (ulong)address + memoryLength;
+                    if (reservations.Any(r => address < r.End && last > r.Start))
+
+                    {
+                        Fail("MDK 转换映像中的固定地址预留区相互重叠。");
+                    }
+                    reservations.Add((address, last));
+                }
+                continue;
+            }
+            if (strictArmLayout && memoryLength > 0 && (virtualAddress != address || memoryLength != length) &&
+                (virtualAddress < device.RamOrigin || (ulong)virtualAddress + memoryLength > (ulong)device.RamOrigin + device.RamBytes))
+
+            {
+                Fail("ELF 的运行时数据段超出目标主 SRAM。");
+            }
             if (length == 0)
             {
                 continue;
@@ -87,13 +122,47 @@ internal static class FirmwareImage
                 Fail("ELF 装载段超出所选器件应用 Flash 范围，或固件文件损坏；请检查链接脚本。");
             }
             CheckRange(address, end);
+            if (strictArmLayout && virtualAddress == address)
+            {
+                // 仅对本工具生成的启动布局施加额外约束，不能用相同架构的任意 ELF 替代。
+                if (address == origin && length >= 64)
+                {
+                    var start = checked((int)fileOffset);
+                    vectors = U32(bytes, start) == (ulong)device.RamOrigin + device.RamBytes &&
+                        U32(bytes, start + 4) == entryPoint && (entryPoint & 1) != 0;
+                }
+                var reset = entryPoint & ~1U;
+                resetCode |= (U32(bytes, row + 24) & 1) != 0 && reset >= origin + 64 && reset >= address && reset < end;
+            }
             if (ranges.Any(range => address < range.End && end > range.Start))
             {
                 Fail("ELF 装载段相互重叠。");
             }
             ranges.Add((address, end));
         }
-        var entry = U32(bytes, 24) & ~1U;
+        if (reservations != null)
+        {
+            foreach (var pool in ramPools!)
+            {
+                if (pool.Heap is not { } heap)
+                {
+                    continue;
+                }
+                if (!Covered(pool.Origin, pool.TableOrigin) || !Covered(pool.TableOrigin, heap.TableEnd) ||
+                    !Covered(heap.Start, pool.End))
+
+                {
+                    Fail("MDK 转换映像缺少完整的外部内存池、管理表或 LVGL 堆预留区。");
+                }
+            }
+            bool Covered(uint start, ulong end) => reservations.Any(r => r.Start <= start && r.End >= end);
+        }
+        if (strictArmLayout && !(vectors && resetCode))
+
+        {
+            Fail("ELF 的向量表、初始栈、Thumb 复位地址或程序入口不一致，请重新编译。");
+        }
+        var entry = entryPoint & ~1U;
         if (ranges.Count == 0 || !ranges.Any(range => entry >= range.Start && entry < range.End))
         {
             Fail("ELF 未包含有效的 Flash 程序入口。");

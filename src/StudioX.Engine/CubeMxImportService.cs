@@ -13,7 +13,11 @@ public sealed class CubeMxImportService(ToolsetCatalog catalog, BuildService? bu
     public const string CompilerId = "arm-gnu-15.2.rel1";
     public Task<CubeMxInspection> InspectAsync(string directory, CancellationToken token = default, IProgress<string>? progress = null)
         => Task.Run(() => InspectInBackgroundAsync(directory, token, progress), token);
-    private async Task<CubeMxInspection> InspectInBackgroundAsync(string directory, CancellationToken token, IProgress<string>? progress)
+    internal Task<CubeMxInspection> InspectLayoutAsync(string directory, CancellationToken token, IProgress<string>? progress)
+        => Task.Run(() => InspectInBackgroundAsync(directory, token, progress, layoutOnly: true), token);
+
+    private async Task<CubeMxInspection> InspectInBackgroundAsync(string directory, CancellationToken token, IProgress<string>? progress,
+        bool layoutOnly = false)
     {
         progress?.Report("读取 CubeMX 器件与工程信息…");
         var root = Path.GetFullPath(directory);
@@ -26,16 +30,34 @@ public sealed class CubeMxImportService(ToolsetCatalog catalog, BuildService? bu
         }
         var identity = await CubeMxIdentity.ReadAsync(root, token);
         var presets = new List<string>();
-        if (File.Exists(Path.Combine(root, "CMakePresets.json")) || File.Exists(Path.Combine(root, "CMakeUserPresets.json")))
+        var hasPresets = File.Exists(Path.Combine(root, "CMakePresets.json")) || File.Exists(Path.Combine(root, "CMakeUserPresets.json"));
+        if (hasPresets && !layoutOnly)
         {
             // 让 CMake 自己处理预设继承、include 和条件，避免自行猜测预设含义。
             var tools = await catalog.ResolveAsync(ToolsetId, ToolsetVersion, CompilerId, token, progress: progress);
             progress?.Report("读取 CMake 配置预设…");
-            var result = await new ProcessRunner().RunAsync(new(tools.Tool("cmake"), ["--list-presets=configure"], root,
+            using var lease = ToolUsageLease.Acquire(tools.RootDirectory);
+            var cmake = tools.Tool("cmake");
+            var request = new ProcessRequest(cmake, ["--list-presets=configure"], root,
                 TimeSpan.FromSeconds(30), ToolsetEnvironment.Create(tools), RemoveEnvironment: ToolsetEnvironment.AmbientVariables)
             {
                 WriteDirectories = []
-            }, token);
+            };
+            ProcessResult result;
+            if (OperatingSystem.IsWindows())
+            {
+                // 预设可递归包含其他文件。让 CMake 在与正式配置一致的只读输入边界内解析，不开放构建区。
+                using var sandbox = new WindowsBuildSandbox(cmake, tools.RootDirectory, [], token, readOnlyProject: root);
+                result = await sandbox.RunAsync(request with
+                {
+                    WorkingDirectory = "",
+                    Arguments = ["-S", root, .. request.Arguments]
+                }, token);
+            }
+            else
+            {
+                result = await new ProcessRunner().RunAsync(request, token);
+            }
             if (!result.Success)
             {
                 throw new StudioXException("CUBEMX_PRESETS", "无法读取 CMake 预设：\n" + result.StandardOutput + result.StandardError);
@@ -51,6 +73,7 @@ public sealed class CubeMxImportService(ToolsetCatalog catalog, BuildService? bu
         }
         return new(root, identity.Name, identity.Device, identity.IocFile, "cmake/gcc-arm-none-eabi.cmake", presets)
         {
+            PresetsPending = layoutOnly && hasPresets,
             KeepUserCode = identity.KeepUserCode
         };
     }
@@ -62,7 +85,7 @@ public sealed class CubeMxImportService(ToolsetCatalog catalog, BuildService? bu
             !current.Device.Equals(project.DeviceId, StringComparison.OrdinalIgnoreCase) || current.Name != project.Name)
         {
             throw new StudioXException("CUBEMX_CHANGED",
-                $"CubeMX 工程信息已变化（{project.Name} / {project.CubeMx?.IocFile} / {project.DeviceId} → {current.Name} / {current.IocFile} / {current.Device}）。请在「文件」中重新导入 CubeMX 工程，确认后重新编译。");
+                $"CubeMX 工程信息已变化（{project.Name} / {project.CubeMx?.IocFile} / {project.DeviceId} → {current.Name} / {current.IocFile} / {current.Device}）。请用「文件 → 打开工程」重新选择该目录，确认后重新编译。");
         }
         return current;
     }
@@ -79,6 +102,11 @@ public sealed class CubeMxImportService(ToolsetCatalog catalog, BuildService? bu
     private async Task<ProjectManifest> ImportInBackgroundAsync(string directory, string? configurePreset, string buildType, CancellationToken token,
         IProgress<string>? progress, CubeMxInspection? confirmed, ProjectManifest? previous)
     {
+        if (confirmed?.PresetsPending == true)
+
+        {
+            throw new StudioXException("CUBEMX_PRESET", "正在核对 CMake 配置预设，请等待完成。");
+        }
         using var lease = builds?.AcquireMaintenance(token);
         var inspection = await InspectAsync(directory, token, progress);
         if (confirmed is not null && (inspection.Device != confirmed.Device || inspection.IocFile != confirmed.IocFile ||

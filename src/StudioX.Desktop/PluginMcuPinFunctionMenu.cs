@@ -21,25 +21,29 @@ internal sealed class PluginMcuPinFunctionMenu : ContextMenu
         PlacementTarget = anchor;
         Placement = PlacementMode.Right;
         MinWidth = 160;
+        MaxWidth = Math.Min(480, SystemParameters.WorkArea.Width);
         MaxHeight = 380;
-        Items.Add(new MenuItem { Header = new TextBlock { Text = "PIN " + pin.Position + " · " + pin.Name, FontWeight = FontWeights.SemiBold }, IsEnabled = false });
+        Items.Add(new MenuItem { Header = new TextBlock { Text = "PIN " + pin.Position + " · " + pin.Name, TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold }, IsEnabled = false });
         if (pin.Functions.Length == 0 || pin.Locked)
         {
             Items.Add(new MenuItem { Header = pin.Locked ? "已锁定，请右键解除锁定" : "当前预览只读", IsEnabled = false });
             return;
         }
-        var clear = new MenuItem { Header = new TextBlock { Text = "Reset_State（未分配）" }, IsEnabled = pin.FunctionId.Length > 0 };
+        var clear = new MenuItem { Header = "清除功能分配", IsEnabled = pin.FunctionId.Length > 0 };
         clear.Click += async (_, _) => await Choose("");
         Items.Add(clear);
         Items.Add(new Separator());
         AutomationProperties.SetName(SearchBox, "搜索引脚功能");
         if (pin.Functions.Length > 12)
         {
-            Items.Add(new MenuItem { Header = SearchBox, StaysOpenOnClick = true, Focusable = false });
+            var search = new StackPanel();
+            search.Children.Add(new TextBlock { Text = "搜索引脚功能" });
+            search.Children.Add(SearchBox);
+            Items.Add(new MenuItem { Header = search, StaysOpenOnClick = true, Focusable = false });
         }
         foreach (var function in pin.Functions)
         {
-            var item = new MenuItem { Header = new TextBlock { Text = function.Label }, Tag = function.Value, IsCheckable = true, IsChecked = pin.FunctionId == function.Value };
+            var item = new MenuItem { Header = new TextBlock { Text = function.Label, TextWrapping = TextWrapping.Wrap }, Tag = function.Value, IsCheckable = true, IsChecked = pin.FunctionId == function.Value };
             item.Click += async (_, _) => await Choose(function.Value);
             options.Add(item);
             Items.Add(item);

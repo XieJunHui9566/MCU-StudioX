@@ -7,7 +7,7 @@ using StudioX.Foundation;
 public sealed class BuildMemoryService(ToolsetCatalog? toolsets = null)
 {
     internal const string SnapshotPath = ".build/studiox-memory.json";
-    internal const int AnalysisVersion = 6;
+    internal const int AnalysisVersion = 7;
     public Task<BuildMemoryReport> ReadAsync(string directory, CancellationToken token = default, IProgress<string>? progress = null) =>
         Task.Run(() => ReadCoreAsync(Path.GetFullPath(directory), token, progress), token);
 
@@ -146,6 +146,16 @@ public sealed class BuildMemoryService(ToolsetCatalog? toolsets = null)
                     var mapStamp = MemoryInput.Capture(root, map);
                     var regions = nativeTools is null ? await BuildMemoryAnalyzer.AnalyzeAsync(elf, map, token)
                         : await EspressifMemoryAnalyzer.AnalyzeAsync(root, map, nativeTools, project.Espressif!, token);
+                    // 旧版根 CMake 已归用户维护，不能覆写它的 MEMORY 声明。仅修正已核实位于 SRAM 的旧 FLASH 标签。
+                    if (project.Vendor?.Generator == LegacyMdkService.Generator)
+
+                    {
+                        regions = regions.Select(r => r.Name == "FLASH" && VendorProjectService.IsSramLoad(project.DeviceId, r.Origin, r.Capacity)
+                                                    ? r with
+                                                    {
+                                                        Name = "SRAM_LOAD"
+                                                    } : r).ToArray();
+                    }
                     if (!elfStamp.Matches(root) || !mapStamp.Matches(root))
                     {
                         throw new IOException("构建产物正在变化，请稍后重新编译。");

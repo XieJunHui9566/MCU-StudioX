@@ -1,6 +1,13 @@
 <Project
   Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <!-- 独立更新器不能加载已安装的产品程序集。两种入口在编译时共享同一套校验、替换与回滚实现。 -->
+    <Compile
+      Include="../StudioX.Updater/*.cs"
+      Exclude="../StudioX.Updater/Program.cs;../StudioX.Updater/DistributionAudit.cs"
+      LinkBase="Updates/Transaction" />
+    <InternalsVisibleTo
+      Include="StudioX.OnlineUpdateValidation" />
     <EmbeddedResource
       Include="Help/index.json;Help/Articles/*.md" />
     <EmbeddedResource

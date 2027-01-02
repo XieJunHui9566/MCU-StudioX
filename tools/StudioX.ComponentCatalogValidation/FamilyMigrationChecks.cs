@@ -69,7 +69,7 @@ internal static class FamilyMigrationChecks
         new("esp-s3", "Espressif-0.1.1/espressif.esp32s3-0.1.1.mcupack", "ESP32-S3", "hello-world"),
         new("esp-c3-rtos", "Espressif-0.1.1/espressif.esp32c3-0.1.1.mcupack", "ESP32-C3", "freertos"),
         new("esp-p4", "Espressif-0.1.1/espressif.esp32p4-0.1.1.mcupack", "ESP32-P4", "hello-world"),
-        new("esp8266", "Espressif-0.1.1/espressif.esp8266-0.1.0.mcupack", "ESP8266", "hello-world"),
+        new("esp-c6", "Espressif-0.1.1/espressif.esp32c6-0.1.1.mcupack", "ESP32-C6", "hello-world"),
         new("agm-mapping", "AG32-FreeRTOS-checkbox/studiox.preview.ag32vf303-0.1.5.mcupack", "AG32VF303CCT6", "minimal"),
         new("agm-logic-rtos", "AG32-FreeRTOS-checkbox/studiox.preview.ag32vf303-0.1.5.mcupack", "AG32VF303CCT6", "freertos-mcu", true)
     ];
@@ -137,7 +137,7 @@ internal static class FamilyMigrationChecks
             await JsonStore.WriteAsync(Path.Combine(root, ProjectBuildSettings.RelativePath), new ProjectBuildSettings());
             if (project.Espressif is { } sdkProfile)
             {
-                await File.WriteAllTextAsync(Path.Combine(root, "sdkconfig"), "CONFIG_LOG_DEFAULT_LEVEL=4\n" + (sdkProfile.Framework == "esp-idf" ? $"CONFIG_IDF_TARGET=\"{sdkProfile.Target}\"\n" : ""));
+                await File.WriteAllTextAsync(Path.Combine(root, "sdkconfig"), $"CONFIG_LOG_DEFAULT_LEVEL=4\nCONFIG_IDF_TARGET=\"{sdkProfile.Target}\"\n");
                 await JsonStore.WriteAsync(Path.Combine(root, EspressifModuleSettings.RelativePath), new EspressifModuleSettings());
             }
             if (project.PinMapping is not null)
@@ -203,16 +203,8 @@ internal static class FamilyMigrationChecks
                     && File.ReadAllBytes(Path.Combine(root, EspressifModuleSettings.RelativePath)).SequenceEqual(File.ReadAllBytes(Path.Combine(destination, EspressifModuleSettings.RelativePath))),
                     item.Id + " input sdkconfig backup and explicit module settings retained");
                 var resolved = await catalog.ResolveAsync(copiedProject.ToolsetId, copiedProject.ToolsetVersion, copiedProject.CompilerId);
-                if (project.Espressif.Framework == "esp-idf")
-                {
-                    await Reject(() => EspressifSdkIdentity.ValidateAsync(resolved with { Manifest = resolved.Manifest with { ComponentVersions = new(resolved.Manifest.ComponentVersions!) { ["esp-idf"] = "5.5.3" } } }, copiedProject.Espressif! with { SdkVersion = "5.5.3" }),
+                await Reject(() => EspressifSdkIdentity.ValidateAsync(resolved with { Manifest = resolved.Manifest with { ComponentVersions = new(resolved.Manifest.ComponentVersions!) { ["esp-idf"] = "5.5.3" } } }, copiedProject.Espressif! with { SdkVersion = "5.5.3" }),
                     "ESPRESSIF_SDK_VERSION", item.Id + " SDK payload cannot be relabelled as another release", check);
-                }
-                else
-                {
-                    await Reject(() => EspressifSdkIdentity.ValidateAsync(resolved, copiedProject.Espressif! with { SdkVersion = "3.5.0" }),
-                    "ESPRESSIF_TOOLSET", item.Id + " separate RTOS SDK cannot silently switch version", check);
-                }
             }
             if (item.Logic)
             {
@@ -243,7 +235,7 @@ internal static class FamilyMigrationChecks
                     Architecture = "xtensa",
                     Espressif = esp with
                     {
-                        Target = esp.Target == "esp8266" ? "esp8266" : "esp32"
+                        Target = "esp32"
                     }
                 }
                 : d with
@@ -251,15 +243,12 @@ internal static class FamilyMigrationChecks
                     CpuFlags = d.CpuFlags.Append(d.Architecture == "arm" ? "-mfloat-abi=soft" : "-mabi=ilp32e").ToArray()
                 }).ToArray()
             };
-            if (project.Espressif?.Framework != "esp8266-rtos-sdk")
-            {
-                await JsonStore.WriteAsync(Path.Combine(targetSource, "manifest.json"), changedManifest);
-                var changedArchive = Path.Combine(output, item.Id, changedManifest.Id + "-90.0.2.mcupack");
-                await PackArchiveWriter.WriteAsync(targetSource, changedArchive);
-                var incompatiblePack = await casePacks.ImportAsync(changedArchive);
-                var incompatible = await service.PreviewAsync(root, incompatiblePack, Path.Combine(output, item.Id, "incompatible-copy"));
-                check(!incompatible.CanCreate, item.Id + " target/CPU ABI changes require manual review before copying");
-            }
+            await JsonStore.WriteAsync(Path.Combine(targetSource, "manifest.json"), changedManifest);
+            var changedArchive = Path.Combine(output, item.Id, changedManifest.Id + "-90.0.2.mcupack");
+            await PackArchiveWriter.WriteAsync(targetSource, changedArchive);
+            var incompatiblePack = await casePacks.ImportAsync(changedArchive);
+            var incompatible = await service.PreviewAsync(root, incompatiblePack, Path.Combine(output, item.Id, "incompatible-copy"));
+            check(!incompatible.CanCreate, item.Id + " target/CPU ABI changes require manual review before copying");
             var changed = project.Espressif is not null ? Path.Combine(root, "sdkconfig") : project.PinMapping is not null ? Path.Combine(root, "logic/pins.ve") : source;
             await File.AppendAllTextAsync(changed, "\n# changed after preview\n");
             var stale = preview with

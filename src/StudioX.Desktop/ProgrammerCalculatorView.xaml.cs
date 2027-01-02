@@ -30,20 +30,20 @@ internal partial class ProgrammerCalculatorView : UserControl
         this.submit = submit;
         this.diagnostic = diagnostic;
         InitializeComponent();
-        RefreshPalette();
+        LayoutRoot.SizeChanged += (_, _) => FitLayout();
         foreach (var (radix, title) in new[] { (16, "HEX"), (10, "DEC"), (8, "OCT"), (2, "BIN") })
         {
-            var reading = new TextBlock { FontFamily = new FontFamily("Consolas"), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, FontSize = 13 };
+            var reading = new TextBlock { FontFamily = new FontFamily("Consolas"), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
             var row = new Grid();
             row.ColumnDefinitions.Add(new()
             {
-                Width = new GridLength(48)
+                Width = GridLength.Auto
             });
             row.ColumnDefinitions.Add(new());
-            row.Children.Add(new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center, FontSize = 12 });
+            row.Children.Add(new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center, FontFamily = reading.FontFamily, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 18, 0) });
             Grid.SetColumn(reading, 1);
             row.Children.Add(reading);
-            var button = new Button { Content = row, HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(10, 6, 8, 6), MinHeight = 31 };
+            var button = new Button { Content = row, HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(8, 3, 6, 3), Margin = new Thickness(0, 1, 0, 1), MinHeight = 27 };
             AutomationProperties.SetName(button, title + " 输入进制");
             button.Click += async (_, _) => await ConfigureAsync("radix", radix.ToString(CultureInfo.InvariantCulture));
             BaseRows.Children.Add(button);
@@ -52,7 +52,8 @@ internal partial class ProgrammerCalculatorView : UserControl
         }
         foreach (var (width, title) in new[] { (8, "BYTE"), (16, "WORD"), (32, "DWORD"), (64, "QWORD") })
         {
-            var button = new Button { Content = title, FontSize = 11, Padding = new Thickness(7, 6, 7, 6), ToolTip = $"{width} 位；缩窄时保留低位" };
+            var button = new Button { Content = title, Padding = new Thickness(7, 4, 7, 4), ToolTip = $"{width} 位；缩窄时保留低位" };
+            button.SetResourceReference(FontSizeProperty, "WorkbenchDetailSize");
             button.Click += async (_, _) => await ConfigureAsync("width", width.ToString(CultureInfo.InvariantCulture));
             WidthButtons.Children.Add(button);
             widths.Add(width, button);
@@ -62,30 +63,38 @@ internal partial class ProgrammerCalculatorView : UserControl
             "E", "±", "0", "XOR", "NOT", "+", "F", "<<", ">>", "ROL", "ROR", "="];
         foreach (var key in keys)
         {
-            var button = new Button { Content = key, MinHeight = 49, FontSize = key.Length > 2 ? 12 : 19, HorizontalContentAlignment = HorizontalAlignment.Center };
+            var button = new Button { Content = key, MinHeight = 39, Padding = new Thickness(1, 4, 1, 4), Margin = new Thickness(2) };
+            button.SetResourceReference(FontSizeProperty, key.Length > 1 ? "WorkbenchDetailSize" : "WorkbenchHeadingSize");
+            if (key.Length > 2)
+            {
+                button.FontFamily = new FontFamily("Consolas");
+            }
             if (key.Length == 1 && "0123456789ABCDEF".Contains(key, StringComparison.Ordinal))
             {
-                button.SetResourceReference(BackgroundProperty, "CalcKey");
+                button.SetResourceReference(BackgroundProperty, "Panel");
                 digitKeys.Add((key, button));
             }
             if (key == "=")
             {
-                button.SetResourceReference(BackgroundProperty, "CalcAccent");
-                button.SetResourceReference(ForegroundProperty, "CalcOnAccent");
+                button.SetResourceReference(StyleProperty, "PrimaryButton");
             }
             AutomationProperties.SetName(button, key == "⌫" ? "退格" : key);
             button.Click += async (_, _) => await PressAsync(key);
             Keypad.Children.Add(button);
         }
-        SizeChanged += (_, _) =>
+        foreach (var field in new[] { FieldStart, FieldCount, FieldOperand })
         {
-            var compact = ActualWidth < 680;
-            DetailsColumn.Width = new GridLength(compact ? 0 : 280);
-            Grid.SetColumn(McuDetails, compact ? 0 : 1);
-            Grid.SetRow(McuDetails, compact ? 1 : 0);
-            McuDetails.Margin = new Thickness(compact ? 0 : 8, compact ? 16 : 0, 0, 0);
-            CalculatorBody.Margin = new Thickness(0, 0, compact ? 0 : 14, 0);
-        };
+            field.TextChanged += (_, _) =>
+            {
+                if (applyingState)
+                {
+                    return;
+                }
+                // 位域也属于草稿，避免迟到的命令响应改写用户正在输入的字段。
+                draftRevision++;
+                draftChanged = true;
+            };
+        }
         Expression.TextChanged += (_, _) =>
         {
             if (!applyingState)
@@ -102,6 +111,44 @@ internal partial class ProgrammerCalculatorView : UserControl
             Expression.SelectAll();
         };
         Unloaded += (_, _) => previewTimer.Stop();
+    }
+
+    private void FitLayout()
+    {
+        var width = LayoutRoot.ActualWidth;
+        var stacked = width < Math.Max(650, 44 * FontSize);
+        DetailsColumn.Width = stacked ? new GridLength(0) : new GridLength(.72, GridUnitType.Star);
+        foreach (var part in new FrameworkElement[] { McuDetails, SectionDivider })
+        {
+            Grid.SetColumn(part, stacked ? 0 : 1);
+            Grid.SetRow(part, stacked ? 1 : 0);
+        }
+        SectionDivider.BorderThickness = stacked ? new Thickness(0, 1, 0, 0) : new Thickness(1, 0, 0, 0);
+        McuDetails.Margin = new Thickness(stacked ? 0 : 14, stacked ? 12 : 0, 0, 0);
+        CalculatorBody.Margin = new Thickness(0, 0, stacked ? 0 : 14, stacked ? 12 : 0);
+        // 极窄窗口在最大字号下仍需完整显示位号和 AND / ROR 等键名。
+        Bits.Columns = (stacked ? width : width * .41 - 14) < FontSize * 14 ? 4 : 8;
+        Keypad.Columns = width < FontSize * 14 ? 4 : 6;
+        Keypad.Rows = 36 / Keypad.Columns;
+    }
+
+    private static void SelectOption(Button button, bool active)
+    {
+        button.SetResourceReference(BackgroundProperty, active ? "SelectionSurface" : "Background");
+        button.SetResourceReference(ForegroundProperty, active ? "Accent" : "Text");
+        button.SetResourceReference(BorderBrushProperty, active ? "Accent" : "Background");
+        AutomationProperties.SetItemStatus(button, active ? "已选择" : "");
+    }
+
+    private void SetStatus(string message, bool error = false)
+    {
+        StatusText.Text = message;
+        StatusText.SetResourceReference(TextBlock.ForegroundProperty, error ? "DiagnosticError" : "Muted");
+        // 位域在窄窗口位于键盘下方，必须在操作按钮旁同步给出错误。
+        var fieldError = error && state.FieldMode;
+        FieldIssue.Text = fieldError ? message : "";
+        FieldIssue.Visibility = fieldError ? Visibility.Visible : Visibility.Collapsed;
+        FieldResult.Visibility = fieldError ? Visibility.Collapsed : Visibility.Visible;
     }
 
     internal void Update(JsonElement value)
@@ -134,20 +181,19 @@ internal partial class ProgrammerCalculatorView : UserControl
             applyingState = false;
             draftChanged = false;
         }
-        StatusText.Text = state.Error is { } error ? error + "（保留上次成功结果）" : state.Pending ? "输入中…" : state.Realtime ? "进制随输入更新 · 移位键立即执行 1 位 · Esc 清空" : "Enter 计算 · Esc 清空";
-        StatusText.SetResourceReference(TextBlock.ForegroundProperty, state.Error is null ? "CalcMuted" : "DiagnosticError");
+        SetStatus(state.Error is { } error ? error + "（保留上次成功结果）" :
+            state.Pending ? "输入中…" : state.Realtime ? "实时换算  ·  移位键每次移动 1 位" : "Enter 计算  ·  Esc 清空", state.Error is not null);
         readings[16].Text = state.Hex;
         readings[10].Text = state.DecimalText;
         readings[8].Text = state.Octal;
         readings[2].Text = string.Join(" ", Enumerable.Range(0, state.Width / 4).Select(i => state.Binary.Substring(i * 4, 4)));
         foreach (var (radix, button) in bases)
         {
-            button.SetResourceReference(BackgroundProperty, radix == state.Radix ? "CalcHover" : "CalcBackground");
-            button.SetResourceReference(ForegroundProperty, radix == state.Radix ? "CalcAccent" : "CalcText");
+            SelectOption(button, radix == state.Radix);
         }
         foreach (var (width, button) in widths)
         {
-            button.SetResourceReference(BackgroundProperty, width == state.Width ? "CalcHover" : "CalcSurface");
+            SelectOption(button, width == state.Width);
         }
         foreach (var (key, button) in digitKeys)
         {
@@ -162,12 +208,14 @@ internal partial class ProgrammerCalculatorView : UserControl
         FieldControls.Visibility = state.FieldMode ? Visibility.Visible : Visibility.Collapsed;
         if (state.Error is null && !state.Preview && acceptInput)
         {
+            applyingState = true;
             FieldStart.Text = state.Start.ToString(CultureInfo.InvariantCulture);
             FieldCount.Text = state.Count.ToString(CultureInfo.InvariantCulture);
             FieldOperand.Text = state.Operand;
+            applyingState = false;
         }
-        CalculatorMode.SetResourceReference(BackgroundProperty, state.FieldMode ? "CalcSurface" : "CalcHover");
-        FieldMode.SetResourceReference(BackgroundProperty, state.FieldMode ? "CalcHover" : "CalcSurface");
+        SelectOption(CalculatorMode, !state.FieldMode);
+        SelectOption(FieldMode, state.FieldMode);
         if (bitViews.Count != state.Width)
         {
             Bits.Children.Clear();
@@ -176,10 +224,11 @@ internal partial class ProgrammerCalculatorView : UserControl
             {
                 var index = bit;
                 var body = new StackPanel();
-                var caption = new TextBlock { Text = bit.ToString(CultureInfo.InvariantCulture), FontSize = 9, HorizontalAlignment = HorizontalAlignment.Center };
-                caption.SetResourceReference(TextBlock.ForegroundProperty, "CalcMuted");
+                var caption = new TextBlock { Text = bit.ToString(CultureInfo.InvariantCulture), HorizontalAlignment = HorizontalAlignment.Center };
+                caption.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+                caption.SetResourceReference(TextBlock.FontSizeProperty, "WorkbenchCaptionSize");
                 body.Children.Add(caption);
-                var bitValue = new TextBlock { FontSize = 16, HorizontalAlignment = HorizontalAlignment.Center };
+                var bitValue = new TextBlock { FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center };
                 body.Children.Add(bitValue);
                 var button = new Button { Content = body, Padding = new Thickness(1, 3, 1, 3), ToolTip = $"翻转 bit {bit}" };
                 AutomationProperties.SetName(button, $"bit {bit}");
@@ -193,7 +242,8 @@ internal partial class ProgrammerCalculatorView : UserControl
             var bit = state.Width - 1 - index;
             bitViews[index].Value.Text = state.Binary[index].ToString();
             bitViews[index].Button.BorderThickness = state.FieldMode && bit >= state.Start && bit < state.Start + state.Count ? new Thickness(0, 0, 0, 2) : new Thickness(0);
-            bitViews[index].Button.SetResourceReference(BorderBrushProperty, "CalcAccent");
+            bitViews[index].Button.SetResourceReference(BorderBrushProperty, "Accent");
+            bitViews[index].Button.SetResourceReference(BackgroundProperty, state.Binary[index] == '1' ? "SelectionSurface" : "Surface");
         }
         FieldResult.Text = $"bit {state.Start}–{state.Start + state.Count - 1}\n掩码 0x{state.FieldMask}\n提取值 {state.FieldValue}";
     }
@@ -288,7 +338,7 @@ internal partial class ProgrammerCalculatorView : UserControl
 
     private async void Calculator_KeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter)
+        if (e.Key == Key.Enter && e.OriginalSource is not Button)
         {
             e.Handled = true;
             await SendAsync("calculate");
@@ -316,21 +366,7 @@ internal partial class ProgrammerCalculatorView : UserControl
         catch (Exception error)
         {
             diagnostic(error.ToString());
-            StatusText.Text = "复制失败：" + error.Message;
-        }
-    }
-    internal void RefreshPalette()
-    {
-        var light = System.Windows.Application.Current.TryFindResource("Background") is SolidColorBrush background &&
-            background.Color.R * 0.299 + background.Color.G * 0.587 + background.Color.B * 0.114 > 150;
-        var palette = light ? new[] { ("CalcBackground", "#F3F3F3"), ("CalcSurface", "#EAEAEA"), ("CalcKey", "#FFFFFF"),
-            ("CalcHover", "#DCE8F5"), ("CalcText", "#202020"), ("CalcMuted", "#606060"), ("CalcBorder", "#C8C8C8"),
-            ("CalcAccent", "#0067C0"), ("CalcOnAccent", "#FFFFFF") } : new[] { ("CalcBackground", "#202020"), ("CalcSurface", "#292929"), ("CalcKey", "#343434"),
-            ("CalcHover", "#454545"), ("CalcText", "#F5F5F5"), ("CalcMuted", "#B6B6B6"), ("CalcBorder", "#454545"),
-            ("CalcAccent", "#99C9FF"), ("CalcOnAccent", "#102840") };
-        foreach (var (key, color) in palette)
-        {
-            Resources[key] = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color));
+            SetStatus("复制失败：" + error.Message, true);
         }
     }
 }

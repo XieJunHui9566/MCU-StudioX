@@ -1,6 +1,7 @@
 namespace StudioX.Desktop;
 
 using System.Diagnostics;
+using System.Windows;
 using System.Windows.Threading;
 using StudioX.Application.Output;
 
@@ -26,13 +27,14 @@ public partial class MainWindow
         };
         Closed += (_, _) => buildOutputTimer.Stop();
     }
-    private void BeginBuildOutput(string phase = "工程检查", string state = "构建中")
+    private void BeginBuildOutput(string phase = "工程检查", string state = "构建中", bool compiling = false)
     {
         BuildLog.CommitProgress();
         buildOutputActive = true;
         buildOutputPhase = "";
         buildOutputMeasurement = null;
         buildOutputState = state;
+        BuildProgressPanel.Visibility = compiling ? Visibility.Visible : Visibility.Collapsed;
         buildOutputFrame = 0;
         buildOutputClock.Restart();
         buildOutputTimer.Start();
@@ -56,8 +58,7 @@ public partial class MainWindow
             buildOutputTimestamp = DateTime.Now;
             buildOutputPhase = phase;
         }
-        buildOutputMeasurement = measurement ?? BuildOutputParser.Measure(text);
-        RenderBuildProgress();
+        UpdateBuildMeasurement(measurement ?? BuildOutputParser.Measure(text));
     }
     private void ReportBuildToolLine(string text)
     {
@@ -72,9 +73,23 @@ public partial class MainWindow
         }
         if (BuildOutputParser.Measure(text) is { } measurement)
         {
-            buildOutputMeasurement = measurement;
-            RenderBuildProgress();
+            UpdateBuildMeasurement(measurement);
         }
+    }
+    private void UpdateBuildMeasurement(OutputMeasurement? measurement)
+    {
+        buildOutputMeasurement = measurement;
+        // 状态栏和日志共享阶段计数。工具没有报告总量时只显示活动，不沿用上一个阶段的比例。
+        if (BuildProgressPanel.Visibility == Visibility.Visible)
+        {
+            BuildProgress.IsIndeterminate = measurement is null;
+            BuildProgress.Value = measurement?.Percent ?? 0;
+            BuildProgressLabel.Text = measurement is not null ? $"{measurement.Percent:0}%"
+                : buildOutputState == "构建中" ? "编译中" : buildOutputState;
+            BuildProgressPanel.ToolTip = measurement is null ? buildOutputPhase : $"{buildOutputPhase} · {measurement.Detail}";
+            Status.Text = buildOutputPhase;
+        }
+        RenderBuildProgress();
     }
     private void RenderBuildProgress(string state = "进度")
     {
@@ -86,6 +101,13 @@ public partial class MainWindow
         buildOutputActive = false;
         buildOutputTimer.Stop();
         buildOutputClock.Stop();
+        if (BuildProgressPanel.Visibility == Visibility.Visible)
+        {
+            BuildProgressPanel.Visibility = Visibility.Collapsed;
+            BuildProgress.IsIndeterminate = false;
+            BuildProgress.Value = 0;
+            Status.Text = message;
+        }
         buildOutputPhase = message;
         buildOutputState = success switch
         {

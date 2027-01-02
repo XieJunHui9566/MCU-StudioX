@@ -27,6 +27,7 @@ public partial class MainWindow
     private readonly List<PluginUiCommand> pluginCommands = [];
     private readonly HashSet<string> pluginStopped = new(StringComparer.Ordinal);
     private readonly Dictionary<KeyBinding, string> pluginBindingOwners = [];
+    private readonly Dictionary<(string Plugin, string Command), string> pluginShortcuts = [];
     private readonly Dictionary<string, (PluginPanelRenderer Renderer, ContentControl Host)> pluginPanels = new(StringComparer.Ordinal);
     private readonly Dictionary<string, PluginPanelDefinition> pluginPendingPanels = new(StringComparer.Ordinal);
     private readonly object pluginEventLock = new();
@@ -39,8 +40,15 @@ public partial class MainWindow
     private PluginWorkspaceSession? FindPluginSession(string id) => pluginApplication?.IsPluginRunning(id) == true
         ? pluginApplication : pluginWorkspace?.IsPluginRunning(id) == true ? pluginWorkspace : null;
 
-    private PluginActiveContribution[] ActivePluginContributions =>
-        [.. pluginApplication?.Contributions ?? [], .. pluginWorkspace?.Contributions ?? []];
+    private PluginActiveContribution[] ActivePluginContributions
+    {
+        get
+        {
+            // 会话清单会保留已退出宿主的贡献，不能把这些入口重新放回工具栏或命令面板。
+            PluginActiveContribution[] contributions = [.. pluginApplication?.Contributions ?? [], .. pluginWorkspace?.Contributions ?? []];
+            return contributions.Where(active => !pluginStopped.Contains(active.Id) && FindPluginSession(active.Id) is not null).ToArray();
+        }
+    }
 
     private bool CanRunPlugin(string id) => CanRunPluginCommand && !pluginStopped.Contains(id) && FindPluginSession(id) is not null;
 
@@ -50,7 +58,47 @@ public partial class MainWindow
             projectDirectory == root && (editorDocuments.Any(document => document.Source.RelativePath == "device.mcuconfig" && document.IsDirty) ||
                 pluginPanels.Values.SelectMany(panel => panel.Renderer.ConfigurationViews).Any(view => view.HasChanges)),
             DispatcherPriority.Normal, token).Task;
-        PluginManager.Attach(services.PluginManager);
+        PluginManager.Attach(services.PluginManager, PluginCatalog, PluginDetails);
+        PluginCatalog.ToolsButton.Click += PluginTools_Click;
+        PluginCatalog.HideButton.Click += HideProjectPanel_Click;
+        PluginManager.ShowDetails = row =>
+        {
+            pluginDetailTitle.Text = "插件 · " + row.DisplayName;
+            pluginDetailTitle.MaxWidth = 260;
+            pluginDetailTitle.TextTrimming = TextTrimming.CharacterEllipsis;
+            pluginDetailTitle.ToolTip = row.IdentityText;
+            ShowDocument(PluginDetailTab);
+        };
+        PluginManager.OpenActivity = id =>
+        {
+            if (pluginActivities.TryGetValue(id, out var activity))
+            {
+                ShowPluginActivity(id, activity.Tab);
+                return;
+            }
+            // 旧式面板没有独立的活动入口，定位到该插件实际挂载的面板或开窗按钮。
+            ShowDocument(ExtensionsTab);
+            Dispatcher.BeginInvoke(() =>
+            {
+                var panel = pluginPanels.FirstOrDefault(p => p.Key.StartsWith(id + "/", StringComparison.Ordinal));
+                FrameworkElement target = panel.Key is null ? PluginManager.PanelsHost
+                    : pluginWindows.TryGetValue(panel.Key, out var surface) ? surface.Launcher : panel.Value.Host;
+                target.BringIntoView(new Rect(0, 0, target.ActualWidth, Math.Min(80, target.ActualHeight)));
+            }, DispatcherPriority.Loaded);
+        };
+        PluginManager.ShowTools = log =>
+        {
+            ShowDocument(ExtensionsTab);
+            if (log)
+            {
+                PluginManager.LogSection.IsExpanded = true;
+                Dispatcher.BeginInvoke(() => PluginManager.DiagnosticLog.BringIntoView(), DispatcherPriority.Loaded);
+            }
+            else
+            {
+                ExtensionsScroll.ScrollToTop();
+            }
+        };
         PluginManager.WorkspaceChangedAsync = ReloadPluginSessionsAsync;
         PluginManager.CancelCommandRequested = () => pluginInvocationCancellation?.Cancel();
         PluginManager.ShowSettingsRequestedAsync = id => ShowPluginSettingsAsync(id);
@@ -77,6 +125,40 @@ public partial class MainWindow
         {
             explorerMenu.Opened += (_, _) => RefreshPluginCommandState();
         }
+    }
+
+    private TextBlock pluginDetailTitle = null!;
+
+    private void PluginTools_Click(object sender, RoutedEventArgs e) => PluginManager.ShowTools?.Invoke(false);
+
+    private void JumpPluginTool_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string section })
+        {
+            return;
+        }
+        switch (section)
+        {
+            case "Commands":
+                PluginManager.FocusCommandFilter();
+                return;
+            case "Log":
+                PluginManager.ShowTools?.Invoke(true);
+                return;
+        }
+        var heading = section switch
+        {
+            "Tools" => ToolsHeading,
+            "Skills" => SkillsHeading,
+            "Decode" => DecodeHeading,
+            _ => null
+        };
+        if (heading is null)
+        {
+            return;
+        }
+        // 明确将节标题定位在视口上沿，否则屏幕底端已露出的标题不会带出下方操作。
+        ExtensionsScroll.ScrollToVerticalOffset(ExtensionsScroll.VerticalOffset + heading.TranslatePoint(new Point(), ExtensionsScroll).Y);
     }
 
     private async Task ReloadPluginWorkspaceAsync(CancellationToken token)
@@ -121,6 +203,7 @@ public partial class MainWindow
                         await OpenSourceAsync(relative, editorToken);
                         if (IsCurrentPluginProject(project, generation))
                         {
+                            ShowMarkdownSourceForNavigation();
                             var targetLine = SourceEditor.Document.GetLineByNumber(Math.Clamp(line, 1, SourceEditor.Document.LineCount));
                             SourceEditor.CaretOffset = targetLine.Offset + Math.Clamp(column - 1, 0, targetLine.Length);
                             SourceEditor.ScrollToLine(targetLine.LineNumber);
@@ -216,31 +299,36 @@ public partial class MainWindow
         foreach (var active in contributions)
         {
             AddPluginActivity(active);
+            var owner = FindPluginSession(active.Id);
             foreach (var definition in active.Contribution.Commands)
             {
                 var command = new PluginUiCommand(
                     () => InvokePluginCommandAsync(active.Id, definition.Id, CapturePluginCommandContext(active.Id)),
-                    () => CanRunPlugin(active.Id));
+                    () => ReferenceEquals(owner, FindPluginSession(active.Id)) && CanRunPlugin(active.Id));
                 pluginCommands.Add(command);
                 var caption = active.Manifest.DisplayName + " · " + definition.Title;
-                var button = new Button { Content = caption, Command = command, Margin = new Thickness(0, 0, 8, 8), ToolTip = definition.Shortcut };
+                var shortcut = RegisterPluginShortcut(definition.Shortcut, caption, command, active.Id);
+                if (shortcut is not null)
+                {
+                    pluginShortcuts[(active.Id, definition.Id)] = shortcut;
+                }
+                var button = new Button { Content = caption, Tag = active.Id, Command = command, ToolTip = shortcut };
                 PluginManager.CommandsHost.Children.Add(button);
                 switch (definition.Placement)
                 {
                     case "toolbar":
                     case "status":
-                        PluginToolbar.Children.Add(new Button { Content = definition.Title, Command = command, ToolTip = caption, Padding = new Thickness(8, 4, 8, 4) });
+                        PluginToolbar.Children.Add(new Button { Content = definition.Title, Command = command, ToolTip = shortcut is null ? caption : caption + "  " + shortcut, Padding = new Thickness(8, 4, 8, 4) });
                         break;
                     case "editorContext":
                     case "editor":
-                        AddContext(sourceContextMenu, caption, command);
+                        AddContext(sourceContextMenu, caption, command, shortcut);
                         break;
                     case "projectContext":
                     case "project":
-                        AddContext(explorerMenu, caption, command);
+                        AddContext(explorerMenu, caption, command, shortcut);
                         break;
                 }
-                RegisterPluginShortcut(definition.Shortcut, caption, command, active.Id);
             }
             foreach (var panel in active.Contribution.Panels)
             {
@@ -255,33 +343,56 @@ public partial class MainWindow
         RefreshPluginCommandState();
     }
 
-    private void AddContext(ContextMenu? menu, string title, PluginUiCommand command)
+    private string? PluginShortcutHint(string pluginId, PluginCommandDefinition command) =>
+        pluginShortcuts.GetValueOrDefault((pluginId, command.Id));
+
+    private void AddContext(ContextMenu? menu, string title, PluginUiCommand command, string? shortcut)
     {
         if (menu is null)
         {
             return;
         }
-        var item = new MenuItem { Header = "插件 · " + title, Command = command };
+        var item = new MenuItem { Header = "插件 · " + title, Command = command, InputGestureText = shortcut ?? "" };
         menu.Items.Add(item);
         pluginContextItems.Add(item);
     }
 
-    private void RegisterPluginShortcut(string? shortcut, string caption, PluginUiCommand command, string? pluginId = null)
+    // 菜单、文档操作及编辑器在 PreviewKeyDown 处理的按键不会出现在 InputBindings 中。
+    private static bool IsReservedPluginShortcut(KeyGesture gesture)
+    {
+        if (gesture.Key is Key.F5 or Key.F7 or Key.F9 or Key.F10 or Key.F11 or Key.F12)
+        {
+            return true;
+        }
+        return gesture.Modifiers switch
+        {
+            ModifierKeys.None => true,
+            ModifierKeys.Alt => gesture.Key is Key.F or Key.E or Key.V or Key.B or Key.D or Key.T or Key.H
+                or Key.OemBackslash or Key.Oem5 or Key.D1 or Key.D4 or Key.Left or Key.Right or Key.F4,
+            ModifierKeys.Shift => gesture.Key == Key.F3,
+            ModifierKeys.Control => gesture.Key is Key.S or Key.O or Key.N or Key.C or Key.V or Key.X or Key.Z or Key.Y or Key.A
+                or Key.W or Key.F or Key.H or Key.Tab or Key.Oem3 or Key.Space or Key.OemQuestion or Key.Divide,
+            ModifierKeys.Control | ModifierKeys.Shift => gesture.Key is Key.S or Key.W or Key.F or Key.H or Key.Tab or Key.Z or Key.X
+                or Key.Space or Key.OemOpenBrackets or Key.OemCloseBrackets or Key.OemMinus or Key.OemPlus,
+            ModifierKeys.Control | ModifierKeys.Alt => gesture.Key == Key.S,
+            _ => false
+        };
+    }
+
+    private string? RegisterPluginShortcut(string? shortcut, string caption, PluginUiCommand command, string? pluginId = null)
     {
         if (string.IsNullOrWhiteSpace(shortcut))
         {
-            return;
+            return null;
         }
         try
         {
             if (new KeyGestureConverter().ConvertFromInvariantString(shortcut) is not KeyGesture gesture ||
-                gesture.Modifiers == ModifierKeys.None ||
-                InputBindings.OfType<KeyBinding>().Any(binding => binding.Key == gesture.Key && binding.Modifiers == gesture.Modifiers) ||
-                gesture.Key is Key.F5 or Key.F7 or Key.F9 or Key.F10 or Key.F11 or Key.F12 ||
-                gesture.Modifiers == ModifierKeys.Control && gesture.Key is Key.S or Key.O or Key.N or Key.C or Key.V or Key.X or Key.Z or Key.Y or Key.A)
+                IsReservedPluginShortcut(gesture) ||
+                InputBindings.OfType<KeyBinding>().Any(binding => binding.Key == gesture.Key && binding.Modifiers == gesture.Modifiers))
             {
                 PluginManager.Log($"未绑定快捷键 {shortcut}：与工作台保留操作冲突（{caption}）。");
-                return;
+                return null;
             }
             var binding = new KeyBinding(command, gesture);
             InputBindings.Add(binding);
@@ -290,10 +401,12 @@ public partial class MainWindow
             {
                 pluginBindingOwners[binding] = pluginId;
             }
+            return shortcut;
         }
         catch (Exception error) when (error is FormatException or ArgumentException or NotSupportedException)
         {
             PluginManager.Log($"快捷键 {shortcut} 无效：{error.Message}");
+            return null;
         }
     }
 
@@ -395,12 +508,6 @@ public partial class MainWindow
                     if (update.Kind is "stopped" or "crashed")
                     {
                         pluginStopped.Add(update.PluginId);
-                        foreach (var binding in pluginBindingOwners.Where(pair => pair.Value == update.PluginId).Select(pair => pair.Key).ToArray())
-                        {
-                            InputBindings.Remove(binding);
-                            pluginBindings.Remove(binding);
-                            pluginBindingOwners.Remove(binding);
-                        }
                         foreach (var key in pluginPanels.Keys.Where(key => key.StartsWith(update.PluginId + "/", StringComparison.Ordinal)).ToArray())
                         {
                             if (pluginPanels[key].Host.Parent is Panel parent)
@@ -410,8 +517,7 @@ public partial class MainWindow
                             pluginPanels.Remove(key);
                         }
                         RemovePluginActivity(update.PluginId);
-                        RefreshPluginContributionActions();
-                        RefreshPluginCommandState();
+                        RebuildPluginCommandUi();
                         if (ReferenceEquals(sender, pluginWorkspace) && pluginBroker is { } broker)
                         {
                             try
@@ -462,11 +568,17 @@ public partial class MainWindow
             var pluginId = key[..key.IndexOf('/')];
             var owner = FindPluginSession(pluginId);
             var ownerGeneration = pluginGeneration;
-            existing = (new PluginPanelRenderer((command, arguments) => ownerGeneration == pluginGeneration && ReferenceEquals(owner, FindPluginSession(pluginId))
+            // 应用级面板随宿主保留，切换工程只使工程级面板失效。重载同 ID 插件仍需拒绝旧界面的操作。
+            bool CurrentSession() => owner is not null && (owner.IsApplicationSession || ownerGeneration == pluginGeneration) &&
+                ReferenceEquals(owner, FindPluginSession(pluginId));
+            static InvalidOperationException StalePanel() => new("插件会话已切换，旧界面操作已取消。");
+            existing = (new PluginPanelRenderer((command, arguments) => CurrentSession()
                 ? InvokePluginCommandAsync(pluginId, command, arguments)
-                : Task.FromException(new InvalidOperationException("插件所属工程会话已切换，旧界面操作已取消。")), PluginManager.Log), new ContentControl());
-            existing.Renderer.OpenProjectAsync = target => OpenPluginProjectAsync(pluginId, target);
-            existing.Renderer.InvokeCalculatorAsync = (command, arguments) => InvokeCalculatorPanelAsync(pluginId, command, arguments);
+                : Task.FromException(StalePanel()), PluginManager.Log), new ContentControl());
+            existing.Renderer.OpenProjectAsync = target => CurrentSession()
+                ? OpenPluginProjectAsync(pluginId, target) : Task.FromException(StalePanel());
+            existing.Renderer.InvokeCalculatorAsync = (command, arguments) => CurrentSession()
+                ? InvokeCalculatorPanelAsync(pluginId, command, arguments) : Task.FromException<JsonElement>(StalePanel());
             existing.Renderer.CreateAppearanceView = value => CreatePluginAppearanceView(pluginId, owner, value);
             pluginPanels.Add(key, existing);
         }
@@ -622,11 +734,12 @@ public partial class MainWindow
         }
         pluginBindings.Clear();
         pluginBindingOwners.Clear();
+        pluginShortcuts.Clear();
         pluginContextItems.Clear();
         pluginCommands.Clear();
         PluginToolbar.Children.Clear();
         PluginManager.CommandsHost.Children.Clear();
-        AddPluginContributions(ActivePluginContributions.Where(active => FindPluginSession(active.Id) is not null).ToArray());
+        AddPluginContributions(ActivePluginContributions);
         RefreshPluginContributionActions();
     }
 

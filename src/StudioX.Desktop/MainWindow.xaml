@@ -23,7 +23,7 @@
   PreviewKeyDown="Window_PreviewKeyDown">
   <shell:WindowChrome.WindowChrome>
     <shell:WindowChrome
-      CaptionHeight="38"
+      CaptionHeight="52"
       ResizeBorderThickness="6"
       GlassFrameThickness="0"
       UseAeroCaptionButtons="False" />
@@ -91,13 +91,9 @@
       <Grid>
         <Grid.RowDefinitions>
           <RowDefinition
-            Height="{local:WorkbenchLength TitleHeight}" />
+            Height="Auto" />
           <RowDefinition
-            Height="Auto"
-            MinHeight="{x:Static app:WorkbenchVisuals.MenuHeight}" />
-          <RowDefinition
-            Height="Auto"
-            MinHeight="{x:Static app:WorkbenchVisuals.ToolbarHeight}" />
+            Height="Auto" />
           <RowDefinition
             Height="Auto" />
           <RowDefinition
@@ -107,807 +103,1014 @@
             Height="Auto"
             MinHeight="{x:Static app:WorkbenchVisuals.StatusHeight}" />
         </Grid.RowDefinitions>
-        <Border
-          Background="{DynamicResource ChromeSurface}"
-          BorderBrush="{DynamicResource Border}"
-          BorderThickness="0,0,0,1">
-          <Grid>
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition
-                Width="46" />
-              <ColumnDefinition />
-              <ColumnDefinition
-                Width="Auto" />
-            </Grid.ColumnDefinitions>
+        <Grid
+          x:Name="TitleBar"
+          Background="{DynamicResource ChromeSurface}">
+          <Grid.RowDefinitions>
+            <RowDefinition
+              Height="Auto"
+              MinHeight="52" />
+            <RowDefinition
+              Height="Auto" />
+          </Grid.RowDefinitions>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition />
+            <ColumnDefinition
+              Width="Auto" />
+            <ColumnDefinition
+              Width="Auto" />
+          </Grid.ColumnDefinitions>
+          <!-- 只有实际交互区参与命中，工程组与构建组之间的空白仍可拖动窗口。 -->
+          <StackPanel
+            x:Name="ProjectCommands"
+            Orientation="Horizontal"
+            HorizontalAlignment="Left"
+            VerticalAlignment="Center">
             <Image
               Source="{StaticResource StudioXMark}"
-              Width="28"
-              Height="28"
+              Width="29"
+              Height="29"
+              Margin="10,0,8,0"
               Stretch="Uniform"
               AutomationProperties.Name="MCU StudioX 标识" />
             <StackPanel
-              Grid.Column="1"
+              x:Name="StudioBrand"
               Orientation="Horizontal"
               VerticalAlignment="Center"
-              ClipToBounds="True">
+              Margin="0,0,4,0">
               <TextBlock
-                Text="MCU StudioX"
-                FontWeight="SemiBold" />
-              <TextBlock
-                Text=" / "
-                Foreground="{DynamicResource Muted}"
-                Margin="10,0" />
-              <TextBlock
-                x:Name="WindowProjectTitle"
-                Text="欢迎"
-                Foreground="{DynamicResource Muted}"
-                MaxWidth="320"
-                TextTrimming="CharacterEllipsis"
-                ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
-              <Border
-                Background="{DynamicResource Panel}"
-                CornerRadius="3"
-                Margin="14,0,0,0"
-                Padding="6,2">
-                <TextBlock
-                  Text="{x:Static local:ProductInfo.ReleaseBadge}"
-                  FontSize="9"
-                  Foreground="{DynamicResource Muted}" />
-              </Border>
-            </StackPanel>
-            <StackPanel
-              Grid.Column="2"
-              Orientation="Horizontal"
-              shell:WindowChrome.IsHitTestVisibleInChrome="True">
-              <Button
-                x:Name="AiToggleButton"
-                Style="{StaticResource ToolButton}"
-                Width="34"
-                Height="30"
-                Margin="0,4,8,4"
-                Click="AiAssistant_Click"
-                ToolTip="打开右侧 AI 助手"
-                AutomationProperties.Name="打开右侧 AI 助手">
-                <local:Icon
-                  Kind="ai"
+                FontSize="{DynamicResource WorkbenchHeadingSize}"
+                FontWeight="SemiBold"
+                VerticalAlignment="Center">
+                <Run
+                  Text="Studio" />
+                <Run
+                  Text="X"
                   Foreground="{DynamicResource Accent}" />
-              </Button>
-              <Button
-                x:Name="GitHubIdentityButton"
-                Style="{StaticResource LabeledToolButton}"
-                Padding="9,0"
-                Margin="0,1,10,1"
-                Click="GitHubWorkspace_Click"
-                ToolTip="未登录 GitHub · 点击打开协作页登录"
-                AutomationProperties.Name="未登录 GitHub">
-                <StackPanel
-                  Orientation="Horizontal">
-                  <Grid
-                    x:Name="GitHubAvatarContainer"
-                    Width="22"
-                    Height="22"
-                    Margin="0,0,7,0"
-                    Visibility="Collapsed">
-                    <Ellipse
-                      Fill="{DynamicResource Accent}" />
-                    <TextBlock
-                      x:Name="GitHubAvatarInitial"
-                      Text="G"
-                      Foreground="{DynamicResource OnAccent}"
-                      FontWeight="SemiBold"
-                      HorizontalAlignment="Center"
-                      VerticalAlignment="Center" />
-                    <Ellipse
-                      x:Name="GitHubAvatarImage"
-                      Visibility="Collapsed">
-                      <Ellipse.Fill>
-                        <ImageBrush
-                          x:Name="GitHubAvatarBrush"
-                          Stretch="UniformToFill" />
-                      </Ellipse.Fill>
-                    </Ellipse>
-                  </Grid>
-                  <TextBlock
-                    x:Name="GitHubIdentityName"
-                    Text="未登录 GitHub"
-                    MaxWidth="210"
-                    TextTrimming="CharacterEllipsis"
-                    VerticalAlignment="Center" />
-                </StackPanel>
-              </Button>
-              <Button
-                Style="{StaticResource ToolButton}"
-                ToolTip="最小化"
-                Click="Minimize_Click"
-                Width="44"
-                Height="36">
-                <local:Icon
-                  Kind="minus" />
-              </Button>
-              <Button
-                Style="{StaticResource ToolButton}"
-                ToolTip="最大化 / 还原"
-                Click="Maximize_Click"
-                Width="44"
-                Height="36">
-                <local:Icon
-                  Kind="maximize" />
-              </Button>
-              <Button
-                Style="{StaticResource ToolButton}"
-                ToolTip="关闭"
-                Click="Close_Click"
-                Width="44"
-                Height="36">
-                <local:Icon
-                  Kind="close" />
-              </Button>
-            </StackPanel>
-          </Grid>
-        </Border>
-        <Border
-          Grid.Row="1"
-          Background="{DynamicResource ChromeSurface}">
-          <Menu
-            x:Name="MainCommandMenu"
-            Margin="5,0">
-            <MenuItem
-              Header="文件(_F)">
-              <MenuItem
-                Header="新建工程…"
-                InputGestureText="Ctrl+N"
-                Click="NewProject_Click" />
-              <MenuItem
-                Header="打开工程…"
-                InputGestureText="Ctrl+O"
-                Click="OpenProject_Click" />
-              <MenuItem
-                Header="导入 CubeMX CMake 工程…"
-                Click="ImportCubeMx_Click" />
-              <MenuItem
-                Header="导入 Arduino sketch 副本…"
-                Click="ImportArduino_Click" />
-              <MenuItem
-                Header="保存"
-                InputGestureText="Ctrl+S"
-                Click="Save_Click" />
-              <MenuItem
-                Header="全部保存"
-                InputGestureText="Ctrl+Shift+S"
-                Click="SaveAll_Click" />
-              <MenuItem
-                x:Name="CloseProjectMenu"
-                Header="关闭工程"
-                InputGestureText="Ctrl+Shift+W"
-                IsEnabled="False"
-                Click="CloseProject_Click" />
-              <MenuItem
-                Header="关闭当前标签"
-                InputGestureText="Ctrl+W"
-                Click="CloseDocument_Click" />
-              <Separator />
-              <MenuItem
-                Header="导入器件包…"
-                Click="ImportPack_Click" />
-              <MenuItem
-                x:Name="CheckPackUpdatesMenu"
-                Header="检查 GitHub 器件包更新…"
-                Click="CheckPackUpdates_Click" />
-              <MenuItem
-                x:Name="SyncPacksMenu"
-                Header="从 GitHub 同步下载器件包…"
-                Click="SyncPacks_Click" />
-              <Separator />
-              <MenuItem
-                Header="退出"
-                Click="Close_Click" />
-            </MenuItem>
-            <MenuItem
-              x:Name="EditorMenu"
-              Header="编辑(_E)">
-              <MenuItem
-                Header="撤销"
-                Command="ApplicationCommands.Undo" />
-              <MenuItem
-                Header="重做"
-                Command="ApplicationCommands.Redo" />
-              <Separator />
-              <MenuItem
-                Header="剪切"
-                Command="ApplicationCommands.Cut" />
-              <MenuItem
-                Header="复制"
-                Command="ApplicationCommands.Copy" />
-              <MenuItem
-                Header="粘贴"
-                Command="ApplicationCommands.Paste" />
-              <Separator />
-              <MenuItem
-                Header="代码提示"
-                InputGestureText="Ctrl+Space"
-                Click="CompleteCode_Click" />
-              <MenuItem
-                Header="参数提示"
-                InputGestureText="Ctrl+Shift+Space"
-                Click="ParameterInfo_Click" />
-              <Separator />
-              <MenuItem
-                Header="代码折叠">
-                <MenuItem
-                  Header="折叠当前块"
-                  InputGestureText="Ctrl+Shift+["
-                  Click="FoldCurrent_Click" />
-                <MenuItem
-                  Header="展开当前块"
-                  InputGestureText="Ctrl+Shift+]"
-                  Click="UnfoldCurrent_Click" />
-                <Separator />
-                <MenuItem
-                  Header="全部折叠"
-                  InputGestureText="Ctrl+Shift+-"
-                  Click="FoldAll_Click" />
-                <MenuItem
-                  Header="全部展开"
-                  InputGestureText="Ctrl+Shift++"
-                  Click="UnfoldAll_Click" />
-              </MenuItem>
-              <Separator />
-              <MenuItem
-                Header="切换行注释"
-                InputGestureText="Ctrl+/"
-                Command="local:SourceCommands.ToggleComment"
-                CommandTarget="{Binding ElementName=SourceEditor}" />
-              <Separator />
-              <MenuItem
-                Header="查找…"
-                InputGestureText="Ctrl+F"
-                Command="local:SourceCommands.Find" />
-              <MenuItem
-                Header="替换…"
-                InputGestureText="Ctrl+H"
-                Command="local:SourceCommands.Replace" />
-              <MenuItem
-                Header="全部替换（当前文件）…"
-                Command="local:SourceCommands.ReplaceAll" />
-              <Separator />
-              <MenuItem
-                Header="在工程中查找…"
-                InputGestureText="Ctrl+Shift+F"
-                Command="local:SourceCommands.WorkspaceFind" />
-              <MenuItem
-                Header="在工程中替换…"
-                InputGestureText="Ctrl+Shift+H"
-                Command="local:SourceCommands.WorkspaceReplace" />
-              <MenuItem
-                Header="重命名 C/C++ 符号…"
-                InputGestureText="F2"
-                Command="local:SourceCommands.RenameSymbol" />
-            </MenuItem>
-            <MenuItem
-              x:Name="WorkspaceViewMenu"
-              Header="视图(_V)">
-              <MenuItem
-                Header="问题列表"
-                Click="ShowProblems_Click" />
-              <MenuItem
-                Header="欢迎页"
-                Click="Welcome_Click" />
-              <MenuItem
-                x:Name="InterfaceSizeMenu"
-                Header="界面字号">
-                <MenuItem
-                  x:Name="InterfaceLarger"
-                  Header="放大"
-                  Click="InterfaceSize_Click" />
-                <MenuItem
-                  x:Name="InterfaceSmaller"
-                  Header="缩小"
-                  Click="InterfaceSize_Click" />
-                <MenuItem
-                  x:Name="InterfaceDefault"
-                  Header="恢复默认字号"
-                  Click="InterfaceSize_Click" />
-              </MenuItem>
-              <MenuItem
-                Header="编辑器字号">
-                <MenuItem
-                  Header="放大"
-                  Click="ZoomIn_Click" />
-                <MenuItem
-                  Header="缩小"
-                  Click="ZoomOut_Click" />
-                <MenuItem
-                  Header="恢复默认字号"
-                  Click="ZoomReset_Click" />
-              </MenuItem>
-              <MenuItem
-                Header="工程窗口"
-                InputGestureText="Alt+1"
-                Click="ToggleProject_Click" />
-              <MenuItem
-                Header="底部工具窗口"
-                InputGestureText="Alt+4"
-                Click="ToggleBottom_Click" />
-              <Separator />
-              <MenuItem
-                Header="外观与背景…"
-                InputGestureText="Ctrl+Alt+S"
-                Click="Appearance_Click" />
-            </MenuItem>
-            <MenuItem
-              Header="构建(_B)">
-              <MenuItem
-                x:Name="BuildMenu"
-                IsEnabled="False"
-                Header="编译工程"
-                InputGestureText="F7"
-                Click="Build_Click" />
-              <MenuItem
-                x:Name="BuildAssemblyMenu"
-                Header="查看编译汇编（51 / 251）"
-                IsEnabled="False"
-                IsCheckable="True"
-                Click="BuildAssembly_Click" />
-              <MenuItem
-                Header="停止构建"
-                Click="Cancel_Click" />
-              <Separator />
-              <MenuItem
-                x:Name="DownloadMenu"
-                ToolTipService.ShowOnDisabled="True"
-                Header="下载固件"
-                IsEnabled="False"
-                Click="Download_Click" />
-              <MenuItem
-                x:Name="DownloadSettingsMenu"
-                ToolTipService.ShowOnDisabled="True"
-                Header="下载设置…"
-                IsEnabled="False"
-                Click="DownloadSettings_Click" />
-              <MenuItem
-                x:Name="BuildLogicButton"
-                Header="编译 AG32 固件与逻辑"
-                Visibility="Collapsed"
-                Click="BuildLogic_Click" />
-              <MenuItem
-                x:Name="DownloadLogicButton"
-                Header="下载 AG32 固件与逻辑"
-                Visibility="Collapsed"
-                Click="DownloadLogic_Click" />
-            </MenuItem>
-            <MenuItem
-              x:Name="DebugTopMenu"
-              Header="调试(_D)">
-              <MenuItem
-                x:Name="DebugStartMenu"
-                Header="启动 / 结束调试"
-                InputGestureText="Ctrl+F5"
-                Click="DebugStart_Click" />
-              <Separator />
-              <MenuItem
-                x:Name="DebugContinueMenu"
-                Header="运行"
-                InputGestureText="F5"
-                Click="DebugContinue_Click"
-                IsEnabled="False" />
-              <MenuItem
-                x:Name="DebugPauseMenu"
-                Header="暂停"
-                Click="DebugPause_Click"
-                IsEnabled="False" />
-              <MenuItem
-                x:Name="DebugIntoMenu"
-                Header="单步进入"
-                InputGestureText="F11"
-                Click="DebugInto_Click"
-                IsEnabled="False" />
-              <MenuItem
-                x:Name="DebugOverMenu"
-                Header="逐过程"
-                InputGestureText="F10"
-                Click="DebugOver_Click"
-                IsEnabled="False" />
-              <MenuItem
-                x:Name="DebugOutMenu"
-                Header="跳出函数"
-                InputGestureText="Ctrl+F11"
-                Click="DebugOut_Click"
-                IsEnabled="False" />
-              <Separator />
-              <MenuItem
-                x:Name="DebugSourceBreakpointMenu"
-                Header="设置 / 删除断点"
-                InputGestureText="F9"
-                Click="DebugBreakpoint_Click" />
-              <MenuItem
-                x:Name="DebugSourceEnableMenu"
-                Header="启用 / 禁用当前断点"
-                InputGestureText="Ctrl+F9"
-                Click="DebugEnableBreakpoint_Click" />
-              <MenuItem
-                x:Name="DebugSourceSettingsMenu"
-                Header="条件 / 日志 / 临时断点…"
-                InputGestureText="Shift+F9"
-                Click="DebugBreakpointSettings_Click" />
-              <MenuItem
-                x:Name="DebugRunToMenu"
-                Header="运行到光标"
-                InputGestureText="Ctrl+F10"
-                Click="DebugRunToCursor_Click"
-                IsEnabled="False" />
-              <MenuItem
-                x:Name="ShowDebugMenu"
-                Header="调试窗口"
-                Click="ShowDebug_Click"
-                IsEnabled="False" />
-              <MenuItem
-                x:Name="ShowFreeRtosMenu"
-                Header="FreeRTOS 状态"
-                Click="ShowFreeRtos_Click"
-                IsEnabled="False" />
-              <MenuItem
-                x:Name="DebugPlotMenu"
-                Header="OpenOCD 变量绘图"
-                Click="OpenOcdPlot_Click" />
-              <MenuItem
-                x:Name="DebugPeripheralMenu"
-                Header="外设寄存器（SVD）…"
-                Click="ShowPeripherals_Click" />
-            </MenuItem>
-            <MenuItem
-              x:Name="ToolsRootMenu"
-              Header="工具(_T)">
-              <MenuItem
-                Header="工程终端"
-                InputGestureText="Ctrl+`"
-                Click="ProjectTerminal_Click" />
-              <MenuItem
-                Header="AI 接口设置…"
-                Click="AiSettingsMenu_Click" />
-              <Separator />
-              <MenuItem
-                x:Name="ProjectToolsMenu"
-                Header="工程与构建">
-                <MenuItem
-                  Header="器件与模板"
-                  Click="DevicesAndTemplates_Click" />
-                <MenuItem
-                  Header="Arduino 工程与库管理…"
-                  Click="ArduinoManager_Click" />
-              </MenuItem>
-              <MenuItem
-                x:Name="DevelopmentComponentsMenu"
-                Header="开发环境组件" />
-              <MenuItem
-                Header="串口与波形">
-                <MenuItem
-                  Header="串口终端"
-                  Click="Serial_Click" />
-                <MenuItem
-                  Header="串口绘图"
-                  Click="SerialPlot_Click" />
-                <MenuItem
-                  Header="波形演示"
-                  Click="Lab_Click" />
-              </MenuItem>
-              <MenuItem
-                Header="Git 与协作">
-                <MenuItem
-                  Header="Git 图谱"
-                  Click="GitGraph_Click" />
-                <MenuItem
-                  Header="GitHub 协作"
-                  Click="GitHubWorkspace_Click" />
-              </MenuItem>
-              <MenuItem
-                x:Name="ExtensionsMenu"
-                Header="插件与扩展">
-                <MenuItem
-                  Header="插件管理"
-                  Click="Extensions_Click" />
-              </MenuItem>
-            </MenuItem>
-            <MenuItem
-              x:Name="HelpRootMenu"
-              Header="帮助(_H)">
-              <MenuItem
-                Header="第一个工程完整引导"
-                Click="FirstProject_Click" />
-              <MenuItem
-                Header="快速开始"
-                Click="QuickStart_Click" />
-              <MenuItem
-                x:Name="Ag32IpHelpMenu"
-                Header="AG32 软 IP 图文指南"
-                Click="Ag32IpHelp_Click" />
-              <MenuItem
-                x:Name="PluginApiHelpMenu"
-                Header="插件 API 文档"
-                Click="PluginApiHelp_Click" />
-              <MenuItem
-                Header="语言分析日志…"
-                Click="AnalysisLog_Click" />
-              <MenuItem
-                Header="关于 MCU StudioX"
-                Click="About_Click" />
-            </MenuItem>
-          </Menu>
-        </Border>
-        <Border
-          x:Name="MainToolbar"
-          Grid.Row="2"
-          Background="{DynamicResource ChromeSurface}"
-          BorderBrush="{DynamicResource Border}"
-          BorderThickness="0,0,0,1">
-          <DockPanel
-            Margin="8,3">
-            <StackPanel
-              DockPanel.Dock="Right"
-              Orientation="Horizontal">
-              <Button
-                Style="{StaticResource LabeledToolButton}"
-                MinWidth="34"
-                ToolTip="外观与背景 (Ctrl+Alt+S)"
-                Click="Appearance_Click"
-                AutomationProperties.Name="外观与背景">
-                <StackPanel
-                  Orientation="Horizontal">
-                  <local:Icon
-                    Kind="settings" />
-                  <TextBlock
-                    x:Name="AppearanceCaption"
-                    Margin="6,0,0,0"
-                    Text="外观"
-                    VerticalAlignment="Center" />
-                </StackPanel>
-              </Button>
-            </StackPanel>
-            <WrapPanel
-              VerticalAlignment="Center">
-              <Button
-                Style="{StaticResource LabeledToolButton}"
-                MinWidth="34"
-                ToolTip="新建工程 (Ctrl+N)"
-                Click="NewProject_Click"
-                AutomationProperties.Name="新建工程">
-                <StackPanel
-                  Orientation="Horizontal">
-                  <local:Icon
-                    Kind="plus" />
-                  <TextBlock
-                    x:Name="NewCaption"
-                    Margin="6,0,0,0"
-                    Text="新建"
-                    VerticalAlignment="Center" />
-                </StackPanel>
-              </Button>
-              <Button
-                Style="{StaticResource LabeledToolButton}"
-                MinWidth="34"
-                ToolTip="打开工程 (Ctrl+O)"
-                Click="OpenProject_Click"
-                AutomationProperties.Name="打开工程">
-                <StackPanel
-                  Orientation="Horizontal">
-                  <local:Icon
-                    Kind="folder" />
-                  <TextBlock
-                    x:Name="OpenCaption"
-                    Margin="6,0,0,0"
-                    Text="打开"
-                    VerticalAlignment="Center" />
-                </StackPanel>
-              </Button>
-              <Button
-                Style="{StaticResource LabeledToolButton}"
-                MinWidth="34"
-                ToolTip="保存 (Ctrl+S)"
-                Click="Save_Click"
-                AutomationProperties.Name="保存">
-                <StackPanel
-                  Orientation="Horizontal">
-                  <local:Icon
-                    Kind="save" />
-                  <TextBlock
-                    x:Name="SaveCaption"
-                    Margin="6,0,0,0"
-                    Text="保存"
-                    VerticalAlignment="Center" />
-                </StackPanel>
-              </Button>
-              <Button
-                x:Name="OpenCubeMxButton"
-                Style="{StaticResource LabeledToolButton}"
-                MinWidth="34"
-                Visibility="Collapsed"
-                IsEnabled="False"
-                Click="OpenCubeMx_Click"
-                ToolTipService.ShowOnDisabled="True"
-                AutomationProperties.Name="用 STM32CubeMX 打开当前工程配置">
-                <StackPanel
-                  Orientation="Horizontal">
-                  <local:Icon
-                    Kind="pin-map" />
-                  <TextBlock
-                    x:Name="CubeMxCaption"
-                    Margin="6,0,0,0"
-                    Text="CubeMX"
-                    VerticalAlignment="Center" />
-                </StackPanel>
-              </Button>
+              </TextBlock>
               <Border
                 Width="1"
+                Height="20"
                 Background="{DynamicResource Border}"
-                Margin="10,5" />
-              <Border
-                x:Name="BuildTargetBadge"
-                Background="{DynamicResource Background}"
-                CornerRadius="4"
-                Padding="12,5"
-                MinWidth="135"
-                MaxWidth="200"
-                Margin="0,0,8,0"
-                ToolTip="{Binding Text, ElementName=BuildConfiguration}">
-                <TextBlock
-                  x:Name="BuildConfiguration"
-                  Text="无构建目标"
-                  TextTrimming="CharacterEllipsis"
-                  Foreground="{DynamicResource Muted}" />
-              </Border>
-              <Button
-                x:Name="BuildButton"
-                IsEnabled="False"
-                Style="{StaticResource LabeledToolButton}"
-                ToolTip="编译固件 (F7)"
-                Click="Build_Click"
-                AutomationProperties.Name="编译">
-                <StackPanel
-                  Orientation="Horizontal">
-                  <local:Icon
-                    Kind="build"
-                    Foreground="{DynamicResource RunColor}"
-                    Margin="0,0,6,0" />
-                  <TextBlock
-                    Text="编译"
-                    VerticalAlignment="Center" />
-                </StackPanel>
-              </Button>
+                Margin="14,0,6,0" />
+            </StackPanel>
+            <Button
+              x:Name="MainCommandMenu"
+              Style="{StaticResource ToolButton}"
+              Width="36"
+              Height="36"
+              shell:WindowChrome.IsHitTestVisibleInChrome="True"
+              Focusable="False"
+              Click="MainMenu_Click"
+              ToolTip="主菜单 (Alt+\)"
+              AutomationProperties.Name="主菜单">
+              <local:Icon
+                Kind="hamburger"
+                Width="22"
+                Height="22"
+                Foreground="{DynamicResource Text}" />
+              <Button.ContextMenu>
+                <ContextMenu
+                  x:Name="MainMenuItems"
+                  Placement="Bottom"
+                  VerticalOffset="4">
+                  <MenuItem
+                    Header="文件(_F)">
+                    <MenuItem
+                      Header="新建工程…"
+                      InputGestureText="Ctrl+N"
+                      Click="NewProject_Click" />
+                    <MenuItem
+                      Header="打开工程…"
+                      InputGestureText="Ctrl+O"
+                      Click="OpenProject_Click" />
+                    <MenuItem
+                      Header="导入 Arduino sketch 副本…"
+                      Click="ImportArduino_Click" />
+                    <MenuItem
+                      Header="保存"
+                      InputGestureText="Ctrl+S"
+                      Click="Save_Click" />
+                    <MenuItem
+                      Header="全部保存"
+                      InputGestureText="Ctrl+Shift+S"
+                      Click="SaveAll_Click" />
+                    <MenuItem
+                      x:Name="CloseProjectMenu"
+                      Header="关闭工程"
+                      InputGestureText="Ctrl+Shift+W"
+                      IsEnabled="False"
+                      Click="CloseProject_Click" />
+                    <MenuItem
+                      Header="关闭当前标签"
+                      InputGestureText="Ctrl+W"
+                      Click="CloseDocument_Click" />
+                    <Separator />
+                    <MenuItem
+                      Header="导入器件包…"
+                      Click="ImportPack_Click" />
+                    <MenuItem
+                      x:Name="CheckPackUpdatesMenu"
+                      Header="检查 GitHub 器件包更新…"
+                      Click="CheckPackUpdates_Click" />
+                    <MenuItem
+                      x:Name="SyncPacksMenu"
+                      Header="从 GitHub 同步下载器件包…"
+                      Click="SyncPacks_Click" />
+                    <Separator />
+                    <MenuItem
+                      Header="退出"
+                      Click="Close_Click" />
+                  </MenuItem>
+                  <MenuItem
+                    x:Name="EditorMenu"
+                    Header="编辑(_E)">
+                    <MenuItem
+                      Header="撤销"
+                      Command="ApplicationCommands.Undo" />
+                    <MenuItem
+                      Header="重做"
+                      Command="ApplicationCommands.Redo" />
+                    <Separator />
+                    <MenuItem
+                      Header="剪切"
+                      Command="ApplicationCommands.Cut" />
+                    <MenuItem
+                      Header="复制"
+                      Command="ApplicationCommands.Copy" />
+                    <MenuItem
+                      Header="粘贴"
+                      Command="ApplicationCommands.Paste" />
+                    <Separator />
+                    <MenuItem
+                      Header="代码提示"
+                      InputGestureText="Ctrl+Space"
+                      Click="CompleteCode_Click" />
+                    <MenuItem
+                      Header="参数提示"
+                      InputGestureText="Ctrl+Shift+Space"
+                      Click="ParameterInfo_Click" />
+                    <Separator />
+                    <MenuItem
+                      Header="代码折叠">
+                      <MenuItem
+                        Header="折叠当前块"
+                        InputGestureText="Ctrl+Shift+["
+                        Click="FoldCurrent_Click" />
+                      <MenuItem
+                        Header="展开当前块"
+                        InputGestureText="Ctrl+Shift+]"
+                        Click="UnfoldCurrent_Click" />
+                      <Separator />
+                      <MenuItem
+                        Header="全部折叠"
+                        InputGestureText="Ctrl+Shift+-"
+                        Click="FoldAll_Click" />
+                      <MenuItem
+                        Header="全部展开"
+                        InputGestureText="Ctrl+Shift++"
+                        Click="UnfoldAll_Click" />
+                    </MenuItem>
+                    <Separator />
+                    <MenuItem
+                      Header="切换行注释"
+                      InputGestureText="Ctrl+/"
+                      Command="local:SourceCommands.ToggleComment"
+                      CommandTarget="{Binding ElementName=SourceEditor}" />
+                    <Separator />
+                    <MenuItem
+                      Header="查找…"
+                      InputGestureText="Ctrl+F"
+                      Command="local:SourceCommands.Find" />
+                    <MenuItem
+                      Header="替换…"
+                      InputGestureText="Ctrl+H"
+                      Command="local:SourceCommands.Replace" />
+                    <MenuItem
+                      Header="全部替换（当前文件）…"
+                      Command="local:SourceCommands.ReplaceAll" />
+                    <Separator />
+                    <MenuItem
+                      Header="在工程中查找…"
+                      InputGestureText="Ctrl+Shift+F"
+                      Command="local:SourceCommands.WorkspaceFind" />
+                    <MenuItem
+                      Header="在工程中替换…"
+                      InputGestureText="Ctrl+Shift+H"
+                      Command="local:SourceCommands.WorkspaceReplace" />
+                    <MenuItem
+                      Header="重命名 C/C++ 符号…"
+                      InputGestureText="F2"
+                      Command="local:SourceCommands.RenameSymbol" />
+                  </MenuItem>
+                  <MenuItem
+                    x:Name="WorkspaceViewMenu"
+                    Header="视图(_V)">
+                    <MenuItem
+                      Header="问题列表"
+                      Click="ShowProblems_Click" />
+                    <MenuItem
+                      Header="欢迎页"
+                      Click="Welcome_Click" />
+                    <MenuItem
+                      x:Name="InterfaceSizeMenu"
+                      Header="界面字号">
+                      <MenuItem
+                        x:Name="InterfaceLarger"
+                        Header="放大"
+                        Click="InterfaceSize_Click" />
+                      <MenuItem
+                        x:Name="InterfaceSmaller"
+                        Header="缩小"
+                        Click="InterfaceSize_Click" />
+                      <MenuItem
+                        x:Name="InterfaceDefault"
+                        Header="恢复默认字号"
+                        Click="InterfaceSize_Click" />
+                    </MenuItem>
+                    <MenuItem
+                      Header="编辑器字号">
+                      <MenuItem
+                        Header="放大"
+                        Click="ZoomIn_Click" />
+                      <MenuItem
+                        Header="缩小"
+                        Click="ZoomOut_Click" />
+                      <MenuItem
+                        Header="恢复默认字号"
+                        Click="ZoomReset_Click" />
+                    </MenuItem>
+                    <MenuItem
+                      Header="工程窗口"
+                      InputGestureText="Alt+1"
+                      Click="ToggleProject_Click" />
+                    <MenuItem
+                      Header="底部工具窗口"
+                      InputGestureText="Alt+4"
+                      Click="ToggleBottom_Click" />
+                    <Separator />
+                    <MenuItem
+                      Header="外观与背景…"
+                      InputGestureText="Ctrl+Alt+S"
+                      Click="Appearance_Click" />
+                  </MenuItem>
+                  <MenuItem
+                    Header="构建(_B)">
+                    <MenuItem
+                      x:Name="BuildMenu"
+                      IsEnabled="False"
+                      Header="编译工程"
+                      InputGestureText="F7"
+                      Click="Build_Click" />
+                    <MenuItem
+                      x:Name="VerilogSynthesisMenu"
+                      Header="综合 Verilog（语法检查）"
+                      Visibility="Collapsed"
+                      IsEnabled="False"
+                      Click="VerilogSynthesis_Click" />
+                    <MenuItem
+                      x:Name="BuildAssemblyMenu"
+                      Header="查看编译汇编（51 / 251）"
+                      IsEnabled="False"
+                      IsCheckable="True"
+                      Click="BuildAssembly_Click" />
+                    <MenuItem
+                      Header="停止构建"
+                      Click="Cancel_Click" />
+                    <Separator />
+                    <MenuItem
+                      x:Name="DownloadMenu"
+                      ToolTipService.ShowOnDisabled="True"
+                      Header="下载固件"
+                      IsEnabled="False"
+                      Click="Download_Click" />
+                    <MenuItem
+                      x:Name="DownloadSettingsMenu"
+                      ToolTipService.ShowOnDisabled="True"
+                      Header="下载设置…"
+                      IsEnabled="False"
+                      Click="DownloadSettings_Click" />
+                    <MenuItem
+                      x:Name="BuildLogicButton"
+                      Header="编译 AG32 固件与逻辑"
+                      Visibility="Collapsed"
+                      Click="BuildLogic_Click" />
+                    <MenuItem
+                      x:Name="DownloadLogicButton"
+                      Header="下载 AG32 固件与逻辑"
+                      Visibility="Collapsed"
+                      Click="DownloadLogic_Click" />
+                  </MenuItem>
+                  <MenuItem
+                    x:Name="DebugTopMenu"
+                    Header="调试(_D)">
+                    <MenuItem
+                      x:Name="DebugStartMenu"
+                      Header="启动 / 结束调试"
+                      InputGestureText="Ctrl+F5"
+                      Click="DebugStart_Click" />
+                    <Separator />
+                    <MenuItem
+                      x:Name="DebugContinueMenu"
+                      Header="运行"
+                      InputGestureText="F5"
+                      Click="DebugContinue_Click"
+                      IsEnabled="False" />
+                    <MenuItem
+                      x:Name="DebugPauseMenu"
+                      Header="暂停"
+                      Click="DebugPause_Click"
+                      IsEnabled="False" />
+                    <MenuItem
+                      x:Name="DebugIntoMenu"
+                      Header="单步进入"
+                      InputGestureText="F11"
+                      Click="DebugInto_Click"
+                      IsEnabled="False" />
+                    <MenuItem
+                      x:Name="DebugOverMenu"
+                      Header="逐过程"
+                      InputGestureText="F10"
+                      Click="DebugOver_Click"
+                      IsEnabled="False" />
+                    <MenuItem
+                      x:Name="DebugOutMenu"
+                      Header="跳出函数"
+                      InputGestureText="Ctrl+F11"
+                      Click="DebugOut_Click"
+                      IsEnabled="False" />
+                    <Separator />
+                    <MenuItem
+                      x:Name="DebugSourceBreakpointMenu"
+                      Header="设置 / 删除断点"
+                      InputGestureText="F9"
+                      Click="DebugBreakpoint_Click" />
+                    <MenuItem
+                      x:Name="DebugSourceEnableMenu"
+                      Header="启用 / 禁用当前断点"
+                      InputGestureText="Ctrl+F9"
+                      Click="DebugEnableBreakpoint_Click" />
+                    <MenuItem
+                      x:Name="DebugSourceSettingsMenu"
+                      Header="条件 / 日志 / 临时断点…"
+                      InputGestureText="Shift+F9"
+                      Click="DebugBreakpointSettings_Click" />
+                    <MenuItem
+                      x:Name="DebugRunToMenu"
+                      Header="运行到光标"
+                      InputGestureText="Ctrl+F10"
+                      Click="DebugRunToCursor_Click"
+                      IsEnabled="False" />
+                    <MenuItem
+                      x:Name="ShowDebugMenu"
+                      Header="调试窗口"
+                      Click="ShowDebug_Click"
+                      IsEnabled="False" />
+                    <MenuItem
+                      x:Name="ShowFreeRtosMenu"
+                      Header="FreeRTOS 状态"
+                      Click="ShowFreeRtos_Click"
+                      IsEnabled="False" />
+                    <MenuItem
+                      x:Name="DebugPlotMenu"
+                      Header="OpenOCD 绘图"
+                      Click="OpenOcdPlot_Click" />
+                    <MenuItem
+                      x:Name="DebugPeripheralMenu"
+                      Header="外设寄存器（SVD）…"
+                      Click="ShowPeripherals_Click" />
+                  </MenuItem>
+                  <MenuItem
+                    x:Name="ToolsRootMenu"
+                    Header="工具(_T)">
+                    <MenuItem
+                      Header="工程终端"
+                      InputGestureText="Ctrl+`"
+                      Click="ProjectTerminal_Click" />
+                    <MenuItem
+                      Header="AI 接口设置…"
+                      Click="AiSettingsMenu_Click" />
+                    <Separator />
+                    <MenuItem
+                      x:Name="ProjectToolsMenu"
+                      Header="工程与构建">
+                      <MenuItem
+                        Header="器件与模板"
+                        Click="DevicesAndTemplates_Click" />
+                      <MenuItem
+                        Header="Arduino 工程与库管理…"
+                        Click="ArduinoManager_Click" />
+                    </MenuItem>
+                    <MenuItem
+                      x:Name="DevelopmentComponentsMenu"
+                      Header="开发环境组件" />
+                    <MenuItem
+                      Header="串口与波形">
+                      <MenuItem
+                        Header="串口终端"
+                        Click="Serial_Click" />
+                      <MenuItem
+                        Header="串口绘图"
+                        Click="SerialPlot_Click" />
+                      <MenuItem
+                        Header="波形演示"
+                        Click="Lab_Click" />
+                    </MenuItem>
+                    <MenuItem
+                      Header="Git 与协作">
+                      <MenuItem
+                        Header="Git 图谱"
+                        Click="GitGraph_Click" />
+                      <MenuItem
+                        x:Name="GitSnapshotsMenu"
+                        Header="快照与恢复"
+                        IsEnabled="False"
+                        ToolTip="从 Git 图谱核对图形配置软件再生成前的恢复点"
+                        Click="GitSnapshots_Click" />
+                      <MenuItem
+                        Header="GitHub 协作"
+                        Click="GitHubWorkspace_Click" />
+                      <Separator />
+                      <MenuItem
+                        x:Name="AutoGitMenu"
+                        IsCheckable="True"
+                        IsChecked="True"
+                        Header="打开或新建工程时自动初始化 Git"
+                        ToolTip="已有仓库和父仓库保持不变。只在本机初始化，不自动提交或推送。"
+                        Click="AutoGit_Click" />
+                    </MenuItem>
+                    <MenuItem
+                      x:Name="ExtensionsMenu"
+                      Header="插件与扩展">
+                      <MenuItem
+                        Header="插件管理"
+                        InputGestureText="Ctrl+Shift+X"
+                        Click="Extensions_Click" />
+                      <MenuItem
+                        Header="插件工具"
+                        Click="PluginTools_Click" />
+                    </MenuItem>
+                  </MenuItem>
+                  <MenuItem
+                    x:Name="HelpRootMenu"
+                    Header="帮助(_H)">
+                    <MenuItem
+                      Header="第一个工程完整引导"
+                      Click="FirstProject_Click" />
+                    <MenuItem
+                      Header="快速开始"
+                      Click="QuickStart_Click" />
+                    <MenuItem
+                      x:Name="Ag32IpHelpMenu"
+                      Header="AG32 软 IP 图文指南"
+                      Click="Ag32IpHelp_Click" />
+                    <MenuItem
+                      x:Name="PluginApiHelpMenu"
+                      Header="插件 API 文档"
+                      Click="PluginApiHelp_Click" />
+                    <MenuItem
+                      Header="语言分析日志…"
+                      Click="AnalysisLog_Click" />
+                    <MenuItem
+                      Header="关于 MCU StudioX"
+                      Click="About_Click" />
+                  </MenuItem>
+                </ContextMenu>
+              </Button.ContextMenu>
+            </Button>
+            <Button
+              x:Name="ProjectSwitcher"
+              Style="{StaticResource LabeledToolButton}"
+              Padding="7,5"
+              Margin="4,0,2,0"
+              Click="ProjectSwitcher_Click"
+              shell:WindowChrome.IsHitTestVisibleInChrome="True"
+              AutomationProperties.Name="切换工程"
+              ToolTip="新建、打开或切换最近工程">
               <StackPanel
-                Orientation="Horizontal"
+                Orientation="Horizontal">
+                <local:Icon
+                  Kind="project"
+                  Width="19"
+                  Height="19"
+                  Foreground="{DynamicResource Muted}" />
+                <TextBlock
+                  x:Name="WindowProjectTitle"
+                  Text="欢迎"
+                  MaxWidth="182"
+                  FontWeight="SemiBold"
+                  Margin="9,0,9,0"
+                  TextTrimming="CharacterEllipsis"
+                  VerticalAlignment="Center"
+                  ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                <local:Icon
+                  Kind="chevron"
+                  Width="14"
+                  Height="14"
+                  RenderTransformOrigin=".5,.5">
+                  <local:Icon.RenderTransform>
+                    <RotateTransform
+                      Angle="90" />
+                  </local:Icon.RenderTransform>
+                </local:Icon>
+              </StackPanel>
+            </Button>
+            <Button
+              x:Name="GitSwitcher"
+              Style="{StaticResource LabeledToolButton}"
+              MinWidth="34"
+              Padding="7,5"
+              Click="GitSwitcher_Click"
+              shell:WindowChrome.IsHitTestVisibleInChrome="True"
+              ToolTip="Git 图谱、快照与协作"
+              AutomationProperties.Name="Git 与协作">
+              <StackPanel
+                Orientation="Horizontal">
+                <local:Icon
+                  Kind="branch"
+                  Width="20"
+                  Height="20" />
+                <TextBlock
+                  x:Name="HeaderBranch"
+                  Text="Git"
+                  Margin="7,0"
+                  VerticalAlignment="Center"
+                  MaxWidth="126"
+                  TextTrimming="CharacterEllipsis"
+                  ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                <local:Icon
+                  Kind="chevron"
+                  Width="14"
+                  Height="14"
+                  RenderTransformOrigin=".5,.5">
+                  <local:Icon.RenderTransform>
+                    <RotateTransform
+                      Angle="90" />
+                  </local:Icon.RenderTransform>
+                </local:Icon>
+              </StackPanel>
+            </Button>
+          </StackPanel>
+          <StackPanel
+            x:Name="MainToolbar"
+            Grid.Column="1"
+            Orientation="Horizontal"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            shell:WindowChrome.IsHitTestVisibleInChrome="True">
+            <Button
+              x:Name="OpenConfigurationButton"
+              Style="{StaticResource LabeledToolButton}"
+              MinWidth="34"
+              Padding="6,4"
+              Visibility="Collapsed"
+              IsEnabled="False"
+              Click="OpenConfiguration_Click"
+              ToolTipService.ShowOnDisabled="True">
+              <StackPanel
+                Orientation="Horizontal">
+                <local:Icon
+                  Kind="pin-map"
+                  Width="20"
+                  Height="20" />
+                <TextBlock
+                  x:Name="ConfigurationCaption"
+                  Margin="6,0,0,0"
+                  VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+            <Button
+              x:Name="BuildTargetBadge"
+              Style="{StaticResource RunGroupButton}"
+              MaxWidth="218"
+              Padding="8,2"
+              Margin="0,0,5,0"
+              AutomationProperties.Name="器件与构建目标"
+              Click="TargetSwitcher_Click">
+              <Button.ToolTip>
+                <StackPanel>
+                  <TextBlock
+                    Text="{Binding Text, ElementName=DeviceLabel}" />
+                  <TextBlock
+                    Text="{Binding Text, ElementName=BuildConfiguration}" />
+                </StackPanel>
+              </Button.ToolTip>
+              <DockPanel
                 VerticalAlignment="Center">
-                <Border
-                  x:Name="ProbeCaptionSlot"
+                <local:Icon
+                  Kind="mcu-target"
+                  Width="23"
+                  Height="23"
+                  Margin="0,0,8,0"
+                  Foreground="{DynamicResource Accent}" />
+                <local:Icon
+                  DockPanel.Dock="Right"
+                  Kind="chevron"
+                  Width="14"
+                  Height="14"
+                  Margin="8,0,0,0"
+                  RenderTransformOrigin=".5,.5">
+                  <local:Icon.RenderTransform>
+                    <RotateTransform
+                      Angle="90" />
+                  </local:Icon.RenderTransform>
+                </local:Icon>
+                <StackPanel
                   VerticalAlignment="Center">
                   <TextBlock
-                    x:Name="DownloadProbeLabel"
-                    Text="烧录器"
-                    VerticalAlignment="Center"
+                    x:Name="HeaderDevice"
+                    FontWeight="SemiBold"
+                    Visibility="Collapsed"
+                    TextTrimming="CharacterEllipsis" />
+                  <TextBlock
+                    x:Name="BuildConfiguration"
+                    Text="无构建目标"
+                    FontSize="{DynamicResource WorkbenchDetailSize}"
                     Foreground="{DynamicResource Muted}"
-                    Margin="10,0,7,0" />
-                </Border>
-                <ComboBox
-                  x:Name="DownloadProbePicker"
-                  MinWidth="210"
-                  MaxWidth="340"
-                  MinHeight="28"
-                  Padding="8,3"
-                  VerticalAlignment="Center"
-                  IsEnabled="False"
-                  TextSearch.TextPath="DisplayName"
-                  SelectedValuePath="Id"
-                  SelectionChanged="DownloadProbe_Changed"
-                  AutomationProperties.Name="烧录器选择">
-                  <ComboBox.ItemTemplate>
-                    <DataTemplate>
-                      <TextBlock
-                        Text="{Binding DisplayName}"
-                        TextTrimming="CharacterEllipsis"
-                        ToolTip="{Binding DisplayName}" />
-                    </DataTemplate>
-                  </ComboBox.ItemTemplate>
-                </ComboBox>
-                <Button
-                  x:Name="DownloadSettingsButton"
-                  ToolTipService.ShowOnDisabled="True"
-                  Style="{StaticResource ToolButton}"
-                  Width="28"
-                  IsEnabled="False"
-                  ToolTip="下载设置：速度与序列号"
-                  Click="DownloadSettings_Click"
-                  AutomationProperties.Name="下载设置">
-                  <local:Icon
-                    Kind="settings"
-                    Width="14"
-                    Height="14" />
-                </Button>
-              </StackPanel>
-              <Button
-                x:Name="DownloadButton"
-                ToolTipService.ShowOnDisabled="True"
-                Style="{StaticResource LabeledToolButton}"
-                IsEnabled="False"
-                ToolTip="编译并下载固件"
-                Click="Download_Click"
-                AutomationProperties.Name="下载">
-                <StackPanel
-                  Orientation="Horizontal">
-                  <local:Icon
-                    Kind="download"
-                    Foreground="{DynamicResource Accent}"
-                    Margin="0,0,6,0" />
-                  <TextBlock
-                    Text="下载"
-                    VerticalAlignment="Center" />
+                    TextTrimming="CharacterEllipsis" />
                 </StackPanel>
-              </Button>
-              <Button
-                x:Name="MicroPythonRunButton"
-                Style="{StaticResource LabeledToolButton}"
-                Visibility="Collapsed"
-                IsEnabled="False"
-                ToolTip="运行板上已下载的 MicroPython 脚本；修改代码后请先下载"
-                Click="MicroPythonRun_Click"
-                AutomationProperties.Name="开始运行">
-                <StackPanel
-                  Orientation="Horizontal">
-                  <local:Icon
-                    Kind="play"
-                    Foreground="{DynamicResource RunColor}"
-                    Margin="0,0,6,0" />
-                  <TextBlock
-                    x:Name="MicroPythonRunLabel"
-                    Text="开始运行"
-                    VerticalAlignment="Center" />
-                </StackPanel>
-              </Button>
-              <StackPanel
-                Orientation="Horizontal"
+              </DockPanel>
+            </Button>
+            <StackPanel
+              x:Name="ProbeTools"
+              Orientation="Horizontal">
+              <StackPanel.Style>
+                <Style
+                  TargetType="StackPanel">
+                  <Style.Triggers>
+                    <MultiDataTrigger>
+                      <MultiDataTrigger.Conditions>
+                        <Condition
+                          Binding="{Binding Visibility, ElementName=EmptyProject}"
+                          Value="Visible" />
+                        <Condition
+                          Binding="{Binding HasItems, ElementName=DownloadProbePicker}"
+                          Value="False" />
+                        <Condition
+                          Binding="{Binding IsEnabled, ElementName=DownloadSettingsButton}"
+                          Value="False" />
+                      </MultiDataTrigger.Conditions>
+                      <Setter
+                        Property="Visibility"
+                        Value="Collapsed" />
+                    </MultiDataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </StackPanel.Style>
+              <Border
+                x:Name="ProbeCaptionSlot"
                 VerticalAlignment="Center">
-                <Button
-                  x:Name="DebugStartButton"
-                  Style="{StaticResource LabeledToolButton}"
-                  ToolTip="启动 / 结束调试 (Ctrl+F5) · 实机模式先核对板上固件，不自动下载"
-                  Click="DebugStart_Click"
-                  AutomationProperties.Name="调试">
-                  <StackPanel
-                    Orientation="Horizontal">
-                    <local:Icon
-                      Kind="debug"
-                      Margin="0,0,6,0" />
-                    <TextBlock
-                      x:Name="DebugStartLabel"
-                      Text="调试"
-                      VerticalAlignment="Center" />
-                  </StackPanel>
-                </Button>
-                <Button
-                  Style="{StaticResource LabeledToolButton}"
-                  ToolTip="停止当前操作"
-                  Click="Cancel_Click"
-                  x:Name="CancelButton"
-                  IsEnabled="False"
-                  AutomationProperties.Name="停止">
-                  <StackPanel
-                    Orientation="Horizontal">
-                    <local:Icon
-                      Kind="stop"
-                      Margin="0,0,6,0" />
-                    <TextBlock
-                      Text="停止"
-                      VerticalAlignment="Center" />
-                  </StackPanel>
-                </Button>
-              </StackPanel>
-              <WrapPanel
-                x:Name="PluginToolbar"
+                <TextBlock
+                  x:Name="DownloadProbeLabel"
+                  Text="烧录器"
+                  Foreground="{DynamicResource Muted}"
+                  Margin="8,0" />
+              </Border>
+              <ComboBox
+                x:Name="DownloadProbePicker"
+                MinWidth="158"
+                MaxWidth="202"
+                MinHeight="32"
+                Padding="8,3"
                 VerticalAlignment="Center"
-                Margin="8,0,0,0" />
-            </WrapPanel>
-          </DockPanel>
-        </Border>
+                IsEnabled="False"
+                TextSearch.TextPath="DisplayName"
+                SelectedValuePath="Id"
+                SelectionChanged="DownloadProbe_Changed"
+                AutomationProperties.Name="烧录器选择">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate>
+                    <TextBlock
+                      Text="{Binding DisplayName}"
+                      TextTrimming="CharacterEllipsis"
+                      ToolTip="{Binding DisplayName}" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+              <Button
+                x:Name="DownloadSettingsButton"
+                ToolTipService.ShowOnDisabled="True"
+                Style="{StaticResource ToolButton}"
+                Width="34"
+                Height="34"
+                Padding="5"
+                IsEnabled="False"
+                ToolTip="下载设置：速度与序列号"
+                Click="DownloadSettings_Click"
+                AutomationProperties.Name="下载设置">
+                <local:Icon
+                  Kind="tune"
+                  Width="20"
+                  Height="20" />
+              </Button>
+            </StackPanel>
+            <Border
+              Width="1"
+              Height="24"
+              Background="{DynamicResource Border}"
+              Margin="7,0,11,0" />
+            <Button
+              x:Name="BuildButton"
+              Style="{StaticResource RunGroupButton}"
+              IsEnabled="False"
+              Background="{DynamicResource Accent}"
+              Foreground="{DynamicResource OnAccent}"
+              BorderBrush="{DynamicResource OnAccent}"
+              Padding="11,4"
+              Margin="0,0,3,0"
+              ToolTip="编译固件 (F7)"
+              ToolTipService.ShowOnDisabled="True"
+              Click="Build_Click"
+              AutomationProperties.Name="编译">
+              <StackPanel
+                Orientation="Horizontal">
+                <local:Icon
+                  Kind="mcu-build" />
+                <TextBlock
+                  Text="编译"
+                  Margin="5,0,0,0"
+                  VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+            <Button
+              x:Name="VerilogSynthesisButton"
+              Style="{StaticResource RunGroupButton}"
+              Visibility="Collapsed"
+              IsEnabled="False"
+              ToolTip="仅检查 Verilog 语法和模块层次，跳过 MCU 编译和布局布线"
+              ToolTipService.ShowOnDisabled="True"
+              Click="VerilogSynthesis_Click"
+              AutomationProperties.Name="综合 Verilog（语法检查）">
+              <StackPanel
+                Orientation="Horizontal">
+                <local:Icon
+                  Kind="structure" />
+                <TextBlock
+                  Text="综合"
+                  Margin="5,0,0,0"
+                  VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+            <Button
+              x:Name="DownloadButton"
+              Style="{StaticResource RunGroupButton}"
+              IsEnabled="False"
+              ToolTip="编译并下载固件"
+              ToolTipService.ShowOnDisabled="True"
+              Click="Download_Click"
+              AutomationProperties.Name="下载">
+              <StackPanel
+                Orientation="Horizontal">
+                <local:Icon
+                  Kind="mcu-write" />
+                <TextBlock
+                  Text="下载"
+                  Margin="5,0,0,0"
+                  VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+            <Button
+              x:Name="MicroPythonRunButton"
+              Style="{StaticResource RunGroupButton}"
+              Visibility="Collapsed"
+              IsEnabled="False"
+              ToolTip="运行板上已下载的 MicroPython 脚本；修改代码后请先下载"
+              Click="MicroPythonRun_Click"
+              AutomationProperties.Name="开始运行">
+              <StackPanel
+                Orientation="Horizontal">
+                <local:Icon
+                  Kind="play" />
+                <TextBlock
+                  x:Name="MicroPythonRunLabel"
+                  Text="开始运行"
+                  Margin="5,0,0,0"
+                  VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+            <Button
+              x:Name="DebugStartButton"
+              Style="{StaticResource RunGroupButton}"
+              ToolTip="启动 / 结束调试 (Ctrl+F5) · 实机模式先核对板上固件，不自动下载"
+              ToolTipService.ShowOnDisabled="True"
+              Click="DebugStart_Click"
+              AutomationProperties.Name="调试">
+              <StackPanel
+                Orientation="Horizontal">
+                <local:Icon
+                  Kind="mcu-debug" />
+                <TextBlock
+                  x:Name="DebugStartLabel"
+                  Text="调试"
+                  Margin="5,0,0,0"
+                  VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+            <Button
+              x:Name="CancelButton"
+              Style="{StaticResource LabeledToolButton}"
+              MinWidth="34"
+              Padding="6,4"
+              IsEnabled="False"
+              ToolTip="停止当前操作"
+              ToolTipService.ShowOnDisabled="True"
+              Click="Cancel_Click"
+              AutomationProperties.Name="停止">
+              <StackPanel
+                Orientation="Horizontal">
+                <local:Icon
+                  Kind="stop"
+                  Width="20"
+                  Height="20"
+                  Foreground="{DynamicResource DiagnosticError}" />
+                <TextBlock
+                  Text="停止"
+                  Margin="4,0,0,0"
+                  VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+            <Border
+              Width="1"
+              Height="22"
+              Margin="5,0,7,0"
+              Background="{DynamicResource Border}" />
+            <Button
+              Style="{StaticResource ToolButton}"
+              Width="35"
+              Height="34"
+              ToolTip="保存 (Ctrl+S)"
+              Click="Save_Click"
+              AutomationProperties.Name="保存">
+              <local:Icon
+                Kind="save"
+                Width="20"
+                Height="20"
+                Foreground="{DynamicResource Text}" />
+            </Button>
+            <Button
+              Style="{StaticResource ToolButton}"
+              Width="35"
+              Height="34"
+              ToolTip="命令面板 (Ctrl+Shift+P)"
+              AutomationProperties.Name="命令面板"
+              Click="CommandPalette_Click">
+              <local:Icon
+                Kind="search"
+                Width="21"
+                Height="21"
+                Foreground="{DynamicResource Text}" />
+            </Button>
+            <Button
+              Style="{StaticResource ToolButton}"
+              Width="35"
+              Height="34"
+              ToolTip="外观与背景 (Ctrl+Alt+S)"
+              Click="Appearance_Click"
+              AutomationProperties.Name="外观与背景">
+              <local:Icon
+                Kind="settings"
+                Width="20"
+                Height="20"
+                Foreground="{DynamicResource Text}" />
+            </Button>
+          </StackPanel>
+          <StackPanel
+            x:Name="WindowCommands"
+            Grid.Column="2"
+            Orientation="Horizontal"
+            VerticalAlignment="Center"
+            Margin="0"
+            shell:WindowChrome.IsHitTestVisibleInChrome="True">
+            <Button
+              x:Name="GitHubIdentityButton"
+              Click="GitHubWorkspace_Click"
+              Width="36"
+              Height="36"
+              Padding="4"
+              Foreground="{DynamicResource Text}"
+              shell:WindowChrome.IsHitTestVisibleInChrome="True"
+              ToolTip="未登录 GitHub · 点击打开协作页登录"
+              AutomationProperties.Name="未登录 GitHub">
+              <Button.Style>
+                <Style
+                  TargetType="Button"
+                  BasedOn="{StaticResource ToolButton}">
+                  <Style.Triggers>
+                    <DataTrigger
+                      Binding="{Binding IsSelected, ElementName=GitHubWorkspaceTab}"
+                      Value="True">
+                      <Setter
+                        Property="Background"
+                        Value="{DynamicResource SelectionSurface}" />
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </Button.Style>
+              <Grid>
+                <local:Icon
+                  Kind="account">
+                  <local:Icon.Style>
+                    <Style
+                      TargetType="local:Icon">
+                      <Setter
+                        Property="Width"
+                        Value="23" />
+                      <Setter
+                        Property="Height"
+                        Value="23" />
+                      <Setter
+                        Property="Foreground"
+                        Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                      <Style.Triggers>
+                        <DataTrigger
+                          Binding="{Binding Visibility, ElementName=GitHubAvatarContainer}"
+                          Value="Visible">
+                          <Setter
+                            Property="Visibility"
+                            Value="Collapsed" />
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </local:Icon.Style>
+                </local:Icon>
+                <Grid
+                  x:Name="GitHubAvatarContainer"
+                  Width="24"
+                  Height="24"
+                  Visibility="Collapsed">
+                  <Ellipse
+                    Fill="{DynamicResource Accent}" />
+                  <TextBlock
+                    x:Name="GitHubAvatarInitial"
+                    Text="G"
+                    FontSize="13"
+                    Foreground="{DynamicResource OnAccent}"
+                    FontWeight="SemiBold"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center" />
+                  <Ellipse
+                    x:Name="GitHubAvatarImage"
+                    Visibility="Collapsed">
+                    <Ellipse.Fill>
+                      <ImageBrush
+                        x:Name="GitHubAvatarBrush"
+                        Stretch="UniformToFill" />
+                    </Ellipse.Fill>
+                  </Ellipse>
+                </Grid>
+              </Grid>
+            </Button>
+            <Border
+              Width="1"
+              Height="20"
+              Background="{DynamicResource Border}"
+              Margin="4,0" />
+            <Button
+              Style="{StaticResource ToolButton}"
+              ToolTip="最小化"
+              Click="Minimize_Click"
+              Width="42"
+              Height="38"
+              Margin="0">
+              <local:Icon
+                Kind="minus" />
+            </Button>
+            <Button
+              Style="{StaticResource ToolButton}"
+              ToolTip="最大化 / 还原"
+              Click="Maximize_Click"
+              Width="42"
+              Height="38"
+              Margin="0">
+              <local:Icon
+                Kind="maximize" />
+            </Button>
+            <Button
+              Style="{StaticResource ToolButton}"
+              ToolTip="关闭"
+              Click="Close_Click"
+              Width="42"
+              Height="38"
+              Margin="0">
+              <local:Icon
+                Kind="close" />
+            </Button>
+          </StackPanel>
+        </Grid>
+        <ScrollViewer
+          x:Name="PluginToolbarScroll"
+          Grid.Row="1"
+          MaxHeight="104"
+          Background="{DynamicResource ChromeSurface}"
+          VerticalScrollBarVisibility="Auto"
+          HorizontalScrollBarVisibility="Disabled">
+          <WrapPanel
+            x:Name="PluginToolbar"
+            Margin="8,0" />
+        </ScrollViewer>
         <Border
           x:Name="DebugToolbar"
-          Grid.Row="3"
+          Grid.Row="2"
           Visibility="Collapsed"
           Background="{DynamicResource ChromeSurface}"
           BorderBrush="{DynamicResource Border}"
@@ -923,6 +1126,9 @@
               <TextBlock
                 x:Name="DebugModeBadge"
                 Text="未连接调试目标"
+                MaxWidth="300"
+                TextTrimming="CharacterEllipsis"
+                ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
                 Foreground="{DynamicResource DebugChanged}"
                 VerticalAlignment="Center" />
             </Border>
@@ -1044,6 +1250,7 @@
               <TextBlock
                 x:Name="DebugStateText"
                 Text="未启动调试"
+                ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
                 Margin="14,0,0,0"
                 Foreground="{DynamicResource Muted}"
                 VerticalAlignment="Center"
@@ -1053,7 +1260,7 @@
           </DockPanel>
         </Border>
         <Grid
-          Grid.Row="4">
+          Grid.Row="3">
           <Grid.Style>
             <Style
               TargetType="Grid">
@@ -1168,10 +1375,10 @@
         </Grid>
         <Grid
           x:Name="WorkbenchBody"
-          Grid.Row="5">
+          Grid.Row="4">
           <Grid.ColumnDefinitions>
             <ColumnDefinition
-              Width="{local:WorkbenchLength ActivityWidth}" />
+              Width="48" />
             <ColumnDefinition
               x:Name="ProjectColumn"
               Width="{local:WorkbenchLength ProjectWidth}"
@@ -1190,53 +1397,157 @@
               MinWidth="0"
               MaxWidth="620" />
             <ColumnDefinition
-              Width="{local:WorkbenchLength UtilityWidth}" />
+              Width="48" />
           </Grid.ColumnDefinitions>
           <Border
-            Background="{DynamicResource ChromeSurface}"
-            BorderBrush="{DynamicResource Border}"
-            BorderThickness="0,0,1,0">
+            x:Name="NavigationRail"
+            Background="{DynamicResource ChromeSurface}">
             <DockPanel>
               <StackPanel
                 DockPanel.Dock="Bottom">
+                <Border
+                  Height="1"
+                  Margin="13,6"
+                  Background="{DynamicResource Border}" />
                 <Button
+                  x:Name="BuildRailButton"
                   Style="{StaticResource RailButton}"
-                  ToolTip="工程终端 (Ctrl+`)"
-                  Click="ProjectTerminal_Click"
-                  AutomationProperties.Name="工程终端">
-                  <local:Icon
-                    Kind="terminal" />
-                </Button>
-                <Button
-                  Style="{StaticResource RailButton}"
+                  local:ToolRail.Caption="构建"
+                  Tag="{Binding IsVisible, ElementName=BuildLog}"
                   ToolTip="构建日志"
                   AutomationProperties.Name="构建日志"
-                  Click="ShowBuildLog_Click">
+                  Click="OutputRail_Click">
                   <local:Icon
                     Kind="build-log" />
                 </Button>
                 <Button
+                  x:Name="DeviceRailButton"
                   Style="{StaticResource RailButton}"
-                  ToolTip="外观与背景"
-                  Click="Appearance_Click">
+                  local:ToolRail.Caption="输出"
+                  Tag="{Binding IsVisible, ElementName=DeviceLog}"
+                  ToolTip="设备输出"
+                  AutomationProperties.Name="设备输出"
+                  Click="OutputRail_Click">
                   <local:Icon
-                    Kind="settings" />
+                    Kind="monitor" />
+                </Button>
+                <Button
+                  x:Name="ProblemsRailButton"
+                  Style="{StaticResource RailButton}"
+                  local:ToolRail.Caption="问题"
+                  Tag="{Binding IsVisible, ElementName=ProblemsGrid}"
+                  ToolTip="问题"
+                  AutomationProperties.Name="问题"
+                  Click="OutputRail_Click">
+                  <local:Icon
+                    Kind="problems" />
+                </Button>
+                <Button
+                  x:Name="TerminalRailButton"
+                  Style="{StaticResource RailButton}"
+                  local:ToolRail.Caption="终端"
+                  Tag="{Binding IsVisible, ElementName=ProjectTerminal}"
+                  ToolTip="工程终端 (Ctrl+`)"
+                  AutomationProperties.Name="工程终端"
+                  Click="OutputRail_Click">
+                  <local:Icon
+                    Kind="terminal-window" />
                 </Button>
               </StackPanel>
+              <UniformGrid
+                x:Name="RailScrollButtons"
+                DockPanel.Dock="Bottom"
+                Rows="1"
+                Columns="2">
+                <UniformGrid.Style>
+                  <Style
+                    TargetType="UniformGrid">
+                    <Style.Triggers>
+                      <DataTrigger
+                        Binding="{Binding ScrollableHeight, ElementName=NavigationRailScroll}"
+                        Value="0">
+                        <Setter
+                          Property="Visibility"
+                          Value="Collapsed" />
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </UniformGrid.Style>
+                <Button
+                  Style="{StaticResource ToolButton}"
+                  Width="Auto"
+                  Height="22"
+                  Padding="0"
+                  Command="ScrollBar.PageUpCommand"
+                  CommandTarget="{Binding ElementName=NavigationRailScroll}"
+                  ToolTip="向上翻页"
+                  AutomationProperties.Name="左侧工具向上翻页">
+                  <local:Icon
+                    Kind="chevron"
+                    Width="14"
+                    Height="14"
+                    RenderTransformOrigin=".5,.5">
+                    <local:Icon.RenderTransform>
+                      <RotateTransform
+                        Angle="-90" />
+                    </local:Icon.RenderTransform>
+                  </local:Icon>
+                </Button>
+                <Button
+                  Style="{StaticResource ToolButton}"
+                  Width="Auto"
+                  Height="22"
+                  Padding="0"
+                  Command="ScrollBar.PageDownCommand"
+                  CommandTarget="{Binding ElementName=NavigationRailScroll}"
+                  ToolTip="向下翻页"
+                  AutomationProperties.Name="左侧工具向下翻页">
+                  <local:Icon
+                    Kind="chevron"
+                    Width="14"
+                    Height="14"
+                    RenderTransformOrigin=".5,.5">
+                    <local:Icon.RenderTransform>
+                      <RotateTransform
+                        Angle="90" />
+                    </local:Icon.RenderTransform>
+                  </local:Icon>
+                </Button>
+              </UniformGrid>
               <ScrollViewer
+                x:Name="NavigationRailScroll"
                 VerticalScrollBarVisibility="Hidden"
                 HorizontalScrollBarVisibility="Disabled"
                 CanContentScroll="False">
                 <StackPanel>
                   <Button
+                    x:Name="ProjectRailButton"
                     Style="{StaticResource RailButton}"
+                    local:ToolRail.Caption="工程"
+                    Tag="{Binding IsVisible, ElementName=ProjectPage}"
+                    AutomationProperties.Name="工程"
                     ToolTip="工程 (Alt+1)"
                     Click="ToggleProject_Click">
                     <local:Icon
                       Kind="folder" />
                   </Button>
                   <Button
+                    x:Name="SearchRailButton"
                     Style="{StaticResource RailButton}"
+                    local:ToolRail.Caption="查找"
+                    Tag="{Binding IsVisible, ElementName=WorkspaceSearch}"
+                    ToolTip="在工程中查找 (Ctrl+Shift+F)"
+                    AutomationProperties.Name="在工程中查找"
+                    Click="SearchRail_Click"
+                    IsEnabled="{Binding IsEnabled, ElementName=CloseProjectButton}"
+                    ToolTipService.ShowOnDisabled="True">
+                    <local:Icon
+                      Kind="search" />
+                  </Button>
+                  <Button
+                    Style="{StaticResource RailButton}"
+                    local:ToolRail.Caption="版本"
+                    Tag="{Binding IsSelected, ElementName=GitGraphTab}"
                     ToolTip="Git 图谱"
                     AutomationProperties.Name="Git 图谱"
                     Click="GitGraph_Click">
@@ -1245,24 +1556,35 @@
                   </Button>
                   <Button
                     Style="{StaticResource RailButton}"
+                    local:ToolRail.Caption="器件"
+                    Tag="{Binding IsSelected, ElementName=PackagesTab}"
                     ToolTip="器件与模板"
                     AutomationProperties.Name="器件与模板"
                     Click="DevicesAndTemplates_Click">
                     <local:Icon
-                      Kind="chip" />
+                      Kind="mcu-board" />
                   </Button>
                   <Button
                     x:Name="Ag32PinMappingRailButton"
+                    local:ToolRail.Caption="引脚"
+                    Tag="{Binding IsSelected, ElementName=Ag32PinMappingTab}"
                     Style="{StaticResource RailButton}"
+                    Visibility="Collapsed"
                     ToolTip="AG32 引脚与外设配置"
                     AutomationProperties.Name="AG32 引脚与外设配置"
-                    Visibility="Collapsed"
                     Click="Ag32PinMappingRail_Click">
                     <local:Icon
                       Kind="pin-map" />
                   </Button>
+                  <Border
+                    Height="1"
+                    Margin="13,6"
+                    Background="{DynamicResource Border}" />
                   <Button
+                    x:Name="SerialRailButton"
                     Style="{StaticResource RailButton}"
+                    local:ToolRail.Caption="串口"
+                    Tag="{Binding IsSelected, ElementName=SerialTab}"
                     ToolTip="串口终端"
                     AutomationProperties.Name="串口终端"
                     Click="Serial_Click">
@@ -1270,7 +1592,10 @@
                       Kind="serial" />
                   </Button>
                   <Button
+                    x:Name="SerialPlotRailButton"
                     Style="{StaticResource RailButton}"
+                    local:ToolRail.Caption="波形"
+                    Tag="{Binding IsSelected, ElementName=SerialPlotTab}"
                     ToolTip="串口绘图"
                     AutomationProperties.Name="串口绘图"
                     Click="SerialPlot_Click">
@@ -1278,25 +1603,91 @@
                       Kind="wave" />
                   </Button>
                   <Button
+                    x:Name="OpenOcdPlotRailButton"
                     Style="{StaticResource RailButton}"
-                    ToolTip="扩展"
+                    local:ToolRail.Caption="绘图"
+                    Tag="{Binding IsSelected, ElementName=OpenOcdPlotTab}"
+                    ToolTip="OpenOCD 绘图"
+                    AutomationProperties.Name="OpenOCD 绘图"
+                    Click="OpenOcdPlot_Click">
+                    <local:Icon
+                      Kind="plot" />
+                  </Button>
+                  <Border
+                    Height="1"
+                    Margin="13,6"
+                    Background="{DynamicResource Border}" />
+                  <Button
+                    x:Name="ExtensionsRailButton"
+                    Style="{StaticResource RailButton}"
+                    local:ToolRail.Caption="插件"
+                    Tag="{Binding IsVisible, ElementName=PluginCatalog}"
+                    AutomationProperties.Name="插件管理"
+                    ToolTip="插件管理 (Ctrl+Shift+X)"
                     Click="Extensions_Click">
                     <local:Icon
-                      Kind="plug" />
+                      Kind="tools-grid" />
                   </Button>
                   <StackPanel
                     x:Name="PluginActivityRail" />
+                  <Button
+                    Style="{StaticResource RailButton}"
+                    local:ToolRail.Caption="更多"
+                    ToolTip="更多工具窗口"
+                    AutomationProperties.Name="更多工具窗口"
+                    Click="MoreTools_Click">
+                    <local:Icon
+                      Kind="more" />
+                    <Button.ContextMenu>
+                      <ContextMenu>
+                        <MenuItem
+                          Header="构建日志"
+                          Click="ShowBuildLog_Click" />
+                        <MenuItem
+                          Header="问题"
+                          Click="ShowProblems_Click" />
+                        <MenuItem
+                          Header="工程终端"
+                          InputGestureText="Ctrl+`"
+                          Click="ProjectTerminal_Click" />
+                        <Separator />
+                        <MenuItem
+                          Header="Arduino 工程与库管理…"
+                          Click="ArduinoManager_Click" />
+                        <MenuItem
+                          x:Name="MoreOpenOcdPlotMenu"
+                          Header="OpenOCD 绘图"
+                          Click="OpenOcdPlot_Click" />
+                        <MenuItem
+                          Header="波形演示"
+                          Click="Lab_Click" />
+                        <Separator />
+                        <MenuItem
+                          Header="插件管理"
+                          Click="Extensions_Click" />
+                        <MenuItem
+                          Header="命令面板…"
+                          InputGestureText="Ctrl+Shift+P"
+                          Click="CommandPalette_Click" />
+                      </ContextMenu>
+                    </Button.ContextMenu>
+                  </Button>
                 </StackPanel>
               </ScrollViewer>
             </DockPanel>
           </Border>
           <Border
+            Style="{StaticResource SidebarDivider}"
+            HorizontalAlignment="Right" />
+          <Border
             Grid.Column="1"
             x:Name="ProjectPanel"
-            Background="{DynamicResource ToolSurface}">
+            Background="{DynamicResource PaneSurface}"
+            CornerRadius="6">
             <Grid>
               <TabControl
-                x:Name="LeftToolTabs">
+                x:Name="LeftToolTabs"
+                Background="Transparent">
                 <TabControl.Resources>
                   <Style
                     TargetType="TabPanel">
@@ -1307,7 +1698,8 @@
                 </TabControl.Resources>
                 <TabItem
                   Header="工程">
-                  <Grid>
+                  <Grid
+                    x:Name="ProjectPage">
                     <Grid.RowDefinitions>
                       <RowDefinition />
                       <RowDefinition
@@ -1344,6 +1736,7 @@
                             Margin="0,0,0,14" />
                           <TextBlock
                             Text="尚未打开工程"
+                            TextWrapping="Wrap"
                             Margin="0,0,0,8" />
                           <Button
                             Style="{StaticResource LinkButton}"
@@ -1354,17 +1747,11 @@
                             Style="{StaticResource LinkButton}"
                             Content="打开工程…"
                             Click="OpenProject_Click" />
-                          <Button
-                            Style="{StaticResource LinkButton}"
-                            Click="ImportCubeMx_Click">
-                            <TextBlock
-                              Text="导入 CubeMX 工程…"
-                              TextWrapping="Wrap" />
-                          </Button>
                         </StackPanel>
                       </ScrollViewer>
                       <TreeView
                         x:Name="ProjectTree"
+                        Style="{StaticResource ProjectExplorerTree}"
                         VirtualizingStackPanel.IsVirtualizing="True"
                         VirtualizingStackPanel.VirtualizationMode="Standard"
                         ScrollViewer.CanContentScroll="True"
@@ -1465,7 +1852,8 @@
                 Orientation="Horizontal"
                 VerticalAlignment="Top"
                 HorizontalAlignment="Right"
-                Margin="0,1,4,0">
+                Margin="0,1,4,0"
+                Visibility="{Binding Visibility, ElementName=LeftToolTabs}">
                 <Button
                   x:Name="CloseProjectButton"
                   Style="{StaticResource ToolButton}"
@@ -1480,17 +1868,23 @@
                   Style="{StaticResource ToolButton}"
                   ToolTip="隐藏工程窗口"
                   AutomationProperties.Name="隐藏工程窗口"
-                  Click="ToggleProject_Click">
+                  Click="HideProjectPanel_Click">
                   <local:Icon
                     Kind="minus" />
                 </Button>
               </StackPanel>
+              <local:WorkspaceSearchView
+                x:Name="WorkspaceSearch"
+                Visibility="Collapsed" />
+              <local:PluginCatalogView
+                x:Name="PluginCatalog"
+                Visibility="Collapsed" />
             </Grid>
           </Border>
           <GridSplitter
             Grid.Column="2"
             HorizontalAlignment="Stretch"
-            Background="{DynamicResource Background}"
+            Style="{StaticResource SidebarSplitter}"
             ResizeDirection="Columns"
             ResizeBehavior="PreviousAndNext" />
           <Grid
@@ -1515,98 +1909,115 @@
                 <Border
                   Background="{DynamicResource EditorSurface}">
                   <ScrollViewer
-                    VerticalScrollBarVisibility="Auto">
-                    <Grid
-                      Margin="44,30,44,18"
-                      MaxWidth="1180">
-                      <Grid.RowDefinitions>
-                        <RowDefinition
-                          Height="Auto" />
-                        <RowDefinition
-                          Height="Auto" />
-                        <RowDefinition
-                          Height="Auto" />
-                      </Grid.RowDefinitions>
-                      <Grid
-                        Margin="0,0,0,34">
-                        <Grid.ColumnDefinitions>
-                          <ColumnDefinition />
-                          <ColumnDefinition
-                            Width="120" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel>
+                    VerticalScrollBarVisibility="Auto"
+                    HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel
+                      MaxWidth="980"
+                      Margin="30,30,30,24">
+                      <DockPanel
+                        Margin="0,0,0,22">
+                        <Image
+                          Source="{StaticResource StudioXAppIcon}"
+                          Width="54"
+                          Height="54"
+                          Stretch="Uniform"
+                          Margin="0,0,14,0"
+                          AutomationProperties.Name="MCU StudioX 标识" />
+                        <StackPanel
+                          VerticalAlignment="Center">
                           <TextBlock
                             Text="MCU StudioX"
-                            FontSize="40"
+                            FontSize="28"
                             FontWeight="SemiBold" />
-                          <WrapPanel
-                            x:Name="WelcomeActions">
-                            <Button
-                              Style="{StaticResource PrimaryButton}"
-                              Click="NewProject_Click"
-                              Margin="0,0,12,6">
-                              <StackPanel
-                                Orientation="Horizontal">
-                                <local:Icon
-                                  x:Name="WelcomeCreateIcon"
-                                  Kind="plus"
-                                  Foreground="{DynamicResource OnAccent}"
-                                  Width="16"
-                                  Height="16"
-                                  Margin="0,0,8,0" />
-                                <TextBlock
-                                  x:Name="WelcomeCreateLabel"
-                                  Text="新建工程"
-                                  Foreground="{DynamicResource OnAccent}" />
-                              </StackPanel>
-                            </Button>
-                            <Button
-                              Content="打开工程…"
-                              Click="OpenProject_Click"
-                              Margin="0,0,10,6"
-                              Padding="18,10" />
-                            <Button
-                              Content="第一个工程引导"
-                              Click="FirstProject_Click"
-                              Margin="0,0,18,6"
-                              Padding="14,10" />
-                            <Button
-                              Style="{StaticResource LinkButton}"
-                              Content="导入器件包"
-                              Click="ImportPack_Click"
-                              Margin="0,0,0,6" />
-                          </WrapPanel>
+                          <TextBlock
+                            Text="{x:Static local:ProductInfo.PreviewVersion}"
+                            Foreground="{DynamicResource Muted}"
+                            FontSize="{DynamicResource WorkbenchDetailSize}"
+                            Margin="1,2,0,0" />
                         </StackPanel>
-                        <Image
-                          Grid.Column="1"
-                          Source="{StaticResource StudioXAppIcon}"
-                          Width="72"
-                          Height="72"
-                          HorizontalAlignment="Right"
-                          VerticalAlignment="Top"
-                          Margin="0,8,0,0"
-                          Stretch="Uniform"
-                          AutomationProperties.Name="MCU StudioX 标识" />
-                      </Grid>
+                      </DockPanel>
+                      <WrapPanel
+                        x:Name="WelcomeActions">
+                        <Button
+                          Style="{StaticResource PrimaryButton}"
+                          Click="NewProject_Click"
+                          ToolTip="新建工程 (Ctrl+N)"
+                          Padding="16,8"
+                          Margin="0,0,10,8">
+                          <StackPanel
+                            Orientation="Horizontal">
+                            <local:Icon
+                              x:Name="WelcomeCreateIcon"
+                              Kind="plus"
+                              Foreground="{DynamicResource OnAccent}"
+                              Width="17"
+                              Height="17"
+                              Margin="0,0,7,0" />
+                            <TextBlock
+                              x:Name="WelcomeCreateLabel"
+                              Text="新建工程"
+                              VerticalAlignment="Center"
+                              Foreground="{DynamicResource OnAccent}" />
+                          </StackPanel>
+                        </Button>
+                        <Button
+                          Click="OpenProject_Click"
+                          ToolTip="打开工程 (Ctrl+O)"
+                          Padding="16,8"
+                          Margin="0,0,10,8">
+                          <StackPanel
+                            Orientation="Horizontal">
+                            <local:Icon
+                              Kind="folder"
+                              Width="17"
+                              Height="17"
+                              Margin="0,0,7,0"
+                              Foreground="{DynamicResource Text}" />
+                            <TextBlock
+                              Text="打开工程…"
+                              VerticalAlignment="Center" />
+                          </StackPanel>
+                        </Button>
+                        <Button
+                          Click="FirstProject_Click"
+                          Style="{StaticResource LabeledToolButton}"
+                          Content="第一个工程引导"
+                          Margin="0,0,6,8" />
+                        <Button
+                          Click="ImportPack_Click"
+                          Style="{StaticResource LabeledToolButton}"
+                          Content="导入器件包"
+                          Margin="0,0,0,8" />
+                      </WrapPanel>
+                      <Border
+                        Height="1"
+                        Background="{DynamicResource Border}"
+                        Margin="0,16,0,22" />
                       <Grid
-                        Grid.Row="1">
+                        x:Name="WelcomeColumns">
                         <Grid.ColumnDefinitions>
                           <ColumnDefinition
-                            Width="1.15*" />
+                            Width="1.4*" />
                           <ColumnDefinition
                             Width="40" />
-                          <ColumnDefinition
-                            Width="*" />
+                          <ColumnDefinition />
                         </Grid.ColumnDefinitions>
-                        <StackPanel>
+                        <Grid.RowDefinitions>
+                          <RowDefinition
+                            Height="Auto" />
+                          <RowDefinition
+                            Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <StackPanel
+                          x:Name="WelcomeHistory">
                           <TextBlock
                             Text="最近工程"
                             FontSize="{DynamicResource WorkbenchHeadingSize}"
                             FontWeight="SemiBold"
-                            Margin="0,0,0,18" />
+                            Margin="0,0,0,12" />
                           <StackPanel
                             x:Name="RecentEmpty"
-                            Margin="0,8,20,0">
+                            Margin="0,6,0,0">
                             <TextBlock
                               Text="暂无最近工程"
                               Foreground="{DynamicResource Muted}"
@@ -1615,7 +2026,7 @@
                               Content="浏览本地工程"
                               Style="{StaticResource LinkButton}"
                               Click="OpenProject_Click"
-                              Margin="0,16,0,0" />
+                              Margin="0,8,0,0" />
                           </StackPanel>
                           <ItemsControl
                             x:Name="RecentProjects">
@@ -1625,248 +2036,71 @@
                                   Style="{StaticResource WelcomeAction}"
                                   Click="RecentProject_Click"
                                   Loaded="RecentProject_Loaded"
-                                  Tag="{Binding Directory}">
-                                  <StackPanel>
-                                    <TextBlock
-                                      Text="{Binding Name}" />
-                                    <TextBlock
-                                      Text="{Binding Directory}"
-                                      FontSize="{DynamicResource WorkbenchCaptionSize}"
-                                      Foreground="{DynamicResource Muted}"
-                                      TextTrimming="CharacterEllipsis"
-                                      Margin="0,6,0,0" />
-                                  </StackPanel>
+                                  Tag="{Binding Directory}"
+                                  ToolTip="{Binding Directory}">
+                                  <DockPanel>
+                                    <local:Icon
+                                      Kind="folder"
+                                      Margin="0,0,12,0" />
+                                    <StackPanel>
+                                      <TextBlock
+                                        Text="{Binding Name}"
+                                        FontWeight="SemiBold"
+                                        TextTrimming="CharacterEllipsis" />
+                                      <TextBlock
+                                        Text="{Binding Directory}"
+                                        FontSize="{DynamicResource WorkbenchDetailSize}"
+                                        Foreground="{DynamicResource Muted}"
+                                        TextTrimming="CharacterEllipsis"
+                                        Margin="0,4,0,0" />
+                                    </StackPanel>
+                                  </DockPanel>
                                 </Button>
                               </DataTemplate>
                             </ItemsControl.ItemTemplate>
                           </ItemsControl>
                         </StackPanel>
-                        <Border
-                          Grid.Column="1"
-                          Width="1"
-                          Background="{DynamicResource Border}"
-                          HorizontalAlignment="Center" />
                         <StackPanel
+                          x:Name="WelcomeTools"
                           Grid.Column="2">
                           <TextBlock
-                            Text="开始使用"
+                            Text="常用工具"
                             FontSize="{DynamicResource WorkbenchHeadingSize}"
                             FontWeight="SemiBold"
-                            Margin="0,0,0,10" />
+                            Margin="0,0,0,12" />
                           <Button
-                            Style="{StaticResource WelcomeAction}"
-                            Click="DevicesAndTemplates_Click">
-                            <Grid>
-                              <Grid.ColumnDefinitions>
-                                <ColumnDefinition
-                                  Width="34" />
-                                <ColumnDefinition />
-                                <ColumnDefinition
-                                  Width="18" />
-                              </Grid.ColumnDefinitions>
-                              <local:Icon
-                                Kind="package"
-                                Foreground="{DynamicResource Accent}"
-                                VerticalAlignment="Top"
-                                Margin="0,1,0,0" />
-                              <StackPanel
-                                Grid.Column="1">
-                                <TextBlock
-                                  Text="器件与模板" />
-                              </StackPanel>
-                              <local:Icon
-                                Kind="chevron"
-                                Grid.Column="2"
-                                Width="12"
-                                Height="12" />
-                            </Grid>
-                          </Button>
+                            Style="{StaticResource WelcomeShortcut}"
+                            Tag="package"
+                            Content="器件与模板"
+                            Click="DevicesAndTemplates_Click" />
                           <Button
-                            Style="{StaticResource WelcomeAction}"
-                            Click="ImportCubeMx_Click">
-                            <Grid>
-                              <Grid.ColumnDefinitions>
-                                <ColumnDefinition
-                                  Width="34" />
-                                <ColumnDefinition />
-                                <ColumnDefinition
-                                  Width="18" />
-                              </Grid.ColumnDefinitions>
-                              <local:Icon
-                                Kind="folder"
-                                Foreground="{DynamicResource Accent}"
-                                VerticalAlignment="Top"
-                                Margin="0,1,0,0" />
-                              <StackPanel
-                                Grid.Column="1">
-                                <TextBlock
-                                  Text="导入 CubeMX CMake 工程"
-                                  TextWrapping="Wrap" />
-                              </StackPanel>
-                              <local:Icon
-                                Kind="chevron"
-                                Grid.Column="2"
-                                Width="12"
-                                Height="12" />
-                            </Grid>
-                          </Button>
+                            Style="{StaticResource WelcomeShortcut}"
+                            Tag="git-branch"
+                            Content="GitHub 协作"
+                            Click="GitHubWorkspace_Click" />
                           <Button
-                            Style="{StaticResource WelcomeAction}"
-                            Click="GitHubWorkspace_Click">
-                            <Grid>
-                              <Grid.ColumnDefinitions>
-                                <ColumnDefinition
-                                  Width="34" />
-                                <ColumnDefinition />
-                                <ColumnDefinition
-                                  Width="18" />
-                              </Grid.ColumnDefinitions>
-                              <local:Icon
-                                Kind="git-branch"
-                                Foreground="{DynamicResource Accent}"
-                                VerticalAlignment="Top"
-                                Margin="0,1,0,0" />
-                              <StackPanel
-                                Grid.Column="1">
-                                <TextBlock
-                                  Text="GitHub 协作" />
-                              </StackPanel>
-                              <local:Icon
-                                Kind="chevron"
-                                Grid.Column="2"
-                                Width="12"
-                                Height="12" />
-                            </Grid>
-                          </Button>
+                            Style="{StaticResource WelcomeShortcut}"
+                            Tag="serial"
+                            Content="串口终端"
+                            Click="Serial_Click" />
                           <Button
-                            Style="{StaticResource WelcomeAction}"
-                            Click="Appearance_Click">
-                            <Grid>
-                              <Grid.ColumnDefinitions>
-                                <ColumnDefinition
-                                  Width="34" />
-                                <ColumnDefinition />
-                                <ColumnDefinition
-                                  Width="18" />
-                              </Grid.ColumnDefinitions>
-                              <local:Icon
-                                Kind="image"
-                                Foreground="{DynamicResource Accent}"
-                                VerticalAlignment="Top"
-                                Margin="0,1,0,0" />
-                              <StackPanel
-                                Grid.Column="1">
-                                <TextBlock
-                                  Text="外观设置" />
-                              </StackPanel>
-                              <local:Icon
-                                Kind="chevron"
-                                Grid.Column="2"
-                                Width="12"
-                                Height="12" />
-                            </Grid>
-                          </Button>
+                            Style="{StaticResource WelcomeShortcut}"
+                            Tag="wave"
+                            Content="串口绘图"
+                            Click="SerialPlot_Click" />
                           <Button
-                            Style="{StaticResource WelcomeAction}"
-                            Click="Serial_Click">
-                            <Grid>
-                              <Grid.ColumnDefinitions>
-                                <ColumnDefinition
-                                  Width="34" />
-                                <ColumnDefinition />
-                                <ColumnDefinition
-                                  Width="18" />
-                              </Grid.ColumnDefinitions>
-                              <local:Icon
-                                Kind="serial"
-                                Foreground="{DynamicResource Accent}"
-                                VerticalAlignment="Top"
-                                Margin="0,1,0,0" />
-                              <StackPanel
-                                Grid.Column="1">
-                                <TextBlock
-                                  Text="串口终端" />
-                              </StackPanel>
-                              <local:Icon
-                                Kind="chevron"
-                                Grid.Column="2"
-                                Width="12"
-                                Height="12" />
-                            </Grid>
-                          </Button>
+                            Style="{StaticResource WelcomeShortcut}"
+                            Tag="plug"
+                            Content="插件与扩展"
+                            Click="Extensions_Click" />
                           <Button
-                            Style="{StaticResource WelcomeAction}"
-                            Click="SerialPlot_Click">
-                            <Grid>
-                              <Grid.ColumnDefinitions>
-                                <ColumnDefinition
-                                  Width="34" />
-                                <ColumnDefinition />
-                                <ColumnDefinition
-                                  Width="18" />
-                              </Grid.ColumnDefinitions>
-                              <local:Icon
-                                Kind="wave"
-                                Foreground="{DynamicResource Accent}"
-                                VerticalAlignment="Top"
-                                Margin="0,1,0,0" />
-                              <StackPanel
-                                Grid.Column="1">
-                                <TextBlock
-                                  Text="串口绘图" />
-                              </StackPanel>
-                              <local:Icon
-                                Kind="chevron"
-                                Grid.Column="2"
-                                Width="12"
-                                Height="12" />
-                            </Grid>
-                          </Button>
-                          <Button
-                            Style="{StaticResource WelcomeAction}"
-                            Click="Extensions_Click">
-                            <Grid>
-                              <Grid.ColumnDefinitions>
-                                <ColumnDefinition
-                                  Width="34" />
-                                <ColumnDefinition />
-                                <ColumnDefinition
-                                  Width="18" />
-                              </Grid.ColumnDefinitions>
-                              <local:Icon
-                                Kind="plug"
-                                Foreground="{DynamicResource Accent}"
-                                VerticalAlignment="Top"
-                                Margin="0,1,0,0" />
-                              <StackPanel
-                                Grid.Column="1">
-                                <TextBlock
-                                  Text="插件与扩展" />
-                              </StackPanel>
-                              <local:Icon
-                                Kind="chevron"
-                                Grid.Column="2"
-                                Width="12"
-                                Height="12" />
-                            </Grid>
-                          </Button>
+                            Style="{StaticResource WelcomeShortcut}"
+                            Tag="image"
+                            Content="外观设置"
+                            Click="Appearance_Click" />
                         </StackPanel>
                       </Grid>
-                      <Border
-                        Grid.Row="2"
-                        BorderBrush="{DynamicResource Border}"
-                        BorderThickness="0,1,0,0"
-                        Padding="0,16,0,0"
-                        Margin="0,24,0,0">
-                        <DockPanel>
-                          <TextBlock
-                            DockPanel.Dock="Right"
-                            Text="{x:Static local:ProductInfo.PreviewVersion}"
-                            FontSize="{DynamicResource WorkbenchCaptionSize}"
-                            Foreground="{DynamicResource Muted}" />
-                        </DockPanel>
-                      </Border>
-                    </Grid>
+                    </StackPanel>
                   </ScrollViewer>
                 </Border>
               </TabItem>
@@ -1892,6 +2126,8 @@
                       <Button
                         DockPanel.Dock="Right"
                         x:Name="BuildAssemblyButton"
+                        Style="{StaticResource LabeledToolButton}"
+                        MinHeight="26"
                         Content="查看汇编"
                         Padding="9,2"
                         Margin="4,0,0,0"
@@ -1903,12 +2139,62 @@
                       <Button
                         DockPanel.Dock="Right"
                         x:Name="OutlineToggle"
+                        Style="{StaticResource LabeledToolButton}"
+                        MinHeight="26"
                         Content="文件结构"
+                        AutomationProperties.Name="文件结构"
                         Padding="9,2"
                         Margin="0"
                         ToolTip="显示 / 隐藏当前文件的函数与变量"
                         Click="ToggleOutline_Click" />
                       <StackPanel
+                        x:Name="MarkdownModes"
+                        DockPanel.Dock="Right"
+                        Visibility="Collapsed"
+                        Orientation="Horizontal"
+                        Margin="0,0,5,0">
+                        <Button
+                          x:Name="MarkdownSourceButton"
+                          Style="{StaticResource LabeledToolButton}"
+                          MinHeight="26"
+                          Content="源码"
+                          Padding="8,2"
+                          ToolTip="编辑 Markdown 源码"
+                          Click="MarkdownMode_Click" />
+                        <Button
+                          x:Name="MarkdownSplitButton"
+                          Style="{StaticResource LabeledToolButton}"
+                          MinHeight="26"
+                          Content="分栏"
+                          Padding="8,2"
+                          ToolTip="编辑并实时预览"
+                          Click="MarkdownMode_Click" />
+                        <Button
+                          x:Name="MarkdownPreviewButton"
+                          Style="{StaticResource LabeledToolButton}"
+                          MinHeight="26"
+                          Content="预览"
+                          Padding="8,2"
+                          ToolTip="阅读 Markdown 文档"
+                          Click="MarkdownMode_Click" />
+                      </StackPanel>
+                      <ComboBox
+                        x:Name="MarkdownModePicker"
+                        DockPanel.Dock="Right"
+                        Visibility="Collapsed"
+                        AutomationProperties.Name="Markdown 视图"
+                        Margin="0,1,4,1"
+                        Padding="4,2"
+                        SelectionChanged="MarkdownModePicker_SelectionChanged">
+                        <ComboBoxItem
+                          Content="源码" />
+                        <ComboBoxItem
+                          Content="分栏" />
+                        <ComboBoxItem
+                          Content="预览" />
+                      </ComboBox>
+                      <StackPanel
+                        x:Name="EditorUndoTools"
                         DockPanel.Dock="Right"
                         Orientation="Horizontal"
                         Margin="0,0,10,0">
@@ -1953,7 +2239,8 @@
                       </StackPanel>
                       <TextBlock
                         x:Name="EditorBreadcrumb"
-                        FontSize="{DynamicResource WorkbenchCaptionSize}"
+                        FontSize="{DynamicResource WorkbenchDetailSize}"
+                        ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
                         Foreground="{DynamicResource Muted}"
                         TextTrimming="CharacterEllipsis"
                         VerticalAlignment="Center" />
@@ -1974,34 +2261,71 @@
                         MinWidth="0"
                         MaxWidth="480" />
                     </Grid.ColumnDefinitions>
-                    <local:SafeTextEditor
-                      x:Name="SourceEditor"
-                      Background="Transparent"
-                      Foreground="{DynamicResource Text}"
-                      BorderThickness="0"
-                      ShowLineNumbers="True"
-                      FontFamily="Cascadia Mono, Consolas"
-                      FontSize="14"
-                      HorizontalScrollBarVisibility="Auto"
-                      VerticalScrollBarVisibility="Auto"
-                      IsReadOnly="True"
-                      Padding="12,14,12,14"
-                      TextChanged="SourceEditor_TextChanged"
-                      TextOptions.TextFormattingMode="Display"
-                      TextOptions.TextRenderingMode="ClearType" />
+                    <Grid
+                      x:Name="DocumentBody"
+                      ClipToBounds="True">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition
+                          Width="*" />
+                        <ColumnDefinition
+                          Width="0" />
+                        <ColumnDefinition
+                          Width="0" />
+                      </Grid.ColumnDefinitions>
+                      <Grid.RowDefinitions>
+                        <RowDefinition
+                          Height="*" />
+                        <RowDefinition
+                          Height="0" />
+                        <RowDefinition
+                          Height="0" />
+                      </Grid.RowDefinitions>
+                      <local:SafeTextEditor
+                        x:Name="SourceEditor"
+                        Background="Transparent"
+                        Foreground="{DynamicResource Text}"
+                        BorderThickness="0"
+                        ShowLineNumbers="True"
+                        FontFamily="Cascadia Mono, Consolas"
+                        FontSize="14"
+                        HorizontalScrollBarVisibility="Auto"
+                        VerticalScrollBarVisibility="Auto"
+                        IsReadOnly="True"
+                        Padding="12,14,12,14"
+                        TextChanged="SourceEditor_TextChanged"
+                        TextOptions.TextFormattingMode="Display"
+                        TextOptions.TextRenderingMode="ClearType" />
+                      <GridSplitter
+                        x:Name="MarkdownDivider"
+                        Grid.Column="1"
+                        Visibility="Collapsed"
+                        Style="{StaticResource PaneSplitter}"
+                        HorizontalAlignment="Stretch"
+                        VerticalAlignment="Stretch"
+                        ResizeDirection="Columns"
+                        ResizeBehavior="PreviousAndNext" />
+                      <FlowDocumentScrollViewer
+                        x:Name="MarkdownPreview"
+                        Grid.Column="2"
+                        Visibility="Collapsed"
+                        AutomationProperties.Name="Markdown 文档预览"
+                        IsToolBarVisible="False"
+                        Background="Transparent"
+                        Foreground="{DynamicResource Text}"
+                        VerticalScrollBarVisibility="Auto"
+                        HorizontalScrollBarVisibility="Disabled" />
+                    </Grid>
                     <GridSplitter
                       Grid.Column="1"
                       x:Name="OutlineSplitter"
                       HorizontalAlignment="Stretch"
                       ResizeDirection="Columns"
                       ResizeBehavior="PreviousAndNext"
-                      Background="{DynamicResource Border}" />
+                      Style="{StaticResource PaneSplitter}" />
                     <Border
                       Grid.Column="2"
                       x:Name="OutlinePanel"
-                      Background="{DynamicResource ToolSurface}"
-                      BorderBrush="{DynamicResource Border}"
-                      BorderThickness="1,0,0,0"
+                      Background="{DynamicResource PaneSurface}"
                       ClipToBounds="True">
                       <Grid>
                         <Grid.RowDefinitions>
@@ -2045,15 +2369,23 @@
                           <TextBox
                             x:Name="OutlineSearch"
                             Margin="0"
-                            Padding="6,4"
+                            Padding="27,4,5,4"
                             ToolTip="筛选函数、全局变量和类型；展开函数查看局部变量"
                             AutomationProperties.Name="搜索函数或全局变量"
                             TextChanged="OutlineSearch_TextChanged" />
+                          <local:Icon
+                            Kind="search"
+                            HorizontalAlignment="Left"
+                            Margin="7,0,0,0"
+                            Width="15"
+                            Height="15"
+                            IsHitTestVisible="False" />
                           <TextBlock
                             x:Name="OutlineSearchHint"
                             Text="搜索函数 / 全局变量…"
+                            TextTrimming="CharacterEllipsis"
                             Foreground="{DynamicResource Muted}"
-                            Margin="7,0"
+                            Margin="29,0,6,0"
                             VerticalAlignment="Center"
                             IsHitTestVisible="False">
                             <TextBlock.Style>
@@ -2089,6 +2421,9 @@
                           PreviewMouseLeftButtonUp="OutlineTree_MouseUp"
                           PreviewKeyDown="OutlineTree_KeyDown">
                           <TreeView.Resources>
+                            <SolidColorBrush
+                              x:Key="{x:Static SystemColors.ControlBrushKey}"
+                              Color="Transparent" />
                             <HierarchicalDataTemplate
                               DataType="{x:Type local:EditorOutlineNode}"
                               ItemsSource="{Binding Children}">
@@ -2271,7 +2606,7 @@
                                         <Setter
                                           TargetName="Row"
                                           Property="Background"
-                                          Value="{DynamicResource Panel}" />
+                                          Value="{DynamicResource SelectionSurface}" />
                                       </Trigger>
                                       <Trigger
                                         Property="IsEnabled"
@@ -2308,6 +2643,7 @@
                     <DockPanel>
                       <TextBlock
                         x:Name="EditorPosition"
+                        Margin="12,0,0,0"
                         DockPanel.Dock="Right"
                         Foreground="{DynamicResource Muted}"
                         FontSize="{DynamicResource WorkbenchCaptionSize}" />
@@ -2327,11 +2663,15 @@
                 Visibility="Collapsed">
                 <Border
                   Background="{DynamicResource EditorSurface}">
-                  <DockPanel>
+                  <DockPanel
+                    x:Name="StcPage"
+                    SizeChanged="ProjectForm_SizeChanged">
                     <StackPanel
+                      x:Name="StcPageHeader"
                       DockPanel.Dock="Top"
                       Margin="24,16,24,8">
                       <TextBlock
+                        x:Name="StcPageTitle"
                         Text="STC 下载配置"
                         FontSize="22"
                         FontWeight="SemiBold" />
@@ -2339,37 +2679,52 @@
                         x:Name="StcDownloadTarget"
                         Foreground="{DynamicResource Muted}"
                         Margin="0,6,0,8"
-                        TextWrapping="Wrap" />
-                      <WrapPanel>
+                        TextTrimming="CharacterEllipsis"
+                        ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                      <WrapPanel
+                        x:Name="StcPageActions">
                         <Button
                           Content="连接与时钟"
+                          ToolTip="连接与时钟"
+                          AutomationProperties.Name="连接与时钟"
                           Tag="connection"
                           Click="StcDownloadSection_Click"
                           Margin="0,0,8,4" />
                         <Button
                           Content="硬件选项"
+                          ToolTip="硬件选项"
+                          AutomationProperties.Name="硬件选项"
                           Tag="hardware"
                           Click="StcDownloadSection_Click"
                           Margin="0,0,8,4" />
                         <Button
                           Content="调试配套"
+                          ToolTip="调试配套"
+                          AutomationProperties.Name="调试配套"
                           Tag="debug"
                           Click="StcDownloadSection_Click"
                           Margin="0,0,8,4" />
                         <Button
                           x:Name="SaveStcHardwareButton"
                           Content="保存下载配置"
+                          ToolTip="保存下载配置"
+                          AutomationProperties.Name="保存下载配置"
                           Style="{StaticResource PrimaryButton}"
                           Click="SaveStcDownloadPage_Click"
                           Margin="0,0,0,4" />
                       </WrapPanel>
-                      <TextBlock
-                        x:Name="StcDownloadPageStatus"
-                        TextWrapping="Wrap"
-                        Foreground="{DynamicResource Muted}"
-                        Margin="0,4,0,0" />
+                      <ScrollViewer
+                        x:Name="StcStatusScroll"
+                        VerticalScrollBarVisibility="Auto">
+                        <TextBlock
+                          x:Name="StcDownloadPageStatus"
+                          TextWrapping="Wrap"
+                          ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
+                          Foreground="{DynamicResource Muted}" />
+                      </ScrollViewer>
                     </StackPanel>
                     <ScrollViewer
+                      x:Name="StcFormScroll"
                       VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled">
                       <StackPanel
@@ -2633,10 +2988,13 @@
                               FontWeight="SemiBold" />
                             <CheckBox
                               x:Name="StcModifyHardware"
-                              Content="下次下载应用下方硬件选项"
                               Margin="0,12,0,8"
                               Checked="StcHardware_Changed"
-                              Unchecked="StcHardware_Changed" />
+                              Unchecked="StcHardware_Changed">
+                              <TextBlock
+                                Text="下次下载应用下方硬件选项"
+                                TextWrapping="Wrap" />
+                            </CheckBox>
                             <TextBlock
                               x:Name="StcHardwareHelp"
                               TextWrapping="Wrap"
@@ -2707,9 +3065,12 @@
                 <Border
                   Background="{DynamicResource EditorSurface}">
                   <ScrollViewer
+                    x:Name="PackagesScroll"
                     VerticalScrollBarVisibility="Auto">
                     <Grid
-                      Margin="32,28"
+                      x:Name="PackagesBody"
+                      SizeChanged="ProjectForm_SizeChanged"
+                      Margin="16,20"
                       MaxWidth="1080"
                       HorizontalAlignment="Stretch">
                       <Grid.RowDefinitions>
@@ -2772,11 +3133,16 @@
                         Grid.Row="1"
                         Visibility="Collapsed">
                         <StackPanel
+                          x:Name="DeviceOverview"
                           Width="580"
                           Margin="0,0,20,20">
-                          <DockPanel>
+                          <WrapPanel>
+                            <TextBlock
+                              Text="当前工程 · 器件与模板"
+                              FontSize="23"
+                              FontWeight="SemiBold"
+                              Margin="0,0,12,0" />
                             <Border
-                              DockPanel.Dock="Right"
                               VerticalAlignment="Center"
                               BorderBrush="{DynamicResource Border}"
                               BorderThickness="1"
@@ -2786,11 +3152,7 @@
                                 Text="芯片创建记录只读"
                                 Foreground="{DynamicResource Muted}" />
                             </Border>
-                            <TextBlock
-                              Text="当前工程 · 器件与模板"
-                              FontSize="23"
-                              FontWeight="SemiBold" />
-                          </DockPanel>
+                          </WrapPanel>
                           <TextBlock
                             x:Name="CurrentProjectName"
                             FontSize="17"
@@ -2853,6 +3215,7 @@
                             TextWrapping="Wrap" />
                           <TextBlock
                             x:Name="CurrentProjectTemplateId"
+                            TextWrapping="Wrap"
                             Foreground="{DynamicResource Muted}"
                             Margin="0,4,0,0" />
                           <TextBlock
@@ -2877,6 +3240,7 @@
                             TextWrapping="Wrap" />
                           <TextBlock
                             x:Name="CurrentProjectPackVersion"
+                            TextWrapping="Wrap"
                             Foreground="{DynamicResource Muted}"
                             Margin="0,4,0,0" />
                           <TextBlock
@@ -2892,6 +3256,7 @@
                             Margin="0,18,0,0" />
                         </StackPanel>
                         <StackPanel
+                          x:Name="ProjectSettingsCards"
                           Width="420"
                           VerticalAlignment="Top">
                           <Border
@@ -2943,18 +3308,12 @@
                                   Margin="0,8,0,0" />
                                 <StackPanel
                                   x:Name="EspressifModuleParameters">
-                                  <Grid
-                                    Margin="0,14,0,0">
-                                    <Grid.ColumnDefinitions>
-                                      <ColumnDefinition />
-                                      <ColumnDefinition
-                                        Width="10" />
-                                      <ColumnDefinition />
-                                      <ColumnDefinition
-                                        Width="10" />
-                                      <ColumnDefinition />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel>
+                                  <UniformGrid
+                                    x:Name="FlashFields"
+                                    Columns="3"
+                                    Margin="-4,10,-4,0">
+                                    <StackPanel
+                                      Margin="4">
                                       <TextBlock
                                         Text="Flash 容量"
                                         Margin="0,0,0,6" />
@@ -2967,7 +3326,7 @@
                                         AutomationProperties.Name="ESP Flash 容量 MiB" />
                                     </StackPanel>
                                     <StackPanel
-                                      Grid.Column="2">
+                                      Margin="4">
                                       <TextBlock
                                         Text="Flash 模式"
                                         Margin="0,0,0,6" />
@@ -2980,7 +3339,7 @@
                                         AutomationProperties.Name="ESP Flash 模式" />
                                     </StackPanel>
                                     <StackPanel
-                                      Grid.Column="4">
+                                      Margin="4">
                                       <TextBlock
                                         Text="Flash 频率"
                                         Margin="0,0,0,6" />
@@ -2992,16 +3351,13 @@
                                         SelectionChanged="EspressifModuleParameter_Changed"
                                         AutomationProperties.Name="ESP Flash 频率 MHz" />
                                     </StackPanel>
-                                  </Grid>
-                                  <Grid
-                                    Margin="0,14,0,0">
-                                    <Grid.ColumnDefinitions>
-                                      <ColumnDefinition />
-                                      <ColumnDefinition
-                                        Width="10" />
-                                      <ColumnDefinition />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel>
+                                  </UniformGrid>
+                                  <UniformGrid
+                                    x:Name="PsramFields"
+                                    Columns="2"
+                                    Margin="-4,6,-4,0">
+                                    <StackPanel
+                                      Margin="4">
                                       <TextBlock
                                         Text="PSRAM 接口"
                                         Margin="0,0,0,6" />
@@ -3014,9 +3370,10 @@
                                         AutomationProperties.Name="ESP PSRAM 接口" />
                                     </StackPanel>
                                     <StackPanel
-                                      Grid.Column="2">
+                                      Margin="4">
                                       <TextBlock
                                         Text="PSRAM 容量（MiB）"
+                                        TextWrapping="Wrap"
                                         Margin="0,0,0,6" />
                                       <TextBox
                                         x:Name="EspressifPsramSizeBox"
@@ -3024,13 +3381,14 @@
                                         TextChanged="EspressifPsramSize_Changed"
                                         AutomationProperties.Name="ESP 板卡声明 PSRAM 容量 MiB" />
                                     </StackPanel>
-                                  </Grid>
+                                  </UniformGrid>
                                   <StackPanel
                                     x:Name="EspressifRevisionPanel"
                                     Visibility="Collapsed"
                                     Margin="0,14,0,0">
                                     <TextBlock
                                       Text="P4 芯片版本 / 模组后缀"
+                                      TextWrapping="Wrap"
                                       Margin="0,0,0,6" />
                                     <ComboBox
                                       x:Name="EspressifRevisionPicker"
@@ -3215,10 +3573,13 @@
                                       Visibility="Collapsed">
                                       <CheckBox
                                         x:Name="StcMon51Profile"
-                                        Content="IAP15 F/L · Mon51 调试构建（保留监控资源）"
                                         Margin="0,8,0,10"
                                         Checked="StcMon51Profile_Changed"
-                                        Unchecked="StcMon51Profile_Changed" />
+                                        Unchecked="StcMon51Profile_Changed">
+                                        <TextBlock
+                                          Text="IAP15 F/L · Mon51 调试构建（保留监控资源）"
+                                          TextWrapping="Wrap" />
+                                      </CheckBox>
                                       <TextBlock
                                         Text="程序 Flash 容量上限（字节）"
                                         Style="{StaticResource SectionLabel}" />
@@ -3312,6 +3673,7 @@
                                   AutomationProperties.Name="MCU 收藏夹" />
                                 <TextBlock
                                   Text="选择收藏的 MCU…"
+                                  TextTrimming="CharacterEllipsis"
                                   IsHitTestVisible="False"
                                   Margin="10,0,30,0"
                                   VerticalAlignment="Center"
@@ -3379,15 +3741,11 @@
                               Margin="0,3,0,0" />
                           </StackPanel>
                         </DockPanel>
-                        <Grid>
-                          <Grid.ColumnDefinitions>
-                            <ColumnDefinition
-                              Width="200" />
-                            <ColumnDefinition
-                              Width="16" />
-                            <ColumnDefinition />
-                          </Grid.ColumnDefinitions>
-                          <StackPanel>
+                        <WrapPanel>
+                          <StackPanel
+                            x:Name="VendorField"
+                            Width="200"
+                            Margin="0,0,16,0">
                             <TextBlock
                               Text="器件厂商"
                               Style="{StaticResource SectionLabel}" />
@@ -3456,6 +3814,7 @@
                               </ComboBox>
                               <TextBlock
                                 Text="请选择器件厂商…"
+                                TextTrimming="CharacterEllipsis"
                                 IsHitTestVisible="False"
                                 Margin="10,0,30,0"
                                 VerticalAlignment="Center"
@@ -3481,7 +3840,8 @@
                             </Grid>
                           </StackPanel>
                           <StackPanel
-                            Grid.Column="2">
+                            x:Name="PackField"
+                            Width="364">
                             <TextBlock
                               Text="器件包"
                               Style="{StaticResource SectionLabel}" />
@@ -3505,12 +3865,13 @@
                               </ComboBox.ItemTemplate>
                             </ComboBox>
                           </StackPanel>
-                        </Grid>
+                        </WrapPanel>
                         <TextBlock
                           Text="芯片型号"
                           Style="{StaticResource SectionLabel}" />
                         <TextBlock
                           x:Name="DeviceSearchHint"
+                          TextWrapping="Wrap"
                           Text="例如 F103C8，可省略封装与温度后缀。"
                           Foreground="{DynamicResource Muted}"
                           FontSize="{DynamicResource WorkbenchDetailSize}"
@@ -3675,8 +4036,15 @@
                 Header="Git 图谱"
                 x:Name="GitGraphTab"
                 Visibility="Collapsed">
-                <local:GitGraphView
-                  x:Name="GitGraph" />
+                <Grid>
+                  <local:GitGraphView
+                    x:Name="GitGraph" />
+                  <ContentControl
+                    x:Name="GitSnapshotsHost"
+                    HorizontalContentAlignment="Stretch"
+                    VerticalContentAlignment="Stretch"
+                    Visibility="Collapsed" />
+                </Grid>
               </TabItem>
               <TabItem
                 Header="GitHub 协作"
@@ -3755,63 +4123,70 @@
                 </Grid>
               </TabItem>
               <TabItem
-                Header="工程搜索 / 修改预览"
-                x:Name="WorkspaceSearchTab"
+                Header="修改预览"
+                x:Name="EditReviewTab"
                 Visibility="Collapsed">
-                <local:WorkspaceSearchView
-                  x:Name="WorkspaceSearch" />
+                <local:WorkspaceReviewView
+                  x:Name="EditReview" />
               </TabItem>
               <TabItem
                 Header="波形演示"
                 x:Name="LabTab"
                 Visibility="Collapsed">
-                <Grid
+                <ScrollViewer
+                  x:Name="LabScroll"
+                  VerticalScrollBarVisibility="Auto"
                   Background="{DynamicResource EditorSurface}">
-                  <Grid
-                    Margin="22">
-                    <Grid.RowDefinitions>
-                      <RowDefinition
-                        Height="Auto" />
-                      <RowDefinition
-                        Height="Auto" />
-                      <RowDefinition />
-                    </Grid.RowDefinitions>
-                    <StackPanel>
-                      <TextBlock
-                        Text="数据观察"
-                        FontSize="22"
-                        FontWeight="SemiBold" />
-                      <TextBlock
-                        Text="模拟传感器 · 温度与数字状态"
-                        Foreground="{DynamicResource Muted}"
-                        Margin="0,8,0,18" />
-                    </StackPanel>
-                    <StackPanel
-                      Grid.Row="1"
-                      Orientation="Horizontal"
-                      Margin="0,0,0,18">
-                      <Button
-                        x:Name="SimulationButton"
-                        Content="连接模拟设备"
-                        Click="Simulation_Click"
-                        Margin="0,0,10,0" />
-                      <Button
-                        x:Name="RecordButton"
-                        Content="开始记录"
-                        Click="Record_Click"
-                        IsEnabled="False" />
-                      <TextBlock
-                        x:Name="FrameStatus"
-                        Text="未连接"
-                        Foreground="{DynamicResource Muted}"
-                        VerticalAlignment="Center"
-                        Margin="16,0,0,0" />
-                    </StackPanel>
-                    <local:SignalPlot
-                      Grid.Row="2"
-                      x:Name="Plot" />
-                  </Grid>
-                </Grid>
+                  <Border
+                    Padding="22"
+                    MinHeight="{Binding ViewportHeight, ElementName=LabScroll}">
+                    <Grid>
+                      <Grid.RowDefinitions>
+                        <RowDefinition
+                          Height="Auto" />
+                        <RowDefinition
+                          Height="Auto" />
+                        <RowDefinition />
+                      </Grid.RowDefinitions>
+                      <StackPanel>
+                        <TextBlock
+                          Text="数据观察"
+                          FontSize="22"
+                          FontWeight="SemiBold" />
+                        <TextBlock
+                          Text="模拟传感器 · 温度与数字状态"
+                          TextWrapping="Wrap"
+                          Foreground="{DynamicResource Muted}"
+                          Margin="0,8,0,18" />
+                      </StackPanel>
+                      <WrapPanel
+                        Grid.Row="1"
+                        Margin="0,0,0,18">
+                        <Button
+                          x:Name="SimulationButton"
+                          Content="连接模拟设备"
+                          Click="Simulation_Click"
+                          Margin="0,0,10,0" />
+                        <Button
+                          x:Name="RecordButton"
+                          Content="开始记录"
+                          Click="Record_Click"
+                          IsEnabled="False" />
+                        <TextBlock
+                          x:Name="FrameStatus"
+                          TextWrapping="Wrap"
+                          Text="未连接"
+                          Foreground="{DynamicResource Muted}"
+                          VerticalAlignment="Center"
+                          Margin="16,0,0,0" />
+                      </WrapPanel>
+                      <local:SignalPlot
+                        Grid.Row="2"
+                        MinHeight="150"
+                        x:Name="Plot" />
+                    </Grid>
+                  </Border>
+                </ScrollViewer>
               </TabItem>
               <TabItem
                 Header="AG32 引脚映射"
@@ -3869,39 +4244,89 @@
                 </Border>
               </TabItem>
               <TabItem
-                Header="插件管理"
+                x:Name="PluginDetailTab"
+                Header="插件详情"
+                Visibility="Collapsed">
+                <local:PluginDetailView
+                  x:Name="PluginDetails"
+                  Background="{DynamicResource EditorSurface}" />
+              </TabItem>
+              <TabItem
+                Header="插件工具"
                 x:Name="ExtensionsTab"
                 Visibility="Collapsed">
                 <Border
                   Background="{DynamicResource EditorSurface}">
                   <ScrollViewer
+                    x:Name="ExtensionsScroll"
                     VerticalScrollBarVisibility="Auto">
                     <StackPanel
-                      Margin="32,28"
+                      Margin="16,20"
                       MaxWidth="1100">
-                      <TextBlock
-                        Text="插件管理"
-                        FontSize="23"
-                        FontWeight="SemiBold" />
+                      <WrapPanel
+                        Margin="0,0,0,6">
+                        <TextBlock
+                          Text="插件工具"
+                          FontSize="{DynamicResource WorkbenchHeadingSize}"
+                          VerticalAlignment="Center"
+                          FontWeight="SemiBold"
+                          Margin="0,0,16,0" />
+                        <Button
+                          Content="浏览插件"
+                          Style="{StaticResource LabeledToolButton}"
+                          Click="Extensions_Click" />
+                        <Button
+                          Content="插件命令"
+                          Style="{StaticResource LabeledToolButton}"
+                          Click="JumpPluginTool_Click"
+                          Tag="Commands" />
+                        <Button
+                          Content="日志"
+                          Style="{StaticResource LabeledToolButton}"
+                          Click="JumpPluginTool_Click"
+                          Tag="Log" />
+                        <Button
+                          Content="内置工具"
+                          Style="{StaticResource LabeledToolButton}"
+                          Click="JumpPluginTool_Click"
+                          Tag="Tools" />
+                        <Button
+                          Content="AI 技能"
+                          Style="{StaticResource LabeledToolButton}"
+                          Click="JumpPluginTool_Click"
+                          Tag="Skills" />
+                        <Button
+                          Content="数据解码"
+                          Style="{StaticResource LabeledToolButton}"
+                          Click="JumpPluginTool_Click"
+                          Tag="Decode" />
+                      </WrapPanel>
                       <local:PluginManagerView
                         x:Name="PluginManager"
                         Margin="0,0,0,26" />
                       <TextBlock
+                        x:Name="ToolsHeading"
                         Text="内置工具"
                         Style="{StaticResource SectionLabel}" />
                       <Button
                         x:Name="VerifyProjectComponentsButton"
-                        Content="校验当前工程的开发环境组件"
                         IsEnabled="False"
                         Click="VerifyTools_Click"
                         HorizontalAlignment="Left"
-                        Margin="0,0,0,12" />
+                        Margin="0,0,0,12">
+                        <TextBlock
+                          Text="校验当前工程的开发环境组件"
+                          TextWrapping="Wrap" />
+                      </Button>
                       <TextBox
                         x:Name="ToolInventory"
                         IsReadOnly="True"
                         MinHeight="80"
+                        MaxHeight="220"
+                        VerticalScrollBarVisibility="Auto"
                         TextWrapping="Wrap" />
                       <TextBlock
+                        x:Name="SkillsHeading"
                         Text="AI 技能"
                         Style="{StaticResource SectionLabel}"
                         Margin="0,22,0,8" />
@@ -3915,8 +4340,7 @@
                         Text="打开工程后查看技能。"
                         TextWrapping="Wrap"
                         Margin="0,10,0,0" />
-                      <StackPanel
-                        Orientation="Horizontal"
+                      <WrapPanel
                         Margin="0,9,0,10">
                         <CheckBox
                           x:Name="ProjectSkillsEnabledToggle"
@@ -3931,7 +4355,7 @@
                           Click="SkillsRefresh_Click"
                           Margin="18,0,0,0"
                           Padding="10,5" />
-                      </StackPanel>
+                      </WrapPanel>
                       <ItemsControl
                         x:Name="SkillsList">
                         <ItemsControl.ItemTemplate>
@@ -3941,17 +4365,18 @@
                               BorderThickness="0,0,0,1"
                               Padding="0,9">
                               <StackPanel>
-                                <DockPanel
-                                  LastChildFill="False">
+                                <WrapPanel>
                                   <TextBlock
                                     Text="{Binding Name}"
+                                    TextWrapping="Wrap"
+                                    Margin="0,0,12,0"
                                     FontWeight="SemiBold" />
                                   <TextBlock
                                     Text="{Binding ScopeLabel}"
-                                    DockPanel.Dock="Right"
+                                    TextWrapping="Wrap"
                                     Foreground="{DynamicResource Muted}"
                                     FontSize="{DynamicResource WorkbenchCaptionSize}" />
-                                </DockPanel>
+                                </WrapPanel>
                                 <TextBlock
                                   Text="{Binding Description}"
                                   TextWrapping="Wrap"
@@ -3976,12 +4401,12 @@
                         Margin="0,8,0,0"
                         Visibility="Collapsed" />
                       <TextBlock
+                        x:Name="DecodeHeading"
                         Text="数据解码插件"
                         Style="{StaticResource SectionLabel}" />
                       <ComboBox
                         x:Name="PluginPicker" />
-                      <StackPanel
-                        Orientation="Horizontal"
+                      <WrapPanel
                         Margin="0,14,0,12">
                         <TextBox
                           x:Name="PluginInput"
@@ -3989,16 +4414,20 @@
                           Width="190"
                           Margin="0,0,12,0" />
                         <Button
+                          x:Name="DecodePluginButton"
                           Content="运行解码器"
                           Click="Decode_Click" />
-                      </StackPanel>
+                      </WrapPanel>
                       <TextBox
                         x:Name="PluginOutput"
                         IsReadOnly="True"
                         MinHeight="140"
+                        MaxHeight="260"
+                        VerticalScrollBarVisibility="Auto"
                         TextWrapping="Wrap" />
                       <TextBlock
                         Text="仅运行你信任的插件。插件具有当前用户权限。"
+                        TextWrapping="Wrap"
                         Foreground="{DynamicResource Muted}"
                         FontSize="{DynamicResource WorkbenchDetailSize}"
                         Margin="0,16,0,0" />
@@ -4010,15 +4439,16 @@
             <GridSplitter
               Grid.Row="1"
               HorizontalAlignment="Stretch"
-              Background="{DynamicResource Background}"
+              Style="{StaticResource PaneSplitter}"
               ResizeDirection="Rows"
               ResizeBehavior="PreviousAndNext" />
             <Grid
               Grid.Row="2"
               x:Name="BottomPanel"
-              Background="{DynamicResource ToolSurface}">
+              Background="{DynamicResource PaneSurface}">
               <TabControl
-                x:Name="BottomTabs">
+                x:Name="BottomTabs"
+                Background="Transparent">
                 <TabControl.Resources>
                   <Style
                     TargetType="TabPanel">
@@ -4164,9 +4594,8 @@
             x:Name="AiSidebar"
             Grid.Column="5"
             Visibility="Collapsed"
-            Background="{DynamicResource ToolSurface}"
-            BorderBrush="{DynamicResource Border}"
-            BorderThickness="1,0,0,0">
+            Background="{DynamicResource PaneSurface}"
+            CornerRadius="6">
             <Grid
               Margin="12,0,12,10">
               <Grid.RowDefinitions>
@@ -4775,39 +5204,150 @@
             Grid.Column="4"
             Visibility="Collapsed"
             HorizontalAlignment="Stretch"
-            Background="{DynamicResource Border}"
+            Style="{StaticResource SidebarSplitter}"
             ResizeDirection="Columns"
             ResizeBehavior="PreviousAndNext" />
           <Border
+            x:Name="UtilityRail"
             Grid.Column="6"
-            Background="{DynamicResource ChromeSurface}"
-            BorderBrush="{DynamicResource Border}"
-            BorderThickness="1,0,0,0">
-            <StackPanel>
-              <Button
-                Style="{StaticResource RightRailButton}"
-                ToolTip="欢迎页"
-                Click="Welcome_Click">
-                <local:Icon
-                  Kind="home" />
-              </Button>
-              <Button
-                Style="{StaticResource RightRailButton}"
-                ToolTip="外观与背景"
-                Click="Appearance_Click">
-                <local:Icon
-                  Kind="image" />
-              </Button>
-            </StackPanel>
+            Background="{DynamicResource ChromeSurface}">
+            <DockPanel>
+              <StackPanel
+                DockPanel.Dock="Bottom">
+                <Button
+                  x:Name="HomeRailButton"
+                  Style="{StaticResource RightRailButton}"
+                  local:ToolRail.Caption="首页"
+                  Tag="{Binding IsSelected, ElementName=WelcomeTab}"
+                  AutomationProperties.Name="欢迎页"
+                  ToolTip="欢迎页"
+                  Click="Welcome_Click">
+                  <local:Icon
+                    Kind="home" />
+                </Button>
+              </StackPanel>
+              <ScrollViewer
+                VerticalScrollBarVisibility="Hidden"
+                HorizontalScrollBarVisibility="Disabled">
+                <StackPanel>
+                  <Button
+                    x:Name="AiToggleButton"
+                    Style="{StaticResource RightRailButton}"
+                    local:ToolRail.Caption="AI"
+                    Tag="{Binding IsVisible, ElementName=AiSidebar}"
+                    ToolTip="打开右侧 AI 助手"
+                    AutomationProperties.Name="打开右侧 AI 助手"
+                    Click="AiAssistant_Click">
+                    <local:Icon
+                      Kind="ai" />
+                  </Button>
+                  <Button
+                    x:Name="OutlineRailButton"
+                    Style="{StaticResource RightRailButton}"
+                    local:ToolRail.Caption="结构"
+                    Tag="{Binding IsVisible, ElementName=OutlinePanel}"
+                    IsEnabled="{Binding IsVisible, ElementName=EditorSurface}"
+                    ToolTipService.ShowOnDisabled="True"
+                    ToolTip="文件结构"
+                    AutomationProperties.Name="文件结构"
+                    Click="ToggleOutline_Click">
+                    <local:Icon
+                      Kind="structure" />
+                  </Button>
+                </StackPanel>
+              </ScrollViewer>
+            </DockPanel>
           </Border>
+          <Border
+            Grid.Column="6"
+            Style="{StaticResource SidebarDivider}"
+            HorizontalAlignment="Left" />
         </Grid>
         <Border
-          Grid.Row="6"
-          Background="{DynamicResource ChromeSurface}"
-          BorderBrush="{DynamicResource Border}"
-          BorderThickness="0,1,0,0">
+          Grid.Row="5"
+          Background="{DynamicResource ChromeSurface}">
           <DockPanel
             Margin="12,3">
+            <StackPanel
+              x:Name="BuildProgressPanel"
+              DockPanel.Dock="Left"
+              Orientation="Horizontal"
+              VerticalAlignment="Center"
+              Margin="0,0,12,0"
+              Visibility="Collapsed">
+              <ProgressBar
+                x:Name="BuildProgress"
+                Width="144"
+                Height="8"
+                VerticalAlignment="Center"
+                Background="{DynamicResource Border}"
+                Foreground="{DynamicResource DiagnosticSuccess}"
+                AutomationProperties.Name="当前编译阶段进度">
+                <ProgressBar.Template>
+                  <ControlTemplate
+                    TargetType="ProgressBar">
+                    <Border
+                      x:Name="PART_Track"
+                      Background="{TemplateBinding Background}"
+                      CornerRadius="4">
+                      <Decorator
+                        x:Name="PART_Indicator"
+                        HorizontalAlignment="Left">
+                        <Border
+                          x:Name="Fill"
+                          Background="{TemplateBinding Foreground}"
+                          CornerRadius="4">
+                          <Border.RenderTransform>
+                            <TranslateTransform
+                              x:Name="Sweep" />
+                          </Border.RenderTransform>
+                        </Border>
+                      </Decorator>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                      <Trigger
+                        Property="IsIndeterminate"
+                        Value="True">
+                        <Setter
+                          TargetName="Fill"
+                          Property="Width"
+                          Value="36" />
+                        <Setter
+                          TargetName="Fill"
+                          Property="HorizontalAlignment"
+                          Value="Left" />
+                        <Trigger.EnterActions>
+                          <BeginStoryboard
+                            Name="Slide">
+                            <Storyboard>
+                              <DoubleAnimation
+                                Storyboard.TargetName="Sweep"
+                                Storyboard.TargetProperty="X"
+                                From="0"
+                                To="108"
+                                Duration="0:0:1"
+                                AutoReverse="True"
+                                RepeatBehavior="Forever" />
+                            </Storyboard>
+                          </BeginStoryboard>
+                        </Trigger.EnterActions>
+                        <Trigger.ExitActions>
+                          <RemoveStoryboard
+                            BeginStoryboardName="Slide" />
+                        </Trigger.ExitActions>
+                      </Trigger>
+                    </ControlTemplate.Triggers>
+                  </ControlTemplate>
+                </ProgressBar.Template>
+              </ProgressBar>
+              <TextBlock
+                x:Name="BuildProgressLabel"
+                Margin="8,0,0,0"
+                MinWidth="36"
+                VerticalAlignment="Center"
+                FontSize="{DynamicResource WorkbenchCaptionSize}"
+                Foreground="{DynamicResource DiagnosticSuccess}" />
+            </StackPanel>
             <StackPanel
               DockPanel.Dock="Right"
               Orientation="Horizontal"
@@ -4831,11 +5371,25 @@
                 Foreground="{DynamicResource Muted}"
                 Margin="12,0" />
               <TextBlock
+                x:Name="StatusProductVersion"
                 Text="{x:Static local:ProductInfo.DisplayName}"
                 FontSize="{DynamicResource WorkbenchCaptionSize}"
                 Foreground="{DynamicResource Muted}"
                 Margin="12,0" />
+              <Button
+                x:Name="IdeUpdateNotice"
+                Style="{StaticResource LinkButton}"
+                Visibility="Collapsed"
+                FontSize="{DynamicResource WorkbenchCaptionSize}"
+                Padding="4,0"
+                Margin="8,0"
+                Click="IdeUpdateNotice_Click" />
             </StackPanel>
+            <local:Icon
+              Kind="info"
+              Width="14"
+              Height="14"
+              Margin="0,0,7,0" />
             <TextBlock
               x:Name="Status"
               ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"

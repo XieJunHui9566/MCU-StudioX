@@ -29,15 +29,22 @@ internal sealed class PluginMcuPinContextMenu : ContextMenu
         SetResourceReference(StyleProperty, "CodeContextMenu");
         PlacementTarget = anchor;
         Placement = PlacementMode.Right;
-        MinWidth = 170;
-        Items.Add(new MenuItem { Header = pin.Name, IsEnabled = false });
-        LabelBox = new TextBox { Text = pin.Label, MaxLength = 128, MinWidth = 180, Margin = new Thickness(6) };
+        MinWidth = 220;
+        MaxWidth = Math.Min(480, SystemParameters.WorkArea.Width);
+        Items.Add(new MenuItem { Header = new TextBlock { Text = "PIN " + pin.Position + " · " + pin.Name, TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold }, IsEnabled = false });
+        LabelBox = new TextBox { Text = pin.Label, MaxLength = 128, MinWidth = 180, Margin = new Thickness(0, 4, 0, 0), IsEnabled = pin.CanEditMetadata };
         AutomationProperties.SetName(LabelBox, "引脚用户名称");
-        ApplyLabelItem = new MenuItem { Header = "应用名称" };
-        var name = new MenuItem { Header = "设置用户名称", IsEnabled = pin.CanEditMetadata };
-        name.Items.Add(new MenuItem { Header = LabelBox, StaysOpenOnClick = true, Focusable = false });
-        name.Items.Add(ApplyLabelItem);
-        Items.Add(name);
+        ApplyLabelItem = new MenuItem { Header = "应用名称", IsEnabled = pin.CanEditMetadata };
+        if (pin.CanEditMetadata)
+        {
+            // 保持输入框与提交动作在同一菜单内，跨过二级菜单边缘不会收起输入框。
+            var editor = new StackPanel();
+            editor.Children.Add(new TextBlock { Text = "用户名称" });
+            editor.Children.Add(LabelBox);
+            Items.Add(new MenuItem { Header = editor, StaysOpenOnClick = true, Focusable = false });
+            Items.Add(ApplyLabelItem);
+            Items.Add(new Separator());
+        }
         LockItem = new MenuItem
         {
             Header = pin.Locked ? "解除引脚锁定" : "锁定引脚",

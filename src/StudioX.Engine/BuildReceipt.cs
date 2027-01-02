@@ -12,43 +12,42 @@ internal sealed record BuildReceipt(ProjectManifest Project, string ToolFingerpr
     internal static async Task WriteAsync(string root, ProjectManifest project, string fingerprint, string[] images, CancellationToken token, string? sourceStamp = null,
         string[]? analysisFiles = null)
     {
-        var entries = new List<BuiltImage>();
-        foreach (var image in images)
+        var sdcc = project.ToolsetId is "stc.sdcc" or Mx251Profile.ToolsetId;
+        var elfImage = project.Kind is ProjectKind.CubeMx or ProjectKind.Vendor || Py32PackTarget.Supports(project);
+        var cdb = sdcc && !elfImage && (await ProjectBuildSettings.ReadAsync(root, token)).DebugInfo == CompilerDebugInfo.Standard;
+        string Relative(string path) => Path.GetRelativePath(root, path).Replace('\\', '/');
+        string? Symbols(string image)
         {
-            var relative = Path.GetRelativePath(root, image).Replace('\\', '/');
-            await using var stream = File.OpenRead(PathBoundary.Resolve(root, relative));
-            var sdcc = project.ToolsetId is "stc.sdcc" or Mx251Profile.ToolsetId;
-            var symbols = project.Kind == ProjectKind.CubeMx ? image : sdcc ?
-                (await ProjectBuildSettings.ReadAsync(root, token)).DebugInfo == CompilerDebugInfo.Standard ? Path.ChangeExtension(image, ".cdb") : "" : Path.ChangeExtension(image, ".elf");
-            var imageHash = Convert.ToHexString(await SHA256.HashDataAsync(stream, token));
-            string? symbolsHash = null;
-            if (symbols == image)
+            if (elfImage)
             {
-                // CubeMX 使用同一个 ELF 下载和调试，两侧绑定同一次读取。
-                symbolsHash = imageHash;
+                return Relative(image);
             }
-            else if (File.Exists(symbols))
+            if (sdcc && !cdb)
             {
-                await using var elf = File.OpenRead(symbols);
-                symbolsHash = Convert.ToHexString(await SHA256.HashDataAsync(elf, token));
+                return null;
             }
-            entries.Add(new(relative, project.Kind == ProjectKind.CubeMx ? "elf" : sdcc ? "ihex" : "bin", imageHash,
-                symbolsHash is null ? null : Path.GetRelativePath(root, symbols).Replace('\\', '/'), symbolsHash));
+            var path = Path.ChangeExtension(image, sdcc ? ".cdb" : ".elf");
+            return File.Exists(path) ? Relative(path) : null;
         }
+
+        // 固件、符号及分析文件独立计算哈希。同一 ELF 兼作镜像和符号时仍只读取一次。
+        var targets = images.Select(image => (Image: Relative(image), Symbols: Symbols(image))).ToArray();
+        var analysisPaths = analysisFiles?.Select(Relative).ToArray();
+        var files = targets.Select(t => t.Image).Concat(targets.Select(t => t.Symbols).OfType<string>())
+            .Concat(analysisPaths ?? []).Distinct(StringComparer.Ordinal).ToArray();
+        var digests = new string[files.Length];
+        await BuildParallelism.HashFilesAsync(Enumerable.Range(0, files.Length), files.Length, token, (i, stop) =>
+        {
+            using var stream = File.OpenRead(PathBoundary.Resolve(root, files[i]));
+            digests[i] = Convert.ToHexString(ToolsetCatalog.HashToolFile(stream, stop));
+        });
+        var hashes = files.Zip(digests).ToDictionary(pair => pair.First, pair => pair.Second, StringComparer.Ordinal);
+        var entries = targets.Select(t => new BuiltImage(t.Image, elfImage ? "elf" : sdcc ? "ihex" : "bin",
+            hashes[t.Image], t.Symbols, t.Symbols is null ? null : hashes[t.Symbols])).ToArray();
         var sources = project.ToolsetId == "stc.sdcc" && entries.Any(entry => entry.SymbolsPath is not null) ? await StcDebugArtifacts.ReadCompiledSourcesAsync(root, token) : null;
-        Dictionary<string, string>? analysis = null;
-        if (analysisFiles is not null)
-        {
-            analysis = new(StringComparer.Ordinal);
-            foreach (var file in analysisFiles)
-            {
-                var relative = Path.GetRelativePath(root, file).Replace('\\', '/');
-                await using var stream = File.OpenRead(PathBoundary.Resolve(root, relative));
-                analysis.Add(relative, Convert.ToHexString(await SHA256.HashDataAsync(stream, token)));
-            }
-        }
+        var analysis = analysisPaths?.ToDictionary(path => path, path => hashes[path], StringComparer.Ordinal);
         var assembly = await BuildAssemblyService.CaptureAsync(root, project, token);
-        await JsonStore.WriteAsync(PathBoundary.Resolve(root, RelativePath), new BuildReceipt(project, fingerprint, entries.ToArray(), sourceStamp,
+        await JsonStore.WriteAsync(PathBoundary.Resolve(root, RelativePath), new BuildReceipt(project, fingerprint, entries, sourceStamp,
             CompiledSources: sources, AnalysisInputs: analysis, AssemblyFiles: assembly), token);
     }
 

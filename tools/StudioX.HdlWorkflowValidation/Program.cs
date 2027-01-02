@@ -2,6 +2,11 @@ using StudioX.Engine;
 using StudioX.Engine.Hdl;
 using StudioX.Foundation;
 
+if (args is ["--icarus-isolation", var runtime, var destination])
+{
+    await IcarusIsolationChecks.RunAsync(Path.GetFullPath(runtime), Path.GetFullPath(destination));
+    return;
+}
 var repository = Path.GetFullPath(args[0]);
 var output = Path.GetFullPath(args[1]);
 var original = Path.GetFullPath(args[2]);

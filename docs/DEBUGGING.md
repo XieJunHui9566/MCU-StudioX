@@ -6,7 +6,7 @@ STC SDCC 工程通过顶部「调试」或 Ctrl+F5 直接使用下载按钮旁�
 
 PIC 按准确型号的片上资源开放 PICkit3/MDB。启动时先构建调试固件，备份原程序，再写入、校验并加载调试执行体；退出后恢复和核验原程序。PIC16F877A 仅有一个程序断点。普通下载不自动备份的规则不改变独立调试会话的恢复要求，详见 [PIC 调试](PIC.md#pic16--pickit3-调试)。
 
-新增「调试 → OpenOCD 变量绘图」：复用当前调试会话读取 SRAM 全局变量并绘制波形，无需串口输出。操作、采样约束和离线验证范围见 [OpenOCD 绘图](OPENOCD-PLOT.md)。
+「调试 → OpenOCD 绘图」复用当前调试会话读取 SRAM 全局变量并绘制波形，无需串口输出。操作、采样约束和离线验证范围见 [OpenOCD 绘图](OPENOCD-PLOT.md)。
 
 工具栏「调试」使用 ST-Link 或 DAP-Link (CMSIS-DAP) / SWD、内置 OpenOCD 与 ARM GDB。STM32F1 / STM32F4 的 23 个子系列、244 个基础型号可用于器件包工程和 CubeMX CMake 导入工程。CubeMX 导入另有 [15 个系列的扩展目录](CUBEMX_IMPORT.md#器件识别与硬件入口)，按具体型号、内核、浮点能力和存储布局匹配 Cortex-M0、M0+、M3、M4、M7、M33。寄存器、栈帧和变量在连接后从目标读取。SCB 故障现场采集仅对 M3、M4、M7 开放。
 
@@ -37,11 +37,13 @@ DAP 使用内置 `interface/cmsis-dap.cfg`，保留 OpenOCD 的自动后端选�
 
 下载和调试通过用户级文件锁互斥，同一时间只允许一个 StudioX 探针会话。调试端口动态分配且只绑定回环地址；只连接本次 OpenOCD 明确报告已监听的端口。会话进程加入 Windows Job Object，IDE 异常退出时回收子进程。异常断线仍可能使目标暂停，界面不会声称芯片已恢复；重新连接后可复位或运行。
 
-### STM32F103 与 ST-Link
+### STM32 的 ST-Link 与 CMSIS-DAP
 
-器件包和 CubeMX 工程共用已核对的 F103 调试配置。ST-Link 调试按配置速度和随包 F1 脚本初始值 1000 kHz 的较小者运行，避免下载默认值覆盖初始速度。下载配置和序列号保持不变。中文路径下，器件包调试使用相对工程目录的 ELF 快照和目标脚本，CubeMX 仍使用独立会话目录。
+器件包和 CubeMX 工程共用[下载与调试的 SWD 限速规则](DOWNLOAD.md#stm32-swd)。连接向导显示传给 OpenOCD 的速度。中文路径下，器件包调试使用相对工程目录的 ELF 快照和目标脚本，CubeMX 使用独立会话目录。开始连接前重新核对用户确认的型号、探针、序列号和速度。设置变化会中止本次连接。
 
 默认使用 ST-Link 直连接口。若 OpenOCD 明确报告固件只支持 HLA，可在连接窗口选择旧版兼容模式并重新连接。该模式仅作用于本次调试，退出时仍检查恢复运行。连接失败不会自动重试、复位、修改芯片标识或跳过固件校验。[OpenOCD 的 ST-Link 接口说明](https://openocd.org/doc/html/Debug-Adapter-Configuration.html)列出了固件限制。只有用户明确选择并接好 NRST 时才使用[复位连接](https://openocd.org/doc/html/Reset-Configuration.html)。
+
+随包 [STM32H7 脚本](https://github.com/openocd-org/openocd/blob/e5888bda3/tcl/target/stm32h7x.cfg#L135-L145)在识别时通过 AXI 访问 DBGMCU。按住 NRST 时这条路径不可用，因此 H7 仅提供普通附加。CMSIS-DAP 不使用 ST-Link 的 HLA 或复位连接。MCP 的 `debug_start_hardware` 可显式传入 `useStLinkHla=true`，需逐次授权。
 
 离线验证入口为 `StudioX.DebugValidation --f103-stlink <runtime> <new-output>` 和 `--stm32-unicode <F103.mcupack> <runtime> <new-output>`。前者检查目录中所有 F103 的两套连接参数，再以 C8T6 为例用随包 OpenOCD 的 noinit 检查两个驱动、模拟身份和容量读数及 HLA 退出事件。后者编译原生中文 HAL 工程，用本地 GDB 加载符号并绑定断点，再以配置阶段就终止的脚本验证错误管道。两者都不连接实板。调试窗口可用 `--preview-ui-style <new-output> f103-stlink` 单独检查默认选项和手动重试。
 
@@ -142,7 +144,7 @@ DAP 使用内置 `interface/cmsis-dap.cfg`，保留 OpenOCD 的自动后端选�
 
 调试期间源码只读，构建、下载和工程文件修改受控；结束后恢复。关闭、切换工程沿用未保存文件确认，不隐式保存或覆盖用户工程。断点使用文本锚点随编辑移动，已保存文件才持久化行号，放弃编辑不移动持久断点。
 
-调试命令的截止时间必须覆盖排队、标准输入写入、刷新和应答；不能等发送完成才启动计时。MDB 默认 45 秒，普通 GDB/MI 命令 20 秒，大映像校验 2 分钟；用户取消保留取消语义。MDB 结束会话时，排队与 `quit` 发送、刷新和退出共用 5 秒期限，异常后只回收本会话拥有的进程树。先取消活动命令，再等待其释放写入通道；先关闭作业对象，再等待输出读取任务，避免子进程持有管道导致退出卡住。
+调试命令的截止时间必须覆盖排队、标准输入写入、刷新和应答；不能等发送完成才启动计时。MDB 默认 45 秒，普通 GDB/MI 命令 20 秒，映像校验默认 2 分钟。STM32 的 ST-Link 和 CMSIS-DAP 根据有效字节数和速度延长校验期限，最多 30 分钟。用户可随时取消。MDB 结束会话时，排队与 `quit` 发送、刷新和退出共用 5 秒期限，异常后只回收本会话拥有的进程树。先取消活动命令，再等待其释放写入通道；先关闭作业对象，再等待输出读取任务，避免子进程持有管道导致退出卡住。
 
 断点与观察项存放在 `%LOCALAPPDATA%/MCUStudioX/debug/<工程路径摘要>.json`，不写入工程配置。示例工程位于 `%LOCALAPPDATA%/MCUStudioX/debug-examples/`。
 

@@ -40,7 +40,7 @@ internal partial class ProgrammerCalculatorView
         }
         previewTimer.Stop();
         previewTimer.Start();
-        StatusText.Text = "正在更新进制…";
+        SetStatus("正在更新进制…");
     }
 
     private Task SendAsync(string action, string? setting = null, string? choice = null, int? bit = null, string? operation = null)
@@ -94,7 +94,7 @@ internal partial class ProgrammerCalculatorView
         catch (Exception error)
         {
             diagnostic(error.ToString());
-            StatusText.Text = error.Message;
+            SetStatus(error.Message, true);
             return Task.CompletedTask;
         }
     }
@@ -149,7 +149,7 @@ internal partial class ProgrammerCalculatorView
                 {
                     lastSucceeded = false;
                     diagnostic(error.ToString());
-                    StatusText.Text = error is OperationCanceledException ? "计算器响应超时或会话已结束，可继续编辑。" : error.Message;
+                    SetStatus(error is OperationCanceledException ? "计算器响应超时或会话已结束，可继续编辑。" : error.Message, true);
                 }
                 finally
                 {

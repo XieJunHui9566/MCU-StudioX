@@ -80,11 +80,70 @@ public sealed partial class GitRepositoryService(string runtimeDirectory)
             throw new StudioXException("GIT_EXISTS", "目标目录已经包含 Git 仓库，未重新初始化。");
         }
         var result = await new ProcessRunner().RunAsync(new(Executable,
-            ["-c", "init.templateDir=", "init", "--initial-branch=main", "."], directory, TimeSpan.FromSeconds(30),
-            Environment()), token);
+            ["init", "--template=", "--initial-branch=main", "."], directory, TimeSpan.FromSeconds(30),
+            Environment())
+        {
+            RequiresUserAccess = true
+        }, token);
         if (result.ExitCode != 0 || result.TimedOut)
         {
             throw new StudioXException("GIT_INIT", "Git 初始化失败：\n" + result.StandardOutput + result.StandardError);
         }
+    }
+
+    /// <summary>只给独立工程建仓。先在同一文件系统内完成初始化，再一次发布 .git，避免覆盖并发出现的仓库。</summary>
+    public async Task<bool> InitializeUnversionedProjectAsync(string directory, CancellationToken token = default)
+    {
+        token.ThrowIfCancellationRequested();
+        var root = new DirectoryInfo(directory);
+        if (!CanInitialize(root))
+        {
+            return false;
+        }
+        RequireAvailable();
+        var staging = PathBoundary.Resolve(root.FullName, ".studiox/git-init-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(staging);
+        try
+        {
+            await InitializeAsync(staging, token).ConfigureAwait(false);
+            // 不改写已有工程的 .gitignore。私有构建输出默认从本地 Git 工作区排除。
+            var exclude = PathBoundary.Resolve(staging, ".git/info/exclude");
+            Directory.CreateDirectory(Path.GetDirectoryName(exclude)!);
+            await File.WriteAllTextAsync(exclude, ".build/\nbuild/\ncmake-build-*/\n.studiox/debug.json\n.studiox/breakpoints.json\n*.user\n", token)
+                .ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            if (!CanInitialize(root))
+            {
+                return false;
+            }
+            Directory.Move(PathBoundary.Resolve(staging, ".git"), Path.Combine(root.FullName, ".git"));
+            return true;
+        }
+        finally
+        {
+            Directory.Delete(staging, recursive: true);
+        }
+    }
+
+    private static bool CanInitialize(DirectoryInfo root)
+    {
+        // .git 也可能是 worktree 或子模块的指向文件，不解析其路径，不进入父仓库。
+        for (var current = root; current is not null; current = current.Parent)
+        {
+            current.Refresh();
+            if (!current.Exists || (current.Attributes & FileAttributes.ReparsePoint) != 0 ||
+                new FileInfo(Path.Combine(current.FullName, ".git")).Attributes != (FileAttributes)(-1))
+
+            {
+                return false;
+            }
+            if (File.Exists(Path.Combine(current.FullName, "HEAD")) &&
+                Directory.Exists(Path.Combine(current.FullName, "objects")) && Directory.Exists(Path.Combine(current.FullName, "refs")))
+
+            {
+                return false;
+            }
+        }
+        return root.Parent is not null && File.Exists(PathBoundary.Resolve(root.FullName, ".studiox/project.json"));
     }
 }

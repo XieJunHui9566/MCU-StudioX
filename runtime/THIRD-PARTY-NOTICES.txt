@@ -13,8 +13,6 @@ GDB/Python and Fortran are excluded; CMake/Ninja are reused, not duplicated.
 
 Espressif: ESP-IDF 5.5.4; Xtensa and RISC-V GCC esp-14.2.0_20260121;
 Python 3.11.2, esptool 4.12.dev1, CMake 3.30.2, Ninja 1.12.1.
-ESP8266: separate RTOS SDK 3.4, Xtensa LX106 GCC 8.4.0-esp-2020r3,
-Python 3.8.10 and esptool 2.8; the SDK's native build retains esptool 2.4.0.
 SDK source, compiler headers/libraries, Python dependencies and license files
 are included once per immutable component; projects do not copy the SDK.
 See licenses/Espressif-NOTICE.md and each component's SOURCE.json/toolset.json.

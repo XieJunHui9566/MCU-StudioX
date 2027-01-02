@@ -57,9 +57,11 @@ public partial class MainWindow
                 ["OnAccent"] = "#163020"
             }
         };
+        var originalProject = projectDirectory;
         try
         {
             ShowDocument(GitGraphTab);
+            projectDirectory = historyRepository;
             foreach (var theme in new[] { ThemeService.Dark, ThemeService.Light, custom })
             {
                 ApplyTheme(theme);
@@ -69,6 +71,7 @@ public partial class MainWindow
                 GitGraph.SetProject(emptyRepository);
                 await GitGraph.EnsureLoadedAsync();
                 await Settle();
+                Check(HeaderBranch.Text == "Git", theme.Id + " unrelated repository cannot label the open project");
                 Check(GitGraph.EmptyHistory.IsVisible && GitGraph.EmptyHistoryTitle.Text == "尚无提交" &&
                     !GitGraph.DetailPane.IsVisible && GitGraph.DetailRow.ActualHeight == 0,
                     theme.Id + " empty repository has an inline hint and no blank detail panel");
@@ -87,6 +90,8 @@ public partial class MainWindow
                 GitGraph.SetProject(historyRepository);
                 await GitGraph.EnsureLoadedAsync();
                 await WaitForDiff();
+                Check(HeaderBranch.Text == GitGraph.CurrentBranchText.Text && !string.IsNullOrWhiteSpace(HeaderBranch.Text),
+                    theme.Id + " header follows the current project's branch");
                 Check(GitGraph.CommitList.Items.Count >= 3 && !GitGraph.EmptyHistory.IsVisible &&
                     GitGraph.DetailPane.IsVisible && GitGraph.ChangedFilesPane.IsVisible,
                     theme.Id + " history selection shows files and diff below the graph");
@@ -140,6 +145,7 @@ public partial class MainWindow
         }
         finally
         {
+            projectDirectory = originalProject;
             System.Windows.Application.Current.Resources["WorkbenchFontSize"] = originalFont;
             ApplyTheme(ThemeService.Dark);
         }

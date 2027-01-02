@@ -14,10 +14,11 @@ internal sealed class PluginToolWindow : Window
         Owner = owner;
         Title = title + " · MCU StudioX";
         Content = content;
-        Width = 830;
-        Height = 850;
-        MinWidth = 420;
-        MinHeight = 600;
+        var area = SystemParameters.WorkArea;
+        Width = Math.Min(830, area.Width);
+        Height = Math.Min(850, area.Height);
+        MinWidth = Math.Min(420, Width);
+        MinHeight = Math.Min(600, Height);
         ShowInTaskbar = true;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         SetResourceReference(StyleProperty, typeof(Window));

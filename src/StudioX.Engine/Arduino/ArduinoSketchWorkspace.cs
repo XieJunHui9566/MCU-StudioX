@@ -29,7 +29,7 @@ internal sealed class ArduinoSketchWorkspace : IDisposable
     internal static async Task<ArduinoSketchWorkspace> CreateAsync(string data, string root, ProjectManifest project, CancellationToken token)
     {
         var identifier = ArduinoProjectSettings.SketchIdentifier(project.Name);
-        if (identifier == project.Name && Path.GetFullPath(root).All(c => c < 127 && c > ' '))
+        if (!OperatingSystem.IsWindows() && identifier == project.Name && Path.GetFullPath(root).All(c => c < 127 && c > ' '))
         {
             return new(root, identifier, project.EntryFile!, null, Path.GetFullPath(root));
         }
@@ -48,12 +48,21 @@ internal sealed class ArduinoSketchWorkspace : IDisposable
                 System.IO.Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                 // CreateNew 防止主 sketch 改名时覆盖同名的辅助文件。
                 await using var input = File.OpenRead(PathBoundary.Resolve(root, relative));
+                if (OperatingSystem.IsWindows())
+                {
+                    WindowsFileIdentity.RequireSingleLink(input.SafeFileHandle, input.Name);
+                }
                 await using var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write);
                 await input.CopyToAsync(output, token);
             }
             if (before != await ArduinoSourceSnapshot.HashAsync(root, true, token))
             {
                 throw new StudioXException("ARDUINO_BUILD_CHANGED", "建立 sketch 副本期间工程发生变化，请重新编译。");
+            }
+            if (OperatingSystem.IsWindows() && project.Arduino!.Platform.Id == "avr")
+
+            {
+                await ArduinoAvrInputs.CheckAsync(directory, token);
             }
             return workspace;
         }

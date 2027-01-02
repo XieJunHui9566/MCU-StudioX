@@ -36,6 +36,8 @@ internal static class IdentityChecks
         var editor = Path.Combine(editorFolder, CubeMxLauncher.ExecutableName);
         await File.WriteAllBytesAsync(editor, []);
         var start = await CubeMxLauncher.PrepareAsync(project, first, editor, default);
+        Check((await ProjectConfigurationLauncher.For(first)!.CheckConfigurationAsync(project, first, default))
+            .Warning?.Contains("Keep User Code") == true, "Missing disabled user code protection warning");
         Check(start.FileName == editor && start.WorkingDirectory == editorFolder && !start.UseShellExecute &&
             start.ArgumentList.SequenceEqual([ioc]) && start.Arguments.Length == 0, "CubeMX receives only the absolute IOC path");
         await Reject("CUBEMX_PROJECT", () => CubeMxLauncher.PrepareAsync(project, first with { Kind = ProjectKind.Pack }, editor, default));
@@ -60,6 +62,29 @@ internal static class IdentityChecks
         Check(health.Checks.Any(row => row is { Code: "HEALTH_CUBEMX_KEEP", State: HealthState.Warning }) &&
             health.Checks.Any(row => row is { Code: "HEALTH_CUBEMX_LOOP", State: HealthState.Warning }), "Missing overwrite warning");
         var before = await services.Files.ReadAsync(project, CubeMxSourceProtection.MainPath);
+        var launch = await ConfigurationSourceProtection.CaptureForLaunchAsync(services.Files, services.LocalHistory,
+            project, first, [], default);
+        Check(launch.Warning is not null && launch.SourceRisk is { FirstLine: 2, LastLine: 2, Count: 1, MissingMarker: false } located &&
+              located.RelativePath == before.RelativePath && located.DiskHash == before.DiskHash,
+            "CubeMX configuration warning lost the saved source location");
+        var invalid = At("unreadable.c");
+        await File.WriteAllBytesAsync(invalid, [0, 0xff, 0]);
+        var partial = await ConfigurationSourceProtection.CaptureForLaunchAsync(services.Files, services.LocalHistory,
+            project, first, ["unreadable.c"], default);
+        Check(launch.HistoryError == null && partial.HistoryError is StudioXException &&
+              partial.SourceRisk == launch.SourceRisk && partial.Warning == launch.Warning,
+            "An unreadable sibling must not suppress the source or Keep User Code warning");
+        File.Delete(invalid);
+        var repeated = inside + "\r\n" + outside.Replace("blink();", "blink();\r\n    toggle();\r\n\r\n    transmit();") + "\n" + outside;
+        Check(CubeMxSourceProtection.FindRisk(before with { Text = repeated }) is { FirstLine: 8, LastLine: 9, Count: 3 },
+            "Empty regions, repeated markers and multiple code blocks must locate the first non-empty block");
+        Check(CubeMxSourceProtection.FindRisk(before with
+        {
+            Text = "\n/* USER CODE END WHILE */\n}\n\nint other(void);"
+        })
+            is { FirstLine: 2, LastLine: 2, Count: 1, MissingMarker: true }, "Unpaired marker must not select remaining functions");
+        Check(CubeMxSourceProtection.FindRisk(before with { RelativePath = "Drivers/test/main.c" }) is null,
+            "No navigation to unrelated source files");
         Check(await CubeMxSourceProtection.CaptureAsync(services.LocalHistory, project, before, "before", default) is not null, "Missing loop protection");
         await File.WriteAllTextAsync(main, inside);
         Check(CubeMxSourceProtection.Warning(await services.Files.ReadAsync(project, before.RelativePath)) is null, "Safe placement flagged");

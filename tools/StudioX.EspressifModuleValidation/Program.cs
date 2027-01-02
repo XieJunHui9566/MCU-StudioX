@@ -5,7 +5,7 @@ using StudioX.Foundation;
 
 if (args is not [var runtimeArgument, var projectsArgument, var outputArgument, var groupsArgument])
 {
-    Console.Error.WriteLine("Usage: StudioX.EspressifModuleValidation <runtime> <official-projects> <output> <offline,s3,c5,p4,classic,legacy,focused,config,mirror>");
+    Console.Error.WriteLine("Usage: StudioX.EspressifModuleValidation <runtime> <official-projects> <output> <offline,s3,c5,p4,classic,c3,focused,config,mirror>");
     return 2;
 }
 var runtime = Path.GetFullPath(runtimeArgument);
@@ -39,8 +39,8 @@ foreach (var group in groupsArgument.Split(','))
         case "classic":
             await ClassicAsync();
             break;
-        case "legacy":
-            await LegacyAsync();
+        case "c3":
+            await C3Async();
             break;
         case "focused":
             await FocusedAsync();
@@ -156,7 +156,7 @@ async Task MirrorAsync()
 async Task OfflineAsync()
 {
     var all = new List<EspressifModuleProfile>();
-    foreach (var target in new[] { "esp32", "esp32s3", "esp32p4", "esp32c3", "esp32c5", "esp32c6", "esp8266" })
+    foreach (var target in new[] { "esp32", "esp32s3", "esp32p4", "esp32c3", "esp32c5", "esp32c6" })
     {
         var root = CopyProject(target, "offline-" + target);
         var original = await InputHashesAsync(root);
@@ -338,7 +338,7 @@ async Task<string> SourceStampAsync(string root)
 {
     var type = typeof(BuildService).Assembly.GetType("StudioX.Engine.Debugging.DebugSourceStamp")!;
     var method = type.GetMethod("ComputeAsync", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
-    return await (Task<string>)method.Invoke(null, [root, CancellationToken.None])!;
+    return await (Task<string>)method.Invoke(null, [root, CancellationToken.None, Type.Missing, Type.Missing])!;
 }
 
 async Task P4Async()
@@ -365,19 +365,19 @@ async Task ClassicAsync()
     Check(await InputHashesAsync(root) == original, "Classic single/dual-core selection preserves native inputs");
 }
 
-async Task LegacyAsync()
+async Task C3Async()
 {
-    var root = CopyProject("esp8266", "legacy-capacity");
+    var root = CopyProject("esp32c3", "c3-capacity");
     var original = await InputHashesAsync(root);
     await builds.SaveEspressifModuleSettingsAsync(root, new(FlashSizeMb: 4, FlashMode: "dio", FlashFrequencyMhz: 40));
-    await ConfigureAsync(root, "ESP8266 dedicated legacy Flash configuration");
-    Check(await InputHashesAsync(root) == original, "Legacy selected capacity preserves native inputs");
+    await ConfigureAsync(root, "ESP32-C3 custom Flash configuration");
+    Check(await InputHashesAsync(root) == original, "C3 selected capacity preserves native inputs");
 }
 
 EspressifModuleProfile Profile(string target, string label) => EspressifModuleCatalog.ForTarget(target).Single(profile => profile.Label == label);
 string CopyProject(string target, string name)
 {
-    var source = target == "esp8266" ? Path.GetFullPath(Path.Combine(projects, "../../espressif-projects-current/projects/esp8266_hello_world")) : Path.Combine(projects, target + "_hello_world");
+    var source = Path.Combine(projects, target + "_hello_world");
     var root = Path.Combine(output, name);
     if (File.Exists(PathBoundary.Resolve(root, ".studiox/project.json")))
     {

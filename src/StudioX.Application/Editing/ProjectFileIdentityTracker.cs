@@ -28,11 +28,18 @@ internal sealed class ProjectFileIdentityTracker(string directory) : IDisposable
 
     public IReadOnlyList<ProjectFileChange> Normalize(IReadOnlyList<ProjectFileChange> changes)
     {
-        var result = changes.ToList();
         foreach (var rename in changes.Where(change => change.Kind == ProjectFileChangeKind.Renamed))
         {
             Remap(rename.PreviousPath!, rename.Path);
         }
+        // 只有原路径已消失的跟踪项才可能是跨目录移动。CubeMX 重写整批驱动时，
+        // 先检查少量打开的文件与已展开目录，避免持监听锁逐个打开数千个新增文件。
+        if (tracked.Count == 0 || !changes.Any(change => change.Kind == ProjectFileChangeKind.Created) ||
+            changes.Count > tracked.Count && tracked.Keys.All(Exists))
+        {
+            return changes;
+        }
+        var result = changes.ToList();
         foreach (var created in changes.Where(change => change.Kind == ProjectFileChangeKind.Created))
         {
             var current = WindowsFileIdentity.Read(PathBoundary.Resolve(directory, created.Path));
@@ -41,7 +48,7 @@ internal sealed class ProjectFileIdentityTracker(string directory) : IDisposable
                 continue;
             }
             var matches = tracked.Where(pair => pair.Value.Value == current.Value && !pair.Key.Equals(created.Path, StringComparison.OrdinalIgnoreCase) &&
-                !File.Exists(PathBoundary.Resolve(directory, pair.Key)) && !Directory.Exists(PathBoundary.Resolve(directory, pair.Key))).Select(pair => pair.Key).ToArray();
+                !Exists(pair.Key)).Select(pair => pair.Key).ToArray();
             if (matches.Length != 1)
             {
                 continue;
@@ -54,6 +61,8 @@ internal sealed class ProjectFileIdentityTracker(string directory) : IDisposable
         }
         return result;
     }
+
+    private bool Exists(string path) => Path.Exists(PathBoundary.Resolve(directory, path));
 
     private void Remap(string previous, string next)
     {

@@ -37,7 +37,13 @@ public partial class MainWindow
                 {
                     return;
                 }
-                await Task.Delay(20, timeout.Token);
+                if (timeout.IsCancellationRequested)
+                {
+                    await File.WriteAllTextAsync(Path.Combine(directory, "calculator-diagnostics.txt"),
+                        PluginManager.DiagnosticLog.Text + Environment.NewLine + string.Join(Environment.NewLine, pluginWorkspace!.Diagnostics));
+                    throw new TimeoutException($"计算器按钮 {button.Content} 未返回预期结果。输入 {view.Expression.Text}，状态 {view.StatusText.Text}，结果 {view.Constant.Text}。");
+                }
+                await Task.Delay(20);
             } while (true);
         }
         Button Key(string key) => view.Keypad.Children.OfType<Button>().Single(button => Equals(button.Content, key));
@@ -95,9 +101,55 @@ public partial class MainWindow
         await Layout();
         check(Grid.GetRow(view.McuDetails) == 1 && view.Expression.ActualWidth > 280, "compact calculator moves MCU tools below keypad without clipping input");
         Render(view, Path.Combine(directory, "programmer-calculator-compact.png"));
-        var retained = view.Expression.Text;
+        var originalTypography = typographySettings;
+        var originalTheme = currentTheme;
+        tool.Width = tool.MinWidth;
+        tool.Height = tool.MinHeight;
+        ApplyTheme(ThemeService.Dark with
+        {
+            Colors = new(ThemeService.Dark.Colors)
+            {
+                ["Accent"] = "#E6C787",
+                ["OnAccent"] = "#362C18"
+            }
+        });
+        ApplyTypography(originalTypography with
+        {
+            FontSize = 24
+        });
+        await Layout();
+        check(Equals(Key("=").Background, view.FindResource("Accent")) &&
+              Equals(Key("=").Foreground, view.FindResource("OnAccent")) && view.FieldStart.FontSize == 24,
+            "open calculator follows the custom accent and maximum workbench typography");
+        async Task CheckVisible(FrameworkElement element, string name)
+        {
+            element.BringIntoView();
+            await Layout();
+            var bounds = element.TransformToAncestor(view.Scroll).TransformBounds(new Rect(element.RenderSize));
+            check(element.IsVisible && element.IsEnabled && bounds.Left >= -1 && bounds.Top >= -1 &&
+                bounds.Right <= view.Scroll.ViewportWidth + 1 && bounds.Bottom <= view.Scroll.ViewportHeight + 1,
+                name + " fits the minimum window at maximum typography");
+        }
+        await CheckVisible(Key("AND"), "logical key");
+        await CheckVisible(Key("="), "equals");
+        Render(view, Path.Combine(directory, "programmer-calculator-keys-24.png"));
+        await CheckVisible(view.Bits.Children.OfType<Button>().First(), "top bit");
+        await CheckVisible(extract, "extract");
+        view.FieldCount.Text = "x";
+        await Click(extract, () => view.FieldIssue.IsVisible);
+        await CheckVisible(view.FieldIssue, "field error");
+        check(!view.FieldResult.IsVisible, "invalid field does not show stale result");
+        Render(view, Path.Combine(directory, "programmer-calculator-field-error-24.png"));
+        view.FieldCount.Text = "8";
+        await Click(extract, () => !view.FieldIssue.IsVisible && view.FieldResult.IsVisible);
+        await CheckVisible(view.CopyAll, "copy result");
+        Render(view, Path.Combine(directory, "programmer-calculator-memory-24.png"));
+        ApplyTypography(originalTypography);
+        ApplyTheme(originalTheme);
+        view.Scroll.ScrollToTop();
+        await Layout();
         view.Expression.Text = "0xAB + 1";
-        retained = view.Expression.Text;
+        var retained = view.Expression.Text;
         tool.Close();
         check(!tool.IsVisible, "close button hides independent window");
         await InvokePluginCommandAsync(id, "open", JsonSerializer.SerializeToElement(new
@@ -119,6 +171,14 @@ public partial class MainWindow
             RequestId = 1
         }));
         check(delayed.Expression.Text == "23", "late process panel cannot overwrite input typed after submission");
+        delayed.Keypad.Children.OfType<Button>().Single(button => Equals(button.Content, "=")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        delayed.FieldStart.Text = "3";
+        delayed.Update(JsonSerializer.SerializeToElement(sample with
+        {
+            RequestId = 2,
+            Start = 0
+        }));
+        check(delayed.FieldStart.Text == "3", "late result preserves edits to the bit field");
         tool.Hide();
         ApplyTheme(ThemeService.Dark);
     }

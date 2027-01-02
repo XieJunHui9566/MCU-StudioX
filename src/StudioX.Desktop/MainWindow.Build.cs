@@ -6,11 +6,11 @@ public partial class MainWindow
 {
     private async Task<BuildReport> BuildWithSummaryAsync(string directory, CancellationToken token)
     {
-        BeginBuildOutput();
         InvalidateBuildAssembly("正在编译，完成后更新汇编；不显示上一次构建结果。");
         CancelBuildMemoryRefresh();
         ClearBuildDiagnostics();
         var revision = diagnosticRevision;
+        BeginBuildOutput(compiling: true);
         try
         {
             StudioX.Application.Health.ProjectHealthReport health;
@@ -31,7 +31,8 @@ public partial class MainWindow
                 checking = false;
             }
             Log("编译前健康检查：" + health.Summary);
-            foreach (var check in health.Checks.Where(check => check.Code.StartsWith("HEALTH_CUBEMX", StringComparison.Ordinal) &&
+            foreach (var check in health.Checks.Where(check => (check.Code.StartsWith("HEALTH_CUBEMX", StringComparison.Ordinal) ||
+                check.Code == "HEALTH_CACHE_PROJECT") &&
                 check.State == StudioX.Application.Health.HealthState.Warning))
             {
                 Log("注意 · " + check.Detail);

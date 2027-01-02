@@ -91,41 +91,56 @@ public sealed partial record CubeMxIdentity(string IocFile, string Name, string 
         {
             device = parts.FirstOrDefault(part => Stm32DownloadCatalog.FindProfile(part) is not null) ?? device;
         }
+        string? package = null;
+        var reference = device;
+        void CrossCheck(string part, bool matches, string? current)
+        {
+            if (!matches || current is not null && package is not null && current != package)
+            {
+                throw new StudioXException("CUBEMX_IDENTITY", $"{file} 的器件信息冲突（{reference} 与 {part}）。请在 CubeMX 核实型号并重新生成。");
+            }
+            if (current is not null)
+            {
+                reference = part;
+                package = current;
+            }
+        }
         if (CubeMxDeviceCatalog.Resolve(device) is { } entry)
         {
+            // 同一短型号可有多个封装。目录为短型号返回的首行只代表内存布局，不能据此推断封装。
+            var shortId = entry.Id.Equals(device, StringComparison.OrdinalIgnoreCase);
             foreach (var part in parts)
             {
-                if (entry.Selector.Equals(part, StringComparison.OrdinalIgnoreCase) ||
-                    entry.Id.Equals(part, StringComparison.OrdinalIgnoreCase) ||
-                    CubeMxDeviceCatalog.Resolve(part) is { } other && entry.Id == other.Id &&
-                    (entry.Part == other.Part || device.Equals(entry.Id, StringComparison.OrdinalIgnoreCase)))
+                if (entry.Id.Equals(part, StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }
-                throw new StudioXException("CUBEMX_IDENTITY", $"{file} 的器件信息冲突（{device} 与 {part}）。请在 CubeMX 核实型号并重新生成。");
+                var other = entry.Selector.Equals(part, StringComparison.OrdinalIgnoreCase) ? entry :
+                    shortId && part.Contains('(') ? CubeMxDeviceCatalog.ResolveSelector(entry.Id, part) :
+                    CubeMxDeviceCatalog.Resolve(part);
+                CrossCheck(part, other?.Id == entry.Id, other?.Part);
             }
         }
         else if (Stm32DownloadCatalog.FindProfile(device) is { } profile)
         {
             foreach (var part in parts)
             {
-                if (!Matches(part.ToUpperInvariant(), profile.Id))
-                {
-                    throw new StudioXException("CUBEMX_IDENTITY", $"{file} 的器件信息冲突（{device} 与 {part}）。请在 CubeMX 核实型号并重新生成。");
-                }
+                var matches = Matches(part.ToUpperInvariant(), profile.Id, out var current);
+                CrossCheck(part, matches, current);
             }
         }
         bool? keep = bool.TryParse(values.GetValueOrDefault("ProjectManager.KeepUserCode"), out var enabled) ? enabled : null;
         return new(file, name, device, keep);
     }
 
-    // 比对到引脚和容量位。共享型号的括号只列出可选容量，不能单独作为下载依据。
-    [GeneratedRegex(@"^(STM32F[14][0-9]{2}[A-Z])(?:([A-Z0-9])|\(([A-Z0-9](?:-[A-Z0-9])*)\))(?:[A-Z][0-9X](?:TR)?)?$", RegexOptions.CultureInvariant)]
+    // 比对引脚、容量和明确给出的封装。共享型号的括号只列出可选容量，不能单独作为下载依据。
+    [GeneratedRegex(@"^(STM32F[14][0-9]{2}[A-Z])(?:([A-Z0-9])|\(([A-Z0-9](?:-[A-Z0-9])*)\))(?:([A-Z])[0-9X](?:TR)?)?$", RegexOptions.CultureInvariant)]
     private static partial Regex PartPattern();
 
-    private static bool Matches(string part, string id)
+    private static bool Matches(string part, string id, out string? package)
     {
         var match = PartPattern().Match(part);
+        package = match.Groups[4].Success && match.Groups[4].Value != "X" ? match.Groups[4].Value : null;
         return match.Success && match.Groups[1].Value == id[..10] &&
             (match.Groups[2].Value == id[10..] || match.Groups[2].Value == "X" || match.Groups[3].Value.Contains(id[10]));
     }

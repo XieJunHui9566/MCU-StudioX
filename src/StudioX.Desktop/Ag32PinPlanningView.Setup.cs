@@ -196,14 +196,13 @@ public partial class Ag32PinPlanningView
                             }
                         }
                         setupDraft.Units[unit][f.Key] = v;
-                        MarkChanged();
                         if (unit == "USB0" && f.Key == "Role")
 
                         {
                             setupDraft.Units[unit]["Events"] = (setupDraft.Number(unit, "Events") & Ag32Setup.UsbEvents(v).Sum(e => e.Mask)).ToString();
                         }
                         ShowSetup(unit);
-                        UpdateDiagram();
+                        MarkChanged(diagram: true);
                     };
                     control = picker;
                 }
@@ -255,9 +254,17 @@ public partial class Ag32PinPlanningView
                 preset.IsEnabled = decimal.TryParse(HseClock.Text, out var hse) && hse == 8;
                 preset.Click += (_, _) =>
                 {
-                    SysClock.Text = "80";
-                    BusClock.Text = "40";
-                    MarkChanged();
+                    loading = true;
+                    try
+                    {
+                        SysClock.Text = "80";
+                        BusClock.Text = "40";
+                    }
+                    finally
+                    {
+                        loading = false;
+                    }
+                    MarkChanged(clocks: true);
                 };
                 SetupFields.Children.Add(preset);
             }
@@ -383,33 +390,40 @@ public partial class Ag32PinPlanningView
             {
                 throw new StudioXException("AG32_ANALOG_CHANNEL", "当前封装没有引出所选通道。");
             }
-            AnalogEnabled.IsChecked = true;
-            foreach (CheckBox choice in AnalogChannels.Children)
-
+            loading = true;
+            try
             {
-                if (channels.Contains((int)choice.Tag))
+                AnalogEnabled.IsChecked = true;
+                foreach (CheckBox choice in AnalogChannels.Children)
 
                 {
-                    choice.IsChecked = true;
+                    if (channels.Contains((int)choice.Tag))
+
+                    {
+                        choice.IsChecked = true;
+                    }
+                }
+                if (unit == "DAC0")
+
+                {
+                    AnalogDac0.IsChecked = true;
+                }
+                if (unit == "DAC1")
+
+                {
+                    AnalogDac1.IsChecked = true;
+                }
+                if (unit.StartsWith("CMP"))
+
+                {
+                    AnalogComparator.IsChecked = true;
                 }
             }
-            if (unit == "DAC0")
-
+            finally
             {
-                AnalogDac0.IsChecked = true;
+                loading = false;
             }
-            if (unit == "DAC1")
-
-            {
-                AnalogDac1.IsChecked = true;
-            }
-            if (unit.StartsWith("CMP"))
-
-            {
-                AnalogComparator.IsChecked = true;
-            }
-            MarkChanged();
-            UpdateDiagram();
+            MarkChanged(diagram: true, clocks: true);
         }
         catch (StudioXException ex)
         {
@@ -435,7 +449,6 @@ public partial class Ag32PinPlanningView
             setupDraft.Units.Remove(unit);
         }
         ShowSetup(unit);
-        MarkChanged();
-        UpdateDiagram();
+        MarkChanged(diagram: true);
     }
 }

@@ -13,7 +13,9 @@ internal static class EspressifBuildBoundaryChecks
         var componentDirectory = manifest.EntryFile is { } entryFile ?
             Path.GetDirectoryName(entryFile.Replace('\\', '/'))?.Replace('\\', '/') ?? "src" : "src";
         var componentCMake = PathBoundary.Resolve(root, componentDirectory + "/CMakeLists.txt");
-        var builds = new BuildService(catalog);
+        var data = Path.Combine(output, "data");
+        ToolWorkspace.Configure(data);
+        var builds = new BuildService(catalog, userDataDirectory: data);
         var results = new List<string>();
         await builds.SaveSettingsAsync(root, new(Optimization: CompilerOptimization.O0, DebugInfo: CompilerDebugInfo.Full));
         var configured = await builds.ConfigureAsync(root);
@@ -25,6 +27,8 @@ internal static class EspressifBuildBoundaryChecks
         Check(File.Exists(Path.Combine(root, ".build/compile_commands.json")), "Native database generated for a project path containing spaces");
         Check(!File.Exists(Path.Combine(root, ".build/studiox-build-receipt.json")), "Configure does not authorize stale images");
         var cmakePath = Path.Combine(root, "CMakeLists.txt");
+        const string asset = "{/* component data, not CMake metadata */}";
+        await File.AppendAllTextAsync(cmakePath, "\nfile(WRITE \"${CMAKE_BINARY_DIR}/custom.json\" [=[" + asset + "]=])\n");
         var original = await File.ReadAllTextAsync(cmakePath);
         await File.AppendAllTextAsync(cmakePath, "\nmessage(FATAL_ERROR \"StudioX intentional native configuration failure\")\n");
         await SeedReceiptAsync();
@@ -77,6 +81,8 @@ internal static class EspressifBuildBoundaryChecks
             throw new InvalidOperationException(embedded.Log);
         }
         var flash = new EspressifFlashService(catalog);
+        Check(await File.ReadAllTextAsync(Path.Combine(root, ".build/custom.json")) == asset,
+            "Component JSON artifacts are not parsed or rewritten as IDE metadata");
         _ = await flash.PreviewAsync(root, new(Port: "COM999"));
         Check(true, "Real embedded binary build produces a complete read-only flash preview");
         await File.WriteAllBytesAsync(resource, [4, 3, 2, 1]);

@@ -15,10 +15,12 @@ internal sealed class ToolDesktop : IDisposable
         get;
     }
 
-    internal ToolDesktop(SecurityIdentifier user, bool deviceAccess)
+    internal ToolDesktop(SecurityIdentifier user, bool deviceAccess, string? compilerSid = null)
     {
         var name = "StudioX_" + Guid.NewGuid().ToString("N");
-        var descriptorText = $"D:P(A;;GA;;;{user.Value})" + (deviceAccess ? "" : "S:(ML;;NW;;;LW)");
+        // 需要 USER32 的子工具只访问本次新建的不可见桌面，硬件会话不共享此标识。
+        var compiler = !deviceAccess && compilerSid is not null ? $"(A;;GA;;;{new SecurityIdentifier(compilerSid).Value})" : "";
+        var descriptorText = $"D:P(A;;GA;;;{user.Value})" + compiler + (deviceAccess ? "" : "S:(ML;;NW;;;LW)");
         if (!OutputLabel.ConvertStringSecurityDescriptorToSecurityDescriptor(descriptorText, 1, out var descriptor, out _))
         {
             throw new Win32Exception(Marshal.GetLastWin32Error());

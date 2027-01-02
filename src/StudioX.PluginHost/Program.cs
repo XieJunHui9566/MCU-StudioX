@@ -8,6 +8,17 @@ using StudioX.Foundation;
 
 Console.InputEncoding = new UTF8Encoding(false);
 Console.OutputEncoding = new UTF8Encoding(false);
+IDisposable activity;
+try
+{
+    activity = InstallationActivity.EnterApplication();
+}
+catch (IOException ex)
+{
+    Console.Error.WriteLine(ex.Message);
+    return 1;
+}
+using var installation = activity;
 if (args is ["--serial-script"])
 {
     return await StudioX.PluginHost.SerialScriptHost.RunAsync();

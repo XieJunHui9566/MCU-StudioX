@@ -91,7 +91,7 @@ public sealed partial class CodeIntelligenceService(string runtimeDirectory, str
             var keilImport = project.Kind == ProjectKind.Pack && File.Exists(Path.Combine(projectRoot, ".studiox", "keil-import.json"));
             // 用户添加的目录、宏和逐文件参数以 CMake 为准；器件模板只用于尚未配置的工程。
             // SDCC 仍使用专门的通用 C 兼容配置，不能把 MCS-51 参数直接传给 clang。
-            var nativeDatabase = project.Kind == ProjectKind.CubeMx || project.Kind == ProjectKind.Zephyr || keilImport ||
+            var nativeDatabase = project.Kind is ProjectKind.CubeMx or ProjectKind.Vendor or ProjectKind.Zephyr || keilImport ||
                 project.Kind == ProjectKind.Pack && project.ToolsetId is not ("stc.sdcc" or Mx251Profile.ToolsetId) &&
                 File.Exists(Path.Combine(projectRoot, ".build", "compile_commands.json"));
             if (keilImport && !File.Exists(Path.Combine(projectRoot, ".build", "compile_commands.json")))
@@ -129,7 +129,7 @@ public sealed partial class CodeIntelligenceService(string runtimeDirectory, str
                 espressifProfile = await EspressifAnalysisProfile.ReadAsync(runtimeDirectory, projectRoot, project, token).ConfigureAwait(false);
                 flags = espressifProfile.Flags;
             }
-            else if (project.Kind is ProjectKind.CubeMx or ProjectKind.Zephyr)
+            else if (project.Kind is ProjectKind.CubeMx or ProjectKind.Vendor or ProjectKind.Zephyr)
             {
                 flags = ["--target=arm-none-eabi", "-ffreestanding", "-ferror-limit=0"];
                 if (project.Kind == ProjectKind.Zephyr)
@@ -225,7 +225,7 @@ public sealed partial class CodeIntelligenceService(string runtimeDirectory, str
             {
                 var responses = new CompilationResponseFiles();
                 var environment = await AnalysisEnvironmentInspector.InspectAsync(projectRoot, project, espressifProfile?.Tools, responses,
-                    (working, path, args) => AddImportedCommand(working, path, args, espressifProfile), token).ConfigureAwait(false);
+                    (working, path, args) => AddImportedCommand(working, path, args, espressifProfile), dataDirectory, token).ConfigureAwait(false);
                 if (environment.Issues.FirstOrDefault() is { } issue)
                 {
                     importedCommands.Clear();
@@ -510,7 +510,7 @@ public sealed partial class CodeIntelligenceService(string runtimeDirectory, str
             synchronizedDocuments[uri] = text;
             documentsAwaitingAst.Add(uri);
         }
-        // 补全请求本身会解析最新草稿；导航、重构和诊断仍保留严格的 AST 屏障。
+        // 补全与参数提示请求本身会解析最新草稿；导航、重构和诊断仍保留严格的 AST 屏障。
         if (waitForAst && documentsAwaitingAst.Contains(uri))
         {
             await server.RequestAsync("textDocument/documentSymbol", new
@@ -622,7 +622,7 @@ public sealed partial class CodeIntelligenceService(string runtimeDirectory, str
         await gate.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            var uri = await SynchronizeWorkspaceAsync(relativePath, text, documents, token).ConfigureAwait(false);
+            var uri = await SynchronizeWorkspaceAsync(relativePath, text, documents, token, waitForAst: false).ConfigureAwait(false);
             var position = CodePositions.FromOffset(text, offset);
             var response = await connection!.RequestAsync("textDocument/signatureHelp", new
             {

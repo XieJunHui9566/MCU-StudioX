@@ -66,16 +66,13 @@ public static class OpenOcdDebugPlanner
     }
 
     public static DebugTargetProfile ResolveTarget(DownloadConfiguration configuration) =>
-        DebugTargetProfile.Find(configuration.Device) ?? throw new StudioXException("DEBUG_TARGET",
-            "当前调试支持目录内的 STM32、AG32VF303、CH32V203 / V307、CH592 / CH595 和 RP2350。请核对准确型号、内核、存储布局及开发环境组件。当前器件：" + configuration.Device.Id);
+        DebugTargetProfile.Find(configuration.Device)
+        ?? throw new StudioXException("DEBUG_TARGET",
+            "请核对调试目录中支持的准确型号、内核、存储布局及开发环境组件。当前器件：" + configuration.Device.Id);
 
-    public static bool SupportsStLinkHla(DownloadConfiguration configuration) =>
-        configuration.Options.ProbeId == "stlink" && configuration.Device.ToolsetId == CubeMxImportService.ToolsetId &&
-        Stm32DebugTarget.Find(configuration.Device)?.DeviceId.StartsWith("STM32F103", StringComparison.Ordinal) == true;
+    public static bool SupportsStLinkHla(DownloadConfiguration configuration) => Stm32SwdPolicy.SupportsHla(configuration);
 
-    // 随包 F1 脚本在连接时指定 1 MHz。不能用器件包的 2 MHz 下载默认值覆盖它，也不能提高用户选的低速。
-    public static int DebugSpeedKhz(DownloadConfiguration configuration) => SupportsStLinkHla(configuration)
-        ? Math.Min(1000, configuration.Options.SpeedKhz) : configuration.Options.SpeedKhz;
+    public static int DebugSpeedKhz(DownloadConfiguration configuration) => Stm32SwdPolicy.SpeedKhz(configuration);
 
     public static OpenOcdDebugPlan Create(string project, DownloadConfiguration configuration, ResolvedToolset tools, string elf,
         int port = 3333, int? tclPort = null, bool connectUnderReset = false, bool useStLinkHla = false)
@@ -85,11 +82,11 @@ public static class OpenOcdDebugPlanner
         var profile = ResolveTarget(configuration);
         if (useStLinkHla && !SupportsStLinkHla(configuration))
         {
-            throw new StudioXException("DEBUG_STLINK_HLA", "旧版 ST-Link 兼容模式仅支持已核对的 STM32F103 和 ST-Link。");
+            throw new StudioXException("DEBUG_STLINK_HLA", "旧版 ST-Link 兼容模式仅支持已核对的 STM32 和 ST-Link。");
         }
-        if (connectUnderReset && (probe.Id != "stlink" || profile.IsAg32 || profile.IsWch || profile.IsRp2350))
+        if (connectUnderReset && !Stm32SwdPolicy.SupportsReset(configuration))
         {
-            throw new StudioXException("DEBUG_RESET_CONNECT", "显式复位连接当前仅支持 STM32 与 ST-Link，需要连接 NRST。");
+            throw new StudioXException("DEBUG_RESET_CONNECT", "复位连接需要受支持的 STM32、ST-Link 与 NRST。随包 STM32H7 脚本不支持此模式，请使用普通附加。");
         }
         if (port is < 1024 or > 65535 || tclPort is < 1024 or > 65535 || tclPort == port || configuration.Options.SpeedKhz is < 100 or > 15000)
         {
@@ -100,7 +97,7 @@ public static class OpenOcdDebugPlanner
             throw new StudioXException("DEBUG_OPTIONS", "WCH-Link 支持 400、4000、6000 kHz；当前仅支持单台连接，请留空序列号。");
         }
         var scripts = tools.ResourceDirectory("openocdScripts");
-        var interfaceFile = PathBoundary.Resolve(scripts, useStLinkHla ? "interface/stlink-hla.cfg" : probe.InterfaceScript);
+        var interfaceFile = PathBoundary.Resolve(scripts, Stm32SwdPolicy.InterfaceScript(configuration, probe, useStLinkHla));
         if (profile.IsWch)
         {
             interfaceFile = PathBoundary.Resolve(project, "device/" + probe.InterfaceScript);
@@ -110,18 +107,27 @@ public static class OpenOcdDebugPlanner
         {
             throw new StudioXException("DEBUG_CONFIG", "缺少 OpenOCD 目标配置。");
         }
-        var openocd = new List<string> { "-s", scripts, "-c", "bindto 127.0.0.1", "-c", (profile.IsWch ? "gdb_port " : "gdb port ") + port.ToString(CultureInfo.InvariantCulture),
-            "-c", (profile.IsWch ? "tcl_port " : "tcl port ") + (tclPort?.ToString(CultureInfo.InvariantCulture) ?? "disabled"),
-            "-c", profile.IsWch ? "telnet_port disabled" : "telnet port disabled", "-f", interfaceFile, "-c", "transport select " + probe.Transport };
+        var cygwin = configuration.VendorDriver?.UsesCygwin == true;
+        var legacy = profile.IsWch || cygwin;
+        List<string> openocd = cygwin ? [] : ["-s", scripts];
+        openocd.AddRange(["-c", "bindto 127.0.0.1", "-c", (legacy ? "gdb_port " : "gdb port ") + port.ToString(CultureInfo.InvariantCulture),
+            "-c", (legacy ? "tcl_port " : "tcl port ") + (tclPort?.ToString(CultureInfo.InvariantCulture) ?? "disabled"),
+            "-c", legacy ? "telnet_port disabled" : "telnet port disabled", cygwin ? "-c" : "-f", cygwin ? "adapter driver cmsis-dap" : interfaceFile,
+            "-c", "transport select " + probe.Transport]);
         // 中文 CubeMX 工程的两个工具共用私有目录，符号加载和 monitor 校验都只传同一 ASCII 文件名。
         var elfPath = Path.GetFullPath(elf);
-        string[] sourceMap = [];
+        List<string> sourceMap = [];
+        if (configuration.MappedMdkSources)
+        {
+            // 工具链绝对路径只在本机调试会话解析，不随转换后的 ELF 传到其他电脑。
+            var gccRoot = Path.GetDirectoryName(Path.GetDirectoryName(tools.Tool("gcc"))!)!;
+            sourceMap.Add(Substitute(VendorCMake.ArmGccPrefix, gccRoot));
+        }
         if (configuration.RequiresPrivateImageDirectory(elfPath))
         {
             elfPath = Path.GetFileName(elfPath);
-            // 私有构建的 -fdebug-prefix-map 把工程根记为 .，让 GDB 返回原工程的源码位置。
-            var projectRoot = Path.GetFullPath(project).Replace('\\', '/');
-            sourceMap = ["-interpreter-exec console " + MiRecord.Quote("set substitute-path . " + MiRecord.Quote(projectRoot))];
+            // 私有构建把工程根记为 .，让 GDB 返回原工程的源码位置。
+            sourceMap.Add(Substitute(".", Path.GetFullPath(project)));
         }
         else if (target is not null && !System.Text.Ascii.IsValid(Path.GetFullPath(project)) &&
             Stm32DebugTarget.Find(configuration.Device) is not null)
@@ -152,7 +158,7 @@ public static class OpenOcdDebugPlanner
             openocd.AddRange(["-c", "reset_config srst_only srst_nogate connect_assert_srst"]);
         }
         openocd.AddRange(["-c", "adapter speed " + DebugSpeedKhz(configuration).ToString(CultureInfo.InvariantCulture)]);
-        openocd.AddRange(["-c", profile.IsWch ? "gdb_flash_program disable" : "gdb flash_program disable"]);
+        openocd.AddRange(["-c", legacy ? "gdb_flash_program disable" : "gdb flash_program disable"]);
         // 附加正在运行的程序时，CRC 工作区会覆盖 SRAM 全局变量。
         // 调试校验走主机读回比较，不向目标 RAM 放置校验算法。
         // 沁恒脚本的 TAP 为 wch_riscv.cpu，实际 target 名称还带 .0。
@@ -179,7 +185,12 @@ public static class OpenOcdDebugPlanner
         {
             openocd.AddRange(["-c", "init; reset halt; echo STUDIOX_RESET_HALTED"]);
         }
-        return new(tools.Tool("openocd"), openocd.ToArray(), tools.Tool("gdb"), ["--interpreter=mi2", "--nx", "--quiet"],
+        else if (configuration.RequiresBoardBinding)
+        {
+            // GDB 建连可能触发默认 halt 和 Flash 地图查询，必须先在当前进程核对绑定。
+            openocd.AddRange(["-c", "init; studiox_check_board"]);
+        }
+        return new(configuration.OpenOcdExecutable(tools), openocd.ToArray(), tools.Tool("gdb"), ["--interpreter=mi2", "--nx", "--quiet"],
             ["-gdb-set auto-load off", "-gdb-set mi-async on", "-gdb-set pagination off", "-gdb-set confirm off", "-gdb-set may-call-functions off", "-gdb-set remotetimeout 60",
              // 不套用 F407 的比较器数量；OpenOCD 按实际目标资源插入，资源耗尽时保留原始诊断。
              "-gdb-set remote hardware-breakpoint-limit unlimited",
@@ -187,9 +198,14 @@ public static class OpenOcdDebugPlanner
              .. sourceMap,
              "-file-exec-and-symbols " + MiRecord.Quote(elfPath)],
             ["-target-select extended-remote 127.0.0.1:" + port.ToString(CultureInfo.InvariantCulture),
+             .. (configuration.RequiresBoardBinding ? new[] { "-interpreter-exec console \"monitor studiox_check_board\"" } : Array.Empty<string>()),
              "-interpreter-exec console \"monitor halt\"", "-interpreter-exec console \"monitor studiox_check_target\"",
              .. (profile.IsRp2350 ? new[] { "-interpreter-exec console \"monitor studiox_rp2350_readonly\"" } : Array.Empty<string>()),
              "-interpreter-exec console " + MiRecord.Quote("monitor verify_image " + TclQuote(elfPath) + " 0 elf")]);
     }
+
+    private static string Substitute(string prefix, string directory) =>
+        "-interpreter-exec console " + MiRecord.Quote("set substitute-path " + prefix + " " + MiRecord.Quote(directory.Replace('\\', '/')));
+
     private static string TclQuote(string value) => "\"" + value.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("$", "\\$").Replace("[", "\\[").Replace("]", "\\]") + "\"";
 }

@@ -19,9 +19,16 @@ internal sealed class WindowsToolWriteAccess : IDisposable
     {
         get;
     }
-
-    internal WindowsToolWriteAccess(ToolWorkspace work, IReadOnlyList<string> directories, bool deviceAccess = false, CancellationToken cancellationToken = default)
+    internal bool DeviceAccess
     {
+        get;
+    }
+
+    internal WindowsToolWriteAccess(ToolWorkspace work, IReadOnlyList<string> directories, bool deviceAccess = false,
+        CancellationToken cancellationToken = default, string? compilerSid = null)
+    {
+        DeviceAccess = deviceAccess;
+        cancellationToken.ThrowIfCancellationRequested();
         using var user = WindowsIdentity.GetCurrent(TokenAccessLevels.Duplicate | TokenAccessLevels.Query |
             TokenAccessLevels.AssignPrimary | TokenAccessLevels.AdjustDefault);
         if (!CreateRestrictedToken(user.AccessToken, 1, 0, 0, 0, 0, 0, 0, out var token))
@@ -31,7 +38,7 @@ internal sealed class WindowsToolWriteAccess : IDisposable
         Token = token;
         try
         {
-            Desktop = new ToolDesktop(user.User!, deviceAccess);
+            Desktop = new ToolDesktop(user.User!, deviceAccess, compilerSid);
             if (deviceAccess)
             {
                 if (directories.Count > 0)

@@ -5,6 +5,82 @@ using StudioX.Engine;
 using StudioX.Engine.Debugging;
 using StudioX.Foundation;
 
+if (args is ["--py32-pack", var packRuntime, var packData, var packOutput, var packOriginal])
+
+{
+    return await Py32PackChecks.RunAsync(packRuntime, packData, packOutput, packOriginal);
+}
+
+if (args is ["--mdk-paths", var pathsRuntime, var pathsOutput])
+
+{
+    return await LegacyMdkPathChecks.RunAsync(pathsRuntime, pathsOutput);
+}
+
+if (args is ["--mdk-standalone", var standaloneRuntime, var standaloneOutput])
+
+{
+    return await LegacyMdkStandaloneChecks.RunAsync(standaloneRuntime, standaloneOutput);
+}
+
+if (args is ["--mdk-matrix", var matrixRuntime, var matrixOutput, var matrixInput, var matrixWorkers])
+
+{
+    return await LegacyMdkMatrix.RunAsync(matrixRuntime, matrixOutput, matrixInput, int.Parse(matrixWorkers));
+}
+
+if (args is ["--mdk-detached", var detachedRuntime, var detachedOutput, var detachedInput, var detachedWorkers])
+
+{
+    return await LegacyMdkMatrix.RunAsync(detachedRuntime, detachedOutput, detachedInput, int.Parse(detachedWorkers), detached: true);
+}
+
+if (args is ["--mdk-offline", var probeRuntime, var probeOutput, var detachedBuilds, var probeWorkers])
+
+{
+    return await LegacyMdkOfflineChecks.RunAsync(probeRuntime, probeOutput, detachedBuilds, int.Parse(probeWorkers));
+}
+
+if (args is ["--legacy-mdk", var mdkRuntime, var mdkOutput, .. var oldProjects] && oldProjects.Length > 0)
+
+{
+    return await LegacyMdkChecks.RunAsync(mdkRuntime, mdkOutput, oldProjects);
+}
+
+if (args is ["--vendor-regeneration", var regenerationRuntime, var regenerationOutput, .. var generated] && generated.Length > 0)
+
+{
+    return await VendorRegenerationChecks.RunAsync(regenerationRuntime, regenerationOutput, generated);
+}
+
+if (args is ["--vendor-at32", var atRuntime, var atOutput, var atTemplates])
+
+{
+    return await VendorAtChecks.RunAsync(atRuntime, atOutput, atTemplates);
+}
+
+if (args is ["--vendor-gd32", var gdRuntime, var gdData])
+
+{
+    return await VendorGdHardwareChecks.RunAsync(gdRuntime, gdData);
+}
+
+if (args is ["--vendor-build", var vendorRuntime, var vendorOutput, .. var vendorExamples] && vendorExamples.Length > 0)
+{
+    return await VendorBuildChecks.RunAsync(vendorRuntime, vendorOutput, vendorExamples);
+}
+if (args is ["--vendor-hardware", var hardwareRuntime, var hardwareData, var hardwareRoot])
+{
+    return await VendorHardwareChecks.RunAsync(hardwareRuntime, hardwareData, hardwareRoot);
+}
+if (args is ["--vendor-py32-noinit", var pyRuntime, var pyData, var pyProject, .. var archive] && archive.Length <= 1)
+{
+    return await VendorHardwareChecks.RunAsync(pyRuntime, pyData, pyProject, checkPuyaDriver: true, archive.SingleOrDefault());
+}
+if (args is ["--open-project", var openRuntime, var output, .. var examples])
+{
+    return await OpenProjectChecks.RunAsync(openRuntime, output, examples);
+}
 if (args is ["--layout", var layoutRuntime, var layoutDirectory])
 {
     return await FlashLayoutChecks.RunAsync(layoutRuntime, layoutDirectory);
@@ -21,9 +97,9 @@ if (args is ["--regeneration" or "--regeneration-unicode", var regenRuntime, var
 {
     return await RegenerationChecks.RunAsync(regenRuntime, regenDirectory, args[0] == "--regeneration-unicode");
 }
-if (args is ["--debug", var debugRuntime, var debugDirectory])
+if (args is ["--debug" or "--swd-mcp", var debugRuntime, var debugDirectory])
 {
-    return await DebugChecks.RunAsync(debugRuntime, debugDirectory);
+    return await DebugChecks.RunAsync(debugRuntime, debugDirectory, args[0] == "--swd-mcp");
 }
 if (args is ["--boundaries", var checkRuntime, var checkDirectory])
 {

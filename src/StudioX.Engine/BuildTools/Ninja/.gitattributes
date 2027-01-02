@@ -1,0 +1,5 @@
+# Unified diffs require the leading space on blank context lines.
+*.patch text eol=lf whitespace=-blank-at-eol
+*.h text eol=lf
+COPYING text eol=lf
+*.exe binary

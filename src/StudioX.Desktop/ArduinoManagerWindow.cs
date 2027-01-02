@@ -27,9 +27,9 @@ public sealed class ArduinoManagerWindow : Window
         this.root = root;
         Title = "Arduino 工程与库管理";
         Width = 850;
-        Height = 780;
+        Height = Math.Min(780, SystemParameters.WorkArea.Height - 48);
         MinWidth = 720;
-        MinHeight = 740;
+        MinHeight = 440;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         SetResourceReference(StyleProperty, typeof(Window));
         SetResourceReference(BackgroundProperty, "Surface");
@@ -40,15 +40,24 @@ public sealed class ArduinoManagerWindow : Window
             list.SetResourceReference(ForegroundProperty, "Text");
             list.SetResourceReference(BorderBrushProperty, "Border");
         }
-        var layout = new DockPanel { Margin = new(22) };
+        // 大字号下表单和按钮可以换行，日志仍需显示进度和失败原因。
+        var layout = new Grid { Margin = new(22) };
+        layout.RowDefinitions.Add(new());
+        layout.RowDefinitions.Add(new()
+        {
+            Height = new GridLength(0.25, GridUnitType.Star),
+            MinHeight = 100,
+            MaxHeight = 200
+        });
         var panel = new StackPanel();
-        DockPanel.SetDock(panel, Dock.Top);
-        var boardLabel = new TextBlock { Text = ArduinoBoard.Require(project.Arduino!.BoardId).DisplayName, FontSize = 20 };
+        var boardLabel = new TextBlock { Text = ArduinoBoard.Require(project.Arduino!.BoardId).DisplayName, TextWrapping = TextWrapping.Wrap };
+        boardLabel.SetResourceReference(FontSizeProperty, "WorkbenchHeadingSize");
         panel.Children.Add(boardLabel);
         panel.Children.Add(new TextBlock
         {
             Text = project.Arduino!.Platform.DisplayName + " / CLI " + ArduinoPlatform.CliVersion + "\n顶部“编译”构建当前 sketch；顶部“下载”选择串口并确认固件。",
-            Margin = new(0, 8, 0, 16)
+            Margin = new(0, 8, 0, 16),
+            TextWrapping = TextWrapping.Wrap
         });
         var board = ArduinoBoard.Require(project.Arduino.BoardId);
         var boards = new ComboBox
@@ -57,6 +66,7 @@ public sealed class ArduinoManagerWindow : Window
             DisplayMemberPath = nameof(ArduinoBoard.DisplayName),
             SelectedItem = board,
             MinWidth = 360,
+            MaxWidth = 540,
             Margin = new(0, 0, 10, 0)
         };
         panel.Children.Add(new TextBlock { Text = "开发板 / 引导程序（与当前芯片匹配）", Margin = new(0, 0, 0, 6) });
@@ -80,7 +90,7 @@ public sealed class ArduinoManagerWindow : Window
         restore.HorizontalAlignment = HorizontalAlignment.Left;
         restore.Margin = new(0, 8, 0, 16);
         panel.Children.Add(restore);
-        panel.Children.Add(new TextBlock { Text = "库名称 / 精确版本（搜索后选择条目，也可手动填写旧版本）", Margin = new(0, 0, 0, 6) });
+        panel.Children.Add(new TextBlock { Text = "库名称 / 精确版本（搜索后选择条目，也可手动填写旧版本）", TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 0, 6) });
         var inputs = new WrapPanel();
         inputs.Children.Add(name);
         inputs.Children.Add(version);
@@ -108,7 +118,8 @@ public sealed class ArduinoManagerWindow : Window
             }
         };
         panel.Children.Add(results);
-        layout.Children.Add(panel);
+        layout.Children.Add(new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        Grid.SetRow(output, 1);
         layout.Children.Add(output);
         Content = layout;
         Closing += HandleClosing;

@@ -31,6 +31,21 @@ public partial class SerialTerminalView : UserControl
     public SerialTerminalView()
     {
         InitializeComponent();
+        foreach (FrameworkElement section in PageBody.Children)
+        {
+            if (section != ReceiveTabs)
+            {
+                section.SizeChanged += (_, _) => FitPageHeight();
+            }
+        }
+        ReceiveTabs.SelectionChanged += (_, args) =>
+        {
+            if (args.OriginalSource == ReceiveTabs)
+            {
+                FitPageHeight();
+            }
+        };
+        ProtocolView.SizeChanged += (_, _) => FitPageHeight();
         BaudPicker.ItemsSource = new[] { "1200", "2400", "4800", "9600", "19200", "38400", "57600", "115200", "230400", "460800", "921600", "1000000", "2000000" };
         BaudPicker.Text = "115200";
         BitsPicker.ItemsSource = new[] { 5, 6, 7, 8 };
@@ -74,6 +89,13 @@ public partial class SerialTerminalView : UserControl
                 await PaintAsync();
             }
         };
+    }
+    private void FitPageHeight()
+    {
+        // 页面可滚动，接收编辑器本身保持有界。只计算换行后的操作区，不受日志长度影响。
+        var tools = PageBody.Children.Cast<FrameworkElement>().Where(c => c != ReceiveTabs).Sum(c => c.DesiredSize.Height);
+        var receive = ReceiveTabs.SelectedIndex == 1 ? ProtocolView.MinHeight : 110;
+        PageBody.MinHeight = Math.Ceiling(tools + receive + FontSize * 2 + 20);
     }
     // 原生滚轮按鼠标所在区域处理，发送框保持焦点时也能滚动接收区；WPF 事件作为后备入口。
     internal bool HandleReceiveMouseWheel(DependencyObject? hit, int delta, bool control)

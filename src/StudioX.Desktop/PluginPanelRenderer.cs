@@ -4,14 +4,17 @@ using System.Globalization;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using StudioX.Extensions.Abstractions;
 
 /// <summary>把有界 JSON 控件数据映射为宿主控件；不解释 XAML、HTML 或插件界面代码。</summary>
-internal sealed class PluginPanelRenderer(Func<string, JsonElement, Task> invoke, Action<string> diagnostic)
+internal sealed partial class PluginPanelRenderer(Func<string, JsonElement, Task> invoke, Action<string> diagnostic)
 {
     private readonly Dictionary<string, object?> values = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, TextBox> numbers = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (TextBox Input, TextBlock Error)> numbers = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TextBox> inputs = new(StringComparer.Ordinal);
+    private readonly DataTemplate wrappedLabel = CreateLabelTemplate();
+    private ScrollViewer? windowScroll;
     private bool enabled = true;
     private FrameworkElement? current;
     private readonly Dictionary<string, (string Definition, FrameworkElement View)> appearanceViews = new(StringComparer.Ordinal);
@@ -66,29 +69,19 @@ internal sealed class PluginPanelRenderer(Func<string, JsonElement, Task> invoke
         var selectionLength = focused.Value?.SelectionLength ?? 0;
         numbers.Clear();
         inputs.Clear();
-        var body = new StackPanel();
-        body.Children.Add(Text(panel.Title, heading: true));
-        foreach (var widget in panel.Widgets)
-        {
-            body.Children.Add(RenderWidget(widget, 0));
-        }
         var border = new Border
         {
-            Child = body,
-            Background = System.Windows.Media.Brushes.Transparent,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(14),
-            Margin = new Thickness(0, 10, 0, 0),
+            Child = BuildPanel(panel),
+            Padding = panel.Presentation == "window" ? new Thickness(18, 12, 18, 18) : new Thickness(0, 6, 0, 8),
             IsEnabled = enabled
         };
-        border.SetResourceReference(Border.BorderBrushProperty, "Border");
+        border.PreviewMouseWheel += RelayScrollAtBoundary;
         if (focused.Key is not null && inputs.TryGetValue(focused.Key, out var nextInput))
         {
             // 发布的新统计不应打断正在输入的表单；控件替换后恢复同一个字段的光标。
             border.Loaded += (_, _) =>
             {
-                if (enabled)
+                if (enabled && current == border && border.IsVisible)
                 {
                     nextInput.Focus();
                     nextInput.Select(Math.Min(selectionStart, nextInput.Text.Length), Math.Min(selectionLength, Math.Max(0, nextInput.Text.Length - selectionStart)));
@@ -96,7 +89,26 @@ internal sealed class PluginPanelRenderer(Func<string, JsonElement, Task> invoke
             };
         }
         current = border;
+        if (panel.Presentation == "window")
+        {
+            // 普通独立工具窗没有工作台的滚动容器。刷新时复用容器，以保留当前查看位置。
+            windowScroll ??= new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+            };
+            windowScroll.Content = border;
+            return windowScroll;
+        }
         return border;
+    }
+
+    internal static DataTemplate CreateLabelTemplate()
+    {
+        var label = new FrameworkElementFactory(typeof(TextBlock));
+        label.SetValue(TextBlock.TextWrappingProperty, TextWrapping.Wrap);
+        label.SetBinding(TextBlock.TextProperty, new Binding());
+        return new DataTemplate { VisualTree = label };
     }
 
     private static void ValidateKinds(PluginPanelWidget[] widgets, int depth, HashSet<string> declaredInputs)
@@ -126,14 +138,6 @@ internal sealed class PluginPanelRenderer(Func<string, JsonElement, Task> invoke
         if (current is not null)
         {
             current.IsEnabled = value;
-        }
-    }
-
-    public void RefreshTheme()
-    {
-        foreach (var calculator in calculatorViews.Values)
-        {
-            calculator.View.RefreshPalette();
         }
     }
 
@@ -192,11 +196,34 @@ internal sealed class PluginPanelRenderer(Func<string, JsonElement, Task> invoke
         }
         if (kind is "form" or "group")
         {
-            var group = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
-            group.Children.Add(Text(widget.Label, heading: true));
-            foreach (var child in widget.Children ?? [])
+            var group = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
+            if (!string.IsNullOrWhiteSpace(widget.Label))
             {
-                group.Children.Add(RenderWidget(child, depth + 1));
+                group.Children.Add(Heading(widget.Label));
+            }
+            var children = widget.Children ?? [];
+            var singleAction = kind == "form" && children.Count(child => child.Kind == "button") == 1;
+            WrapPanel? actions = null;
+            foreach (var child in children)
+            {
+                var element = RenderWidget(child, depth + 1);
+                if (child.Kind == "button" && element is Button button)
+                {
+                    if (singleAction)
+                    {
+                        button.SetResourceReference(FrameworkElement.StyleProperty, "PrimaryButton");
+                    }
+                    if (actions is null)
+                    {
+                        group.Children.Add(actions = new WrapPanel());
+                    }
+                    actions.Children.Add(element);
+                }
+                else
+                {
+                    actions = null;
+                    group.Children.Add(element);
+                }
             }
             return group;
         }
@@ -213,13 +240,13 @@ internal sealed class PluginPanelRenderer(Func<string, JsonElement, Task> invoke
         if (kind is "plot" or "chart")
         {
             var group = new StackPanel();
-            group.Children.Add(Text(widget.Label));
+            group.Children.Add(Heading(widget.Label));
             group.Children.Add(new PluginPlotView(widget.Value) { Height = 190, Margin = new Thickness(0, 6, 0, 8) });
             return group;
         }
         if (kind is "button" or "projectLink")
         {
-            var button = new Button { Content = widget.Label, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0) };
+            var button = new Button { Content = widget.Label, ContentTemplate = wrappedLabel, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 10, 8, 2) };
             button.Click += async (_, _) => await InvokeButtonAsync(widget);
             return button;
         }
@@ -229,7 +256,7 @@ internal sealed class PluginPanelRenderer(Func<string, JsonElement, Task> invoke
             {
                 values[widget.Id] = widget.Value?.ValueKind == JsonValueKind.True;
             }
-            var check = new CheckBox { Content = widget.Label, IsChecked = values[widget.Id] as bool? ?? false, Margin = new Thickness(0, 8, 0, 0) };
+            var check = new CheckBox { Content = widget.Label, ContentTemplate = wrappedLabel, IsChecked = values[widget.Id] as bool? ?? false, Margin = new Thickness(0, 8, 0, 0) };
             check.Checked += (_, _) => values[widget.Id] = true;
             check.Unchecked += (_, _) => values[widget.Id] = false;
             return check;
@@ -244,18 +271,36 @@ internal sealed class PluginPanelRenderer(Func<string, JsonElement, Task> invoke
             {
                 values[widget.Id] = ValueText(widget.Value);
             }
-            var input = new TextBox { Text = Convert.ToString(values[widget.Id], CultureInfo.InvariantCulture) ?? "", MaxLength = 4096, Margin = new Thickness(0, 4, 0, 0) };
+            var input = new TextBox
+            {
+                Text = Convert.ToString(values[widget.Id], CultureInfo.InvariantCulture) ?? "",
+                MaxLength = 4096,
+                Margin = new Thickness(0, 5, 0, 0),
+                TextWrapping = TextWrapping.Wrap,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                MaxHeight = 192
+            };
             inputs[widget.Id] = input;
             input.TextChanged += (_, _) => values[widget.Id] = input.Text;
+            var group = Labeled(widget.Label, input);
+            if (input.Text.Contains('\n') || input.Text.Contains('\r'))
+            {
+                DecorateMultiline(group, input);
+            }
             if (kind == "number")
             {
-                numbers[widget.Id] = input;
+                var error = Text("请输入有效数值。");
+                error.SetResourceReference(TextBlock.ForegroundProperty, "DiagnosticError");
+                error.Visibility = Visibility.Collapsed;
+                input.TextChanged += (_, _) => error.Visibility = Visibility.Collapsed;
+                group.Children.Add(error);
+                numbers[widget.Id] = (input, error);
             }
-            return Labeled(widget.Label, input);
+            return group;
         }
         if (kind is "text" or "metric")
         {
-            return Text(widget.Value is null ? widget.Label : widget.Label + "  " + ValueText(widget.Value), heading: kind == "metric");
+            return ValueDisplay(widget);
         }
         throw new InvalidDataException("不支持的插件控件：" + kind);
     }
@@ -274,10 +319,13 @@ internal sealed class PluginPanelRenderer(Func<string, JsonElement, Task> invoke
                 return;
             }
             var submitted = new Dictionary<string, object?>(values, StringComparer.Ordinal);
-            foreach (var (id, input) in numbers)
+            foreach (var (id, (input, error)) in numbers)
             {
                 if (!double.TryParse(input.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) || !double.IsFinite(number))
                 {
+                    error.Visibility = Visibility.Visible;
+                    input.Focus();
+                    (input.Parent as FrameworkElement)?.BringIntoView();
                     throw new ArgumentException("请输入有效数值：" + id);
                 }
                 submitted[id] = number;
@@ -297,13 +345,13 @@ internal sealed class PluginPanelRenderer(Func<string, JsonElement, Task> invoke
     private FrameworkElement Select(PluginPanelWidget widget)
     {
         var options = new List<PluginSelectOption>();
-        var selected = "";
+        JsonElement? selected = null;
         var value = widget.Value;
         if (value is { ValueKind: JsonValueKind.Object } objectValue)
         {
             if (objectValue.TryGetProperty("selected", out var current))
             {
-                selected = ValueText(current);
+                selected = current;
             }
             if (objectValue.TryGetProperty("options", out var list))
             {
@@ -312,7 +360,7 @@ internal sealed class PluginPanelRenderer(Func<string, JsonElement, Task> invoke
         }
         if (value is { ValueKind: JsonValueKind.Array } array)
         {
-            foreach (var option in array.EnumerateArray().Take(100))
+            foreach (var option in array.EnumerateArray())
             {
                 if (option.ValueKind == JsonValueKind.Object && option.TryGetProperty("value", out var raw))
                 {
@@ -325,29 +373,47 @@ internal sealed class PluginPanelRenderer(Func<string, JsonElement, Task> invoke
             }
         }
         var picker = new ComboBox { ItemsSource = options, DisplayMemberPath = nameof(PluginSelectOption.Label), Margin = new Thickness(0, 4, 0, 0) };
-        var previous = values.TryGetValue(widget.Id, out var saved) ? Convert.ToString(saved, CultureInfo.InvariantCulture) ?? selected : selected;
-        picker.SelectedItem = options.FirstOrDefault(option => ValueText(option.Value) == previous) ?? options.FirstOrDefault();
-        if (picker.SelectedItem is PluginSelectOption initial)
-        {
-            values[widget.Id] = initial.Value;
-        }
-        picker.SelectionChanged += (_, _) =>
+        picker.SetBinding(FrameworkElement.ToolTipProperty, new Binding("SelectedItem.Label") { Source = picker });
+        // 保留原始 JSON 类型，选项刷新后不能把已移除的值继续交给插件。
+        PluginSelectOption? Match(JsonElement choice) => options.FirstOrDefault(option => JsonElement.DeepEquals(option.Value, choice));
+        var previous = values.GetValueOrDefault(widget.Id) is JsonElement saved ? Match(saved) : null;
+        picker.SelectedItem = previous ?? (selected is { } initial ? Match(initial) : null) ?? options.FirstOrDefault();
+        StoreSelection();
+        picker.SelectionChanged += (_, _) => StoreSelection();
+        return Labeled(widget.Label, picker);
+
+        void StoreSelection()
         {
             if (picker.SelectedItem is PluginSelectOption choice)
             {
                 values[widget.Id] = choice.Value;
             }
-        };
-        return Labeled(widget.Label, picker);
+            else
+            {
+                values.Remove(widget.Id);
+            }
+        }
     }
 
     private static FrameworkElement Table(PluginPanelWidget widget)
     {
         var rows = widget.Value is { ValueKind: JsonValueKind.Array } value ? value.EnumerateArray().Take(60).ToArray() : [];
-        var columns = widget.Columns?.Take(12).ToArray() ??
-            (rows.FirstOrDefault().ValueKind == JsonValueKind.Object ? rows[0].EnumerateObject().Take(12).Select(item => item.Name).ToArray() : []);
-        var grid = new Grid { Margin = new Thickness(0, 5, 0, 5) };
-        for (var column = 0; column < Math.Max(1, columns.Length); column++)
+        const int maxColumns = 32;
+        var columns = widget.Columns?.Take(maxColumns).ToArray() ??
+            rows.Where(row => row.ValueKind == JsonValueKind.Object).SelectMany(row => row.EnumerateObject())
+                .Select(item => item.Name).Distinct(StringComparer.Ordinal).Take(maxColumns).ToArray();
+        var columnCount = columns.Length > 0 ? columns.Length : Math.Clamp(
+            rows.Where(row => row.ValueKind == JsonValueKind.Array).Select(row => row.GetArrayLength()).DefaultIfEmpty().Max(), 1, maxColumns);
+        var grid = new Grid { Margin = new Thickness(0, 5, 0, 5), MinWidth = 120 * columnCount };
+        var scroll = new ScrollViewer
+        {
+            Content = grid,
+            MaxHeight = 260,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+        };
+        grid.SetBinding(FrameworkElement.WidthProperty, new Binding(nameof(ScrollViewer.ViewportWidth)) { Source = scroll });
+        for (var column = 0; column < columnCount; column++)
         {
             grid.ColumnDefinitions.Add(new ColumnDefinition());
         }
@@ -356,13 +422,13 @@ internal sealed class PluginPanelRenderer(Func<string, JsonElement, Task> invoke
         {
             var item = rows[row];
             var cells = item.ValueKind == JsonValueKind.Array
-                ? item.EnumerateArray().Take(12).Select(cell => ValueText(cell)).ToArray()
+                ? item.EnumerateArray().Take(columnCount).Select(cell => ValueText(cell)).ToArray()
                 : columns.Select(name => item.ValueKind == JsonValueKind.Object && item.TryGetProperty(name, out var cell) ? ValueText(cell) : "").ToArray();
             AddRow(cells, row + 1, false);
         }
         var body = new StackPanel();
-        body.Children.Add(Text(widget.Label));
-        body.Children.Add(new ScrollViewer { Content = grid, MaxHeight = 260, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        body.Children.Add(Heading(widget.Label));
+        body.Children.Add(scroll);
         if (widget.Value is { ValueKind: JsonValueKind.Array } all && all.GetArrayLength() > rows.Length)
         {
             body.Children.Add(Text($"已显示 {rows.Length}/{all.GetArrayLength()} 行。"));
@@ -375,7 +441,13 @@ internal sealed class PluginPanelRenderer(Func<string, JsonElement, Task> invoke
             for (var column = 0; column < Math.Min(cells.Length, grid.ColumnDefinitions.Count); column++)
             {
                 var cell = Text(cells[column], heading);
-                cell.Margin = new Thickness(6, 5, 10, 5);
+                cell.Margin = default;
+                cell.Padding = new Thickness(8, 5, 8, 5);
+                if (heading || row % 2 == 0)
+
+                {
+                    cell.SetResourceReference(TextBlock.BackgroundProperty, heading ? "Panel" : "PaneSurface");
+                }
                 Grid.SetRow(cell, row);
                 Grid.SetColumn(cell, column);
                 grid.Children.Add(cell);
@@ -399,7 +471,8 @@ internal sealed class PluginPanelRenderer(Func<string, JsonElement, Task> invoke
 
     private static StackPanel Labeled(string label, FrameworkElement content)
     {
-        var group = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+        var group = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
+        System.Windows.Automation.AutomationProperties.SetName(content, label);
         group.Children.Add(Text(label));
         group.Children.Add(content);
         return group;

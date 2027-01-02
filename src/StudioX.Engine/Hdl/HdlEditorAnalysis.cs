@@ -157,10 +157,10 @@ public sealed partial class HdlEditorAnalysis(ToolsetCatalog catalog)
             return new([], false, "头文件需由 Verilog 源文件引用");
         }
         var tools = await catalog.ResolveAsync("hdl.iverilog", "14.0.0", "iverilog", token);
-        var library = IcarusToolPath.ForLibraryDirectory(tools.ResourceDirectory("ivl"));
         var encoding = IcarusToolPath.DiagnosticEncoding();
         using var workspace = new ToolWorkspace();
         var work = workspace.TemporaryDirectory;
+        using var session = new IcarusSession(tools, work);
         try
         {
             foreach (var (relative, text) in snapshot.Files)
@@ -169,7 +169,7 @@ public sealed partial class HdlEditorAnalysis(ToolsetCatalog catalog)
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                 await File.WriteAllBytesAsync(target, encoding.GetBytes(text), token);
             }
-            var arguments = new List<string> { "-B", library, "-g2012", "-grelative-include", "-i", "-tnull",
+            var arguments = new List<string> { "-B", session.Library, "-g2012", "-grelative-include", "-i", "-tnull",
                 "-Wimplicit", "-Wportbind", "-Wselect-range", "-Minclude=includes.txt", "-o", "check.out" };
             foreach (var directory in snapshot.Includes)
 
@@ -182,12 +182,12 @@ public sealed partial class HdlEditorAnalysis(ToolsetCatalog catalog)
                 arguments.AddRange(["-D", define]);
             }
             arguments.AddRange(snapshot.Sources.Select(relative => "./" + relative));
-            var result = await new ProcessRunner().RunAsync(new(tools.Tool("iverilog"), arguments, work, TimeSpan.FromSeconds(6),
+            var result = await session.RunAsync("iverilog", new(tools.Tool("iverilog"), arguments, work, TimeSpan.FromSeconds(6),
                 ToolsetEnvironment.Create(tools), ContainProcessTree: true)
             {
                 OutputEncoding = encoding,
                 WriteDirectories = [work]
-            }, token);
+            }, "includes.txt", token);
             var output = result.StandardError + "\n" + result.StandardOutput;
             var findings = new List<Finding>();
             foreach (Match match in DiagnosticPattern().Matches(output))

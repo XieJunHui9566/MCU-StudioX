@@ -7,6 +7,11 @@ if (args is ["--self-check", var checkDirectory])
 {
     return await CacheChecks.RunAsync(checkDirectory);
 }
+if (args is ["--parallel-runtime", var catalogRoot, .. var components])
+{
+    await ParallelRuntimeChecks.RunAsync(catalogRoot, components);
+    return 0;
+}
 if (args is ["--verify-runtime", var toolsetsRoot, var toolsetId, var toolsetVersion, var compilerId])
 {
     var resolved = await new ToolsetCatalog(toolsetsRoot).ResolveAsync(toolsetId, toolsetVersion, compilerId,

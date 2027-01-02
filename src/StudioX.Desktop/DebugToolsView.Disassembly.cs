@@ -98,6 +98,11 @@ public partial class DebugToolsView
 
     private void DetailTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        // 菜单和快捷键切换页签时不会聚焦标签，窄栏中需同步滚动到选中项。
+        if (ReferenceEquals(e.Source, DetailTabs) && DetailTabs.SelectedItem is TabItem { IsVisible: true } selected)
+        {
+            selected.BringIntoView();
+        }
         if (ReferenceEquals(e.Source, DetailTabs) && RtosView is not null && RtosTab.IsSelected)
         {
             RequestFreeRtos();

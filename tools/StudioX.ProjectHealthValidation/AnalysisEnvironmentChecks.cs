@@ -18,6 +18,8 @@ internal static class AnalysisEnvironmentChecks
         var build = Path.Combine(root, ".build");
         Directory.CreateDirectory(build);
         var database = Path.Combine(build, "compile_commands.json");
+        var config = Path.Combine(build, "config", "sdkconfig.json");
+        var identity = Path.Combine(build, "studiox-idf-runtime.json");
         var report = await service.InspectAsync(root);
         check(report.Checks.Any(item => item.Code == "HEALTH_ANALYSIS" && item.Action == HealthAction.Configure), "unconfigured SDK has an explicit configure action");
         async Task Database(string working, string compiler) => await JsonStore.WriteAsync(database, new[] { new {
@@ -28,14 +30,84 @@ internal static class AnalysisEnvironmentChecks
         var normal = await AnalysisEnvironmentInspector.InspectAsync(root, project, tools);
         check(normal.CanUseDatabase && normal.TranslationUnits == 1, "analysis accepts an owned native database with the locked compiler");
         check(inputs.All(pair => pair.Value == Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(root, pair.Key))))), "analysis inspection leaves project, SDK configuration and native database unchanged");
-        await Database(Path.GetDirectoryName(root)!, tools.Tool("gcc"));
+        if (OperatingSystem.IsWindows())
+        {
+            var data = Path.Combine(Path.GetDirectoryName(root)!, "IDF 数据目录");
+            var mirror = EspressifWorkspacePath.Project(data, root);
+            var cache = Path.Combine(build, "CMakeCache.txt");
+            var legacy = new ProjectHealthService(catalog, new BuildService(catalog, userDataDirectory: data));
+            await File.WriteAllTextAsync(cache, "CMAKE_HOME_DIRECTORY:INTERNAL=" + mirror.Replace('\\', '/') + "\n");
+            var before = await File.ReadAllBytesAsync(cache);
+            var legacyReport = await legacy.InspectAsync(root);
+            check(legacyReport.CanBuild && !legacyReport.Checks.Any(item => item.Code == "LANGUAGE_CACHE_PROJECT") &&
+                (await AnalysisEnvironmentInspector.InspectAsync(root, project, tools, default, data)).CanUseDatabase,
+                "the old IDF mirror belongs to this project in the selected user data directory");
+            var after = await File.ReadAllBytesAsync(cache);
+            check(!Directory.Exists(mirror) && before.SequenceEqual(after),
+                "legacy inspection neither recreates a removed mirror nor rewrites the CMake cache");
+            check((await AnalysisEnvironmentInspector.InspectAsync(root, project, tools, default, data + "-other")).Issues
+                .Any(item => item.Code == "LANGUAGE_CACHE_PROJECT"), "the same mirror key in another data directory is rejected");
+            check((await AnalysisEnvironmentInspector.InspectAsync(root, project with
+            {
+                Espressif = null
+            }, tools, default, data)).Issues
+                .Any(item => item.Code == "LANGUAGE_CACHE_PROJECT"), "other backends cannot claim an IDF mirror");
+            var description = Path.Combine(build, "project_description.json");
+            await JsonStore.WriteAsync(description, new
+            {
+                project_path = mirror,
+                target = "esp32",
+                idf_path = Path.Combine(root, "wrong-sdk")
+            });
+            var rejected = await AnalysisEnvironmentInspector.InspectAsync(root, project, tools, default, data);
+            check(new[] { "LANGUAGE_CACHE_PROJECT", "LANGUAGE_CACHE_TARGET", "LANGUAGE_CACHE_SDK" }
+                .All(code => rejected.Issues.Any(item => item.Code == code)),
+                "a valid legacy CMake home cannot override the published project, target or SDK identity");
+            File.Delete(description);
+            await File.WriteAllTextAsync(cache, "CMAKE_HOME_DIRECTORY:INTERNAL=" + EspressifWorkspacePath.Project(data, root + "-copy") + "\n");
+            // 迁移后只需确认缓存归属。故意损坏旧数据库，若仍解析它就会产生额外诊断。
+            await File.WriteAllTextAsync(database, "{ stale database");
+            var foreign = await legacy.InspectAsync(root);
+            check(foreign.CanBuild && foreign.Checks.Any(item => item.Code == "HEALTH_CACHE_PROJECT" &&
+                item.State == HealthState.Warning && item.Action == HealthAction.ResetCache) &&
+                foreign.Checks.Any(item => item.Code == "LANGUAGE_CACHE_PROJECT") &&
+                !foreign.Checks.Any(item => item.Code == "LANGUAGE_DATABASE_INVALID"),
+                "Windows IDF can rebuild in its private workspace without parsing another project's database");
+            File.Delete(cache);
+            await Database(root, tools.Tool("gcc"));
+            await JsonStore.WriteAsync(identity, new
+            {
+                projectDirectory = root + "-copy"
+            });
+            Directory.CreateDirectory(Path.GetDirectoryName(config)!);
+            await File.WriteAllTextAsync(config, "{ stale sdkconfig");
+            var stale = await AnalysisEnvironmentInspector.InspectAsync(root, project, tools, default, data);
+            check(!stale.CanUseDatabase && stale.TranslationUnits == 0 &&
+                stale.Issues.Any(item => item.Code == "LANGUAGE_CACHE_PROJECT") &&
+                !stale.Issues.Any(item => item.Code == "LANGUAGE_DATABASE_INVALID"),
+                "a relocated runtime alone stops analysis before reading stale generated SDK settings");
+            File.Delete(identity);
+            File.Delete(config);
+            await JsonStore.WriteAsync(database, new[] { "main.c", "other.c" }.Select(file => new
+            {
+                directory = Path.GetDirectoryName(root)!,
+                file,
+                arguments = new[] { tools.Tool("gcc"), "@obsolete.rsp" }
+            }));
+        }
+        else
+        {
+            await Database(Path.GetDirectoryName(root)!, tools.Tool("gcc"));
+        }
         report = await service.InspectAsync(root);
-        check(report.Checks.Any(item => item.Code == "LANGUAGE_DATABASE_PROJECT" && item.Action == HealthAction.ResetCache && item.RawDiagnostic.Contains("directory=")), "copied database explains its old project path and offers cache preview");
+        check(report.Checks.Any(item => item.Code == "LANGUAGE_DATABASE_PROJECT" && item.Action == HealthAction.ResetCache &&
+            item.RawDiagnostic.Contains("directory=")) &&
+            !report.Checks.Any(item => item.Code is "LANGUAGE_DATABASE_INVALID" or "LANGUAGE_ESPRESSIF_RESPONSE"),
+            "foreign working directories offer cache preview without expanding old response files");
         await Database(root, Path.Combine(root, "old-runtime/gcc.exe"));
         report = await service.InspectAsync(root);
         check(report.Checks.Any(item => item.Code == "LANGUAGE_DATABASE_TOOLSET" && item.RawDiagnostic.Contains("old-runtime")), "database from another compiler is distinguished from missing source headers");
         await Database(root, tools.Tool("gcc"));
-        var config = Path.Combine(build, "config", "sdkconfig.json");
         Directory.CreateDirectory(Path.GetDirectoryName(config)!);
         async Task Config(object value) => await File.WriteAllTextAsync(config, JsonSerializer.Serialize(value));
         await Config(new
@@ -66,7 +138,6 @@ internal static class AnalysisEnvironmentChecks
         report = await service.InspectAsync(root);
         check(report.Checks.Any(item => item.Code == "LANGUAGE_SDKCONFIG_CHANGED" && item.Action == HealthAction.Configure), "edited sdkconfig offers reconfiguration before stale generated macros are used");
         await File.WriteAllTextAsync(Path.Combine(root, "sdkconfig"), "CONFIG_IDF_TARGET=\"esp32s3\"\n");
-        var identity = Path.Combine(build, "studiox-idf-runtime.json");
         await JsonStore.WriteAsync(identity, new
         {
             projectDirectory = root,

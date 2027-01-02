@@ -136,22 +136,31 @@ internal sealed class LanguageServerConnection : IAsyncDisposable
     }
     private async Task SendAsync(object value, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         var body = JsonSerializer.SerializeToUtf8Bytes(value);
         var header = Encoding.ASCII.GetBytes($"Content-Length: {body.Length}\r\n\r\n");
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token, lifetime.Token);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         timeout.CancelAfter(TimeSpan.FromSeconds(5));
         var acquired = false;
         var started = false;
         try
         {
-            // 排队与整帧写入共用截止时间；尚未取得写锁的请求不能终止其他请求。
-            await writer.WaitAsync(timeout.Token).ConfigureAwait(false);
-            acquired = true;
-            timeout.Token.ThrowIfCancellationRequested();
+            // 排队时立即撤回。已经发出帧头后，下一次按键应让本帧短暂收尾，不能直接杀死正在读草稿的 clangd。
+            using (var queued = CancellationTokenSource.CreateLinkedTokenSource(token, timeout.Token))
+            {
+                await writer.WaitAsync(queued.Token).ConfigureAwait(false);
+                acquired = true;
+                queued.Token.ThrowIfCancellationRequested();
+            }
+            using var frame = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+            using var cancellation = token.UnsafeRegister(static state =>
+                ((CancellationTokenSource)state!).CancelAfter(TimeSpan.FromMilliseconds(250)), frame);
+            token.ThrowIfCancellationRequested();
             started = true;
-            await process.StandardInput.BaseStream.WriteAsync(header, timeout.Token).ConfigureAwait(false);
-            await process.StandardInput.BaseStream.WriteAsync(body, timeout.Token).ConfigureAwait(false);
-            await process.StandardInput.BaseStream.FlushAsync(timeout.Token).ConfigureAwait(false);
+            await process.StandardInput.BaseStream.WriteAsync(header, frame.Token).ConfigureAwait(false);
+            await process.StandardInput.BaseStream.WriteAsync(body, frame.Token).ConfigureAwait(false);
+            await process.StandardInput.BaseStream.FlushAsync(frame.Token).ConfigureAwait(false);
+            // 成功发送的 didOpen / didChange 必须让调用方登记版本，取消在下一条消息或等待响应时生效。
         }
         catch (OperationCanceledException ex)
         {

@@ -187,14 +187,7 @@ void StudioX_SystemInit(void)
     }
 #endif
 @@PIN_INIT@@
-#ifdef STUDIOX_AG32_LOGIC_LOOPBACK
-    /* 混合模板的内部回环由系统层初始化；不驱动外部封装脚。 */
-    SYS_EnableAPBClock(APB_MASK_GPIO4);
-    GPIO_SetSoftwareMode(GPIO4, GPIO_BIT0 | GPIO_BIT1);
-    GPIO_SetLow(GPIO4, GPIO_BIT0);
-    GPIO_SetOutput(GPIO4, GPIO_BIT0);
-    GPIO_SetInput(GPIO4, GPIO_BIT1);
-#endif
+@@LEGACY_LOOPBACK@@
 }
 
 #ifdef STUDIOX_FREERTOS

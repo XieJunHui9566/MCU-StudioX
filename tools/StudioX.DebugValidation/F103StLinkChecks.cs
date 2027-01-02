@@ -9,7 +9,6 @@ internal static class F103StLinkChecks
     public static async Task<int> RunAsync(string runtime, string output)
     {
         var root = Path.GetFullPath(output);
-        CheckDiagnostics();
         Check(!Directory.Exists(root), "Use a new validation directory.");
         Directory.CreateDirectory(root);
         ToolWorkspace.Configure(Path.Combine(root, "user-data"));
@@ -35,6 +34,7 @@ internal static class F103StLinkChecks
         }
 
         var f103 = await FixtureAsync("STM32F103C8T6");
+        CheckDiagnostics(f103);
         using var source = typeof(OpenOcdService).Assembly.GetManifestResourceStream("StudioX.Engine.Resources.stm32-download.json")!;
         using var devices = await JsonDocument.ParseAsync(source);
         var count = 0;
@@ -56,22 +56,65 @@ internal static class F103StLinkChecks
         }
         Check(count >= 29, "F103 device coverage regressed.");
         var f407 = await FixtureAsync("STM32F407ZGT6");
+        var h743 = await FixtureAsync("STM32H743ZIT6");
+        var l031 = await FixtureAsync("STM32L031K6T6");
         var dap = f103 with
         {
             Options = new("cmsis-dap", 2000)
         };
-        foreach (var unrelated in new[] { dap, f407 })
+        Check(Plan(dap).OpenOcdArguments.Contains("adapter speed 1000") &&
+            Plan(f407, hla: true).OpenOcdArguments.Contains("adapter speed 2000") &&
+            Plan(h743).OpenOcdArguments.Contains("adapter speed 1800") &&
+            Plan(l031).OpenOcdArguments.Contains("adapter speed 300"), "STM32 SWD speeds.");
+        var saved = f407 with
         {
-            Check(Plan(unrelated).OpenOcdArguments.Contains("adapter speed 2000"), "Unrelated speed changed.");
+            Options = new("stlink", 400, "A1")
+            {
+                UseStLinkHla = true
+            }
+        };
+        var f407Path = Path.Combine(root, f407.Device.Id);
+        await downloads.SaveOptionsAsync(f407Path, saved.Options);
+        Check((await downloads.ConfigurationAsync(f407Path))?.Options == saved.Options &&
+            Plan(saved).OpenOcdArguments.Any(arg => arg.EndsWith("stlink.cfg", StringComparison.Ordinal)),
+            "Saved download HLA must not force debug HLA.");
+        Check(Stm32SwdPolicy.TransferTimeout(l031, 512, 2) == TimeSpan.FromMinutes(2) &&
+            Stm32SwdPolicy.TransferTimeout(h743 with
+            {
+                Options = new("cmsis-dap", 100)
+            }, 2097152, 2) > TimeSpan.FromMinutes(2) &&
+            Stm32SwdPolicy.TransferTimeout(dap, ulong.MaxValue, 2) == TimeSpan.FromMinutes(30), "SWD verification deadline");
+        foreach (var unsupported in new[] { dap, h743 })
+        {
             try
             {
-                Plan(unrelated, hla: true);
-                throw new InvalidOperationException("Unexpected HLA fallback.");
+                Plan(unsupported, reset: true);
+                throw new InvalidOperationException("Unexpected connect_assert_srst.");
             }
-            catch (StudioXException ex) when (ex.Code == "DEBUG_STLINK_HLA")
+            catch (StudioXException ex) when (ex.Code == "DEBUG_RESET_CONNECT")
             {
             }
         }
+        try
+        {
+            Plan(dap, hla: true);
+            throw new InvalidOperationException("Unexpected HLA fallback.");
+        }
+        catch (StudioXException ex) when (ex.Code == "DEBUG_STLINK_HLA")
+        {
+        }
+        foreach (var (notice, code) in new[] {
+            ("Error: unable to find a matching CMSIS-DAP device", "DEBUG_DAP_USB"),
+            ("Error: Error connecting DP: cannot read IDR", "DEBUG_DAP_SWD"),
+            ("Warn : UNEXPECTED idcode", "DEBUG_DAP_ID") })
+        {
+            var diagnosis = Stm32SwdPolicy.Diagnose(dap, notice);
+            Check(diagnosis?.Code == code && !diagnosis.Value.Advice.Contains("ST-Link") &&
+                !diagnosis.Value.Advice.Contains("NRST"), "Wrong DAP diagnosis " + notice);
+        }
+        Check(Stm32SwdPolicy.Diagnose(h743, "target not examined")?.Advice.Contains("NRST") == false &&
+            Stm32SwdPolicy.Diagnose(l031, "target not examined")?.Advice.Contains("100 kHz") == true,
+            "Suggested an unsupported reset or a higher SWD speed.");
 
         foreach (var hla in new[] { false, true })
         {
@@ -113,14 +156,14 @@ internal static class F103StLinkChecks
                 log.Contains("STUDIOX_F103_OK", StringComparison.Ordinal) &&
                 (!hla || log.Contains("STUDIOX_DETACHED_RUNNING", StringComparison.Ordinal)), log);
         }
-        var summary = $"PASS {count} F103 ST-Link direct/HLA SWD plans, explicit reset plans, speed and serial, F407/DAP isolation, " +
+        var summary = $"PASS {count} F103 ST-Link direct/HLA SWD plans, explicit reset plans, speed and serial, F407/H743/L031 and DAP, " +
             "identity and capacity guards, simulated HLA detach. OpenOCD noinit, no hardware access.";
         await File.WriteAllTextAsync(Path.Combine(root, "result.txt"), summary);
         Console.WriteLine(summary);
         return 0;
     }
 
-    private static void CheckDiagnostics()
+    private static void CheckDiagnostics(DownloadConfiguration config)
     {
         var cause = new StudioXException("DEBUG_PROCESS_EXIT", "exit=1");
         const string oldFirmware = "Error: The firmware in the ST-Link adapter only supports deprecated HLA.";
@@ -135,16 +178,16 @@ internal static class F103StLinkChecks
             ("Warn : UNEXPECTED idcode: 0x2ba01477", "DEBUG_STLINK_ID")
         })
         {
-            var reason = OpenOcdDebugDiagnostics.F103StLinkFailure(line, false, false, cause);
+            var reason = OpenOcdDebugDiagnostics.Stm32SwdFailure(config, line, false, false, cause);
             Check(reason?.Code == code && reason.InnerException == cause && reason.Message.Contains(line), "Lost ST-Link error " + line);
         }
         foreach (var line in new[] { "DEPRECATED: OpenOCD support for ST-Link HLA transport will be dropped soon!",
             "Error: couldn't bind gdb to socket", "Error: diff 0 address 0x08000000" })
 
         {
-            Check(OpenOcdDebugDiagnostics.F103StLinkFailure(line, false, false, cause) is null, "False ST-Link diagnosis " + line);
+            Check(OpenOcdDebugDiagnostics.Stm32SwdFailure(config, line, false, false, cause) is null, "False ST-Link diagnosis " + line);
         }
-        Check(OpenOcdDebugDiagnostics.F103StLinkFailure(oldFirmware, true, false, cause) is null, "HLA retry loop.");
+        Check(OpenOcdDebugDiagnostics.Stm32SwdFailure(config, oldFirmware, true, false, cause) is null, "HLA retry loop.");
     }
 
     // 仅读取配置值。模拟身份、容量和退出事件，HLA 没有 cortex_m 命令，不能因此跳过恢复运行。

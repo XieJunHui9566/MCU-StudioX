@@ -104,9 +104,9 @@ public sealed record ProjectBuildSettings(int FormatVersion = 1,
     }
 
     internal async Task<string> PrepareCMakeAsync(string build, ProjectManifest project, CancellationToken token, int? stcClockHz = null,
-        int? stcClockDivider = null, bool mapDebugPaths = false)
+        int? stcClockDivider = null, bool mapDebugPaths = false, GraphicalSourcesPlan? userSources = null)
     {
-        var hook = Path.Combine(build, "studiox-compiler-options.cmake").Replace('\\', '/');
+        var hook = PathBoundary.Resolve(build, "studiox-compiler-options.cmake").Replace('\\', '/');
         if (hook.Contains(';') || hook.Contains("]]", StringComparison.Ordinal))
         {
             throw new StudioXException("BUILD_SETTINGS_PATH", "编译参数配置不支持工程路径中的分号或连续右方括号。");
@@ -159,15 +159,23 @@ public sealed record ProjectBuildSettings(int FormatVersion = 1,
                 add_compile_options("-fdebug-prefix-map=${CMAKE_SOURCE_DIR}=." "-fdebug-prefix-map=${CMAKE_BINARY_DIR}=.")
                 """;
         }
-        await File.WriteAllTextAsync(hook, script, token);
-        var bootstrap = Path.Combine(build, "studiox-compiler-bootstrap.cmake");
+        if (userSources != null)
+        {
+            if (!HasOverrides && !mapDebugPaths)
+            {
+                script = "";
+            }
+            script += "\n" + GraphicalSourcesBuild.CubeHook(userSources);
+        }
+        await EspressifNativeTools.WriteHookAsync(hook, System.Text.Encoding.UTF8.GetBytes(script), token);
+        var bootstrap = PathBoundary.Resolve(build, "studiox-compiler-bootstrap.cmake");
         // -C 在预设参数之后读取，追加现有注入列表，不丢弃工程自带的 project include。
-        await File.WriteAllTextAsync(bootstrap, $$"""
+        await EspressifNativeTools.WriteHookAsync(bootstrap, System.Text.Encoding.UTF8.GetBytes($$"""
             set(_studiox_hook [[{{hook}}]])
             list(REMOVE_ITEM CMAKE_PROJECT_INCLUDE "${_studiox_hook}")
             list(APPEND CMAKE_PROJECT_INCLUDE "${_studiox_hook}")
             set(CMAKE_PROJECT_INCLUDE "${CMAKE_PROJECT_INCLUDE}" CACHE STRING "Project include files" FORCE)
-            """, token);
+            """), token);
         return bootstrap;
     }
 
@@ -222,6 +230,6 @@ public sealed record ProjectBuildSettings(int FormatVersion = 1,
         }
     }
 
-    private static string[] SplitCommand(string command) => Regex.Matches(command, "(?:[^\\s\"']+|\"[^\"]*\"|'[^']*')+")
+    internal static string[] SplitCommand(string command) => Regex.Matches(command, "(?:[^\\s\"']+|\"[^\"]*\"|'[^']*')+")
         .Select(match => match.Value.Trim('"', '\'')).ToArray();
 }

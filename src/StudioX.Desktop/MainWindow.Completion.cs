@@ -30,6 +30,7 @@ public partial class MainWindow
             }
         };
         SourceEditor.TextArea.PreviewKeyDown += Code_PreviewKeyDown;
+        InitializeInlineCompletion();
         SourceEditor.TextArea.Caret.PositionChanged += (_, _) => CancelCodeRequest();
         SourceEditor.LostKeyboardFocus += (_, _) => CancelCodeRequest();
         SourceEditor.IsVisibleChanged += (_, _) =>
@@ -47,6 +48,7 @@ public partial class MainWindow
     }
     private void CloseCodeAssistance()
     {
+        CancelInlineCompletion();
         CancelSymbolRequests();
         CancelCodeRequest();
         completionWindow?.Close();
@@ -141,6 +143,11 @@ public partial class MainWindow
     }
     private void Code_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (HandleInlineCompletionKey(e.Key, Keyboard.Modifiers))
+        {
+            e.Handled = true;
+            return;
+        }
         if (Keyboard.Modifiers == ModifierKeys.Control && e.Key is Key.OemQuestion or Key.Divide)
         {
             ToggleSourceComment();
@@ -181,29 +188,28 @@ public partial class MainWindow
     }
     private void QueueAssistance(bool signature, bool manual = false, char? trigger = null)
     {
+        if (manual)
+        {
+            CancelInlineCompletion();
+        }
         CancelCodeRequest();
         var canAssist = CanAssist;
         var templateRequest = manual && !signature && CanEditSource;
-        if ((!canAssist && !templateRequest) || !IsCodeContext(out var linePrefix))
+        if (!canAssist && !templateRequest)
         {
-            return;
-        }
-        // 触发规则只看本行标识符和前一个字符，复用上下文检查读取的行前缀。
-        if (trigger is { } character && !CodeCompletionTrigger.ShouldComplete(linePrefix, linePrefix.Length, character))
-        {
-            signatureWindow?.Close();
             return;
         }
         var verilog = IsVerilogDocument;
         var pluginLanguage = IsPluginLanguage && !verilog && !IsPythonDocument && !IsCMakeDocument && !CodeIntelligenceService.Supports(activeDocument!.RelativePath);
         var cmake = IsCMakeDocument;
         var python = IsPythonDocument;
-        var languageReady = canAssist && (cmake || python || verilog || pluginLanguage || services.Intelligence.IsReady);
-        if (!languageReady && !templateRequest)
+        bool LanguageReady() => canAssist && (cmake || python || verilog || pluginLanguage || services.Intelligence.IsReady);
+        const string unavailable = "C/C++ 代码提示尚未就绪，请稍后重试。若持续无响应，请查看工程健康检查和分析日志。";
+        if (!LanguageReady() && !templateRequest)
         {
             if (manual)
             {
-                Status.Text = "代码提示服务未就绪，可重新打开工程重试。";
+                Status.Text = unavailable;
             }
             return;
         }
@@ -227,8 +233,14 @@ public partial class MainWindow
                 }
                 bool Current() => !cancellation.IsCancellationRequested && revision == assistRevision && (CanAssist || templateRequest && CanEditSource) &&
                     SourceEditor.Document == document && SourceEditor.CaretOffset == offset && document.Version == version;
-                if (!Current())
+                // 连续输入时，过期请求也不必在 UI 线程提取整行和重新检查语法高亮。
+                if (!Current() || !IsCodeContext(out var linePrefix))
                 {
+                    return;
+                }
+                if (trigger is { } character && !CodeCompletionTrigger.ShouldComplete(linePrefix, linePrefix.Length, character))
+                {
+                    signatureWindow?.Close();
                     return;
                 }
                 // 停笔后才捕获缓冲区，连续输入取消的请求不再复制所有已打开文件。
@@ -256,9 +268,13 @@ public partial class MainWindow
                     {
                         return;
                     }
-                    if (!languageReady)
+                    if (!LanguageReady())
                     {
                         ShowCompletions([], text, offset, templates: templates);
+                        if (completionWindow is null && canAssist)
+                        {
+                            Status.Text = unavailable;
+                        }
                         return;
                     }
                 }
@@ -467,7 +483,7 @@ public partial class MainWindow
                     end++;
                 }
             }
-            window.CompletionList.CompletionData.Add(new CodeCompletionData(SourceEditor.Document, suggestion, start, end, priority--,
+            window.CompletionList.CompletionData.Add(new CodeCompletionData(SourceEditor.Document, WithGraphicalHint(suggestion), start, end, priority--,
                 showSignature =>
                 {
                     if (!showSignature)
@@ -510,6 +526,7 @@ public partial class MainWindow
             window.Close();
             return;
         }
+        CancelInlineCompletion();
         completionWindow = window;
         window.Closed += (_, _) =>
         {

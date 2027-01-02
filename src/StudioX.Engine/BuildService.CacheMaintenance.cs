@@ -17,6 +17,12 @@ public sealed partial class BuildService
         {
             var root = Path.GetFullPath(directory);
             var project = await ProjectService.ReadAsync(root, token);
+            if (project.Kind == ProjectKind.Zephyr && project.Zephyr?.FormatVersion == 2)
+            {
+                // 移除本工程的配对标记即可强制下次重新生成，不根据工程内容访问私有目录。
+                var marker = CacheEntry(root, Zephyr.ZephyrBuildWorkspace.PublishedMarker, token);
+                return new ConfigurationCachePlan(root, marker is { Directory: false } ? [marker] : []);
+            }
             if (project.Kind is ProjectKind.Arduino or ProjectKind.MicroPython or ProjectKind.Zephyr)
             {
                 throw new StudioXException("HEALTH_CACHE_UNAVAILABLE", "此工程不使用当前原生 CMake 构建入口。");
@@ -36,6 +42,8 @@ public sealed partial class BuildService
             var moved = new List<(string Source, string Backup, bool Directory)>();
             try
             {
+                using var lease = plan.Entries.Any(entry => entry.RelativePath == Zephyr.ZephyrBuildWorkspace.PublishedMarker)
+                    ? ProjectBuildStorage.Acquire(plan.ProjectDirectory, "zephyr") : null;
                 // 预览之后必须再次确认完整清单，防止新构建或外部修改让确认内容失效。
                 var current = await PreviewConfigurationResetAsync(plan.ProjectDirectory, token);
                 if (!current.Entries.SequenceEqual(plan.Entries))

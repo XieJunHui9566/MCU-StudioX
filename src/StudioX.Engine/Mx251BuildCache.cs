@@ -9,7 +9,7 @@ using StudioX.Foundation;
 /// <summary>只复用本进程内成功完成的构建；配置仍先运行，生成输入和产物内容都参与比较。</summary>
 internal static class Mx251BuildCache
 {
-    private sealed record Entry(string Inputs, IReadOnlyDictionary<string, string> Outputs);
+    private sealed record Entry(string Inputs, string[] Files, byte[][] Digests);
     private static readonly ConcurrentDictionary<string, Entry> entries = new(StringComparer.OrdinalIgnoreCase);
 
     internal static async Task<string> InputsAsync(string root, ProjectManifest project, string sourceStamp,
@@ -42,11 +42,13 @@ internal static class Mx251BuildCache
                 paths.Add(PathBoundary.Resolve(directory, file));
             }
         }
-        foreach (var path in paths.Order(StringComparer.OrdinalIgnoreCase))
+        var ordered = paths.Order(StringComparer.OrdinalIgnoreCase).ToArray();
+        var digests = await HashFilesAsync(ordered, token);
+        for (var i = 0; i < ordered.Length; i++)
         {
-            Text(path);
-            await using var stream = File.OpenRead(path);
-            hash.AppendData(await SHA256.HashDataAsync(stream, token));
+            token.ThrowIfCancellationRequested();
+            Text(ordered[i]);
+            hash.AppendData(digests[i]);
         }
         // 只绑定实际传给工具的稳定配置。运行租约与临时目录仅管理本次执行的生命周期。
         foreach (var (key, value) in environment.OrderBy(pair => pair.Key, StringComparer.Ordinal))
@@ -73,14 +75,15 @@ internal static class Mx251BuildCache
             return false;
         }
         var current = ToolsetSnapshot.Capture(directory, token).Files.ToHashSet(StringComparer.Ordinal);
-        if (!current.SetEquals(entry.Outputs.Keys))
+        if (!current.SetEquals(entry.Files))
         {
             return false;
         }
-        foreach (var (file, expected) in entry.Outputs)
+        var digests = await HashFilesAsync(entry.Files, token, directory);
+        for (var i = 0; i < entry.Files.Length; i++)
         {
-            await using var stream = File.OpenRead(PathBoundary.Resolve(directory, file));
-            if (Convert.ToHexString(await SHA256.HashDataAsync(stream, token)) != expected)
+            token.ThrowIfCancellationRequested();
+            if (!digests[i].AsSpan().SequenceEqual(entry.Digests[i]))
             {
                 return false;
             }
@@ -91,13 +94,23 @@ internal static class Mx251BuildCache
     internal static async Task RememberAsync(string root, string inputs, CancellationToken token)
     {
         var directory = PathBoundary.Resolve(root, ".build/mx251/latest");
-        var outputs = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var file in ToolsetSnapshot.Capture(directory, token).Files)
+        var files = ToolsetSnapshot.Capture(directory, token).Files.ToArray();
+        var digests = await HashFilesAsync(files, token, directory);
+        token.ThrowIfCancellationRequested();
+        entries[root] = new(inputs, files, digests);
+    }
+
+    // 每次都读取完整内容。并发任务只写各自的槽位，汇总时仍按原顺序追加路径和二进制摘要。
+    private static async Task<byte[][]> HashFilesAsync(string[] files, CancellationToken token, string? directory = null)
+    {
+        var digests = new byte[files.Length][];
+        await BuildParallelism.HashFilesAsync(Enumerable.Range(0, files.Length), files.Length, token, (i, stop) =>
         {
-            await using var stream = File.OpenRead(PathBoundary.Resolve(directory, file));
-            outputs.Add(file, Convert.ToHexString(await SHA256.HashDataAsync(stream, token)));
-        }
-        entries[root] = new(inputs, outputs);
+            var path = directory is null ? files[i] : PathBoundary.Resolve(directory, files[i]);
+            using var stream = File.OpenRead(path);
+            digests[i] = ToolsetCatalog.HashToolFile(stream, stop);
+        });
+        return digests;
     }
 
     internal static void Forget(string root) => entries.TryRemove(root, out _);

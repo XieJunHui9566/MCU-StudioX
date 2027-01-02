@@ -23,15 +23,31 @@ internal static class CMakeChecks
             checks.Add(label);
             Console.WriteLine("PASS " + label);
         }
-        await using var services = new WorkbenchService(runtime, Path.Combine(output, "data"));
+        var data = Path.Combine(output, "data");
+        ToolWorkspace.Configure(data);
+        await using var services = new WorkbenchService(runtime, data);
         var pack = await services.Packs.ImportAsync(archive);
         var project = Path.Combine(output, "中文 project with spaces");
         await services.Projects.CreateAsync(pack, "PIC16F877A", "xc8-basic", "PicCMake", project);
         Check(File.Exists(Path.Combine(project, "CMakeLists.txt")), "new PIC project has a standalone CMake entry");
         var health = await services.ProjectHealth.InspectAsync(project);
         Check(health.CanBuild, "PIC CMake and XC8 components pass health checks");
+        // 多个同级子目录同时首次创建，检查私有快照和发布目录均只保留完整的工程输入。
+        var inputs = Enumerable.Range(0, 96).Select(i => $"资料 {i % 6}/file {i}.txt").ToArray();
+        foreach (var relative in inputs)
+        {
+            var path = Path.Combine(project, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllTextAsync(path, relative);
+        }
+        Directory.CreateDirectory(Path.Combine(project, ".git"));
+        await File.WriteAllTextAsync(Path.Combine(project, ".git/HEAD"), "excluded");
         var configured = await services.Builds.ConfigureAsync(project);
         Check(configured.Success && !File.Exists(Path.Combine(project, ".studiox/pic-build.json")), "configure only does not publish firmware");
+        var latest = Path.Combine(project, ".build/pic/latest");
+        Check(inputs.All(relative => File.ReadAllText(Path.Combine(latest, relative)) == relative) &&
+            !new[] { ".build", ".git", ".studiox" }.Any(name => Directory.Exists(Path.Combine(latest, name))),
+            "parallel PIC snapshot preserves every nested file and excludes build, Git and IDE directories");
         var main = Path.Combine(project, "src/main.c");
         await File.WriteAllTextAsync(main, "#include <xc.h>\n#include \"value.h\"\n#pragma config FOSC=XT, WDTE=OFF, PWRTE=ON, BOREN=OFF, LVP=OFF, CPD=OFF, WRT=OFF, CP=OFF\nvolatile unsigned int counter;\nvoid main(void){for(;;){counter=next_value(counter);}}\n");
         Directory.CreateDirectory(Path.Combine(project, "extra headers"));

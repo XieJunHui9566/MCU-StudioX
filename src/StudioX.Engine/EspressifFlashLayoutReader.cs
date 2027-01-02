@@ -26,9 +26,8 @@ public static class EspressifFlashLayoutReader
         EnsureUniqueProperties(document.RootElement);
         var json = document.RootElement;
         var extra = json.GetProperty("extra_esptool_args");
-        // ESP8266 RTOS SDK 3.4 的官方布局没有 chip/stub 字段；构建后端另外核对 CMakeCache 的 esp8266 目标。
-        var target = extra.TryGetProperty("chip", out var chip) ? chip.GetString() : expectedTarget == "esp8266" ? "esp8266" : null;
-        if (target != expectedTarget || target is not ("esp32" or "esp32p4" or "esp32s3" or "esp32c3" or "esp32c5" or "esp32c6" or "esp8266"))
+        var target = extra.TryGetProperty("chip", out var chip) ? chip.GetString() : null;
+        if (target != expectedTarget || target is not ("esp32" or "esp32p4" or "esp32s3" or "esp32c3" or "esp32c5" or "esp32c6"))
         {
             throw Invalid("构建布局的芯片与工程目标不一致。");
         }
@@ -58,11 +57,11 @@ public static class EspressifFlashLayoutReader
         {
             throw Invalid("当前入口只支持普通固件的复位下载；请勿使用安全启动或加密构建。");
         }
-        var useStub = extra.TryGetProperty("stub", out var stub) ? stub.GetBoolean() : expectedTarget == "esp8266";
-        if (expectedTarget != "esp8266" && !extra.TryGetProperty("stub", out _))
+        if (!extra.TryGetProperty("stub", out var stub))
         {
             throw Invalid("ESP-IDF 下载布局缺少明确的 stub 配置。");
         }
+        var useStub = stub.GetBoolean();
         var buildDirectory = Path.GetDirectoryName(path)!;
         await EspressifFlashSecurity.ValidateAsync(root, buildDirectory, token);
         var images = new List<EspressifFlashImage>();

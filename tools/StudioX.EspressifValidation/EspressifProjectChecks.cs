@@ -21,14 +21,28 @@ internal static class EspressifProjectChecks
         var installed = new List<InstalledPack>();
         foreach (var archive in Directory.GetFiles(packsDirectory, "*.mcupack").Order(StringComparer.Ordinal))
         {
+            if (Path.GetFileName(archive).StartsWith("espressif.esp8266-", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    await repository.ImportAsync(archive);
+                    throw new InvalidOperationException("Retired device pack was imported.");
+                }
+                catch (StudioXException error) when (error.Code == "PACK_ESPRESSIF_RETIRED")
+                {
+                    Check(true, "an old bundle cannot reinstall a retired ESP8266 pack");
+                }
+                continue;
+            }
             installed.Add(await repository.ImportAsync(archive));
         }
-        Check(installed.Count == 7, "seven independent SDK packs import successfully");
+        Check(installed.Count == 6, "six independent ESP32 packs import successfully");
         var targets = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var pack in installed.Where(pack => !officialOnly || pack.Manifest.Devices[0].Espressif!.Framework == "esp-idf"))
+        foreach (var pack in installed)
         {
             var device = pack.Manifest.Devices.Single();
             var profile = device.Espressif!;
+            Check(profile.Framework == "esp-idf", device.Id + ": ESP32 target uses ESP-IDF");
             targets.Add(profile.Target);
             Check(Directory.GetFiles(pack.RootDirectory, "*", SearchOption.AllDirectories).Length <= 22,
                 device.Id + ": SDK and toolchains remain shared");
@@ -48,11 +62,10 @@ internal static class EspressifProjectChecks
                     !rootCMake.Contains("firmware", StringComparison.Ordinal) &&
                     !File.Exists(Path.Combine(projectDirectory, "device", "platform.cmake")),
                     project.Name + ": native SDK component replaces bare-metal generator");
-                if (profile.Framework == "esp8266-rtos-sdk")
+                if (officialOnly)
+
                 {
-                    Check(rootCMake.Contains("set(COMPONENTS src esptool_py bootloader partition_table pthread)", StringComparison.Ordinal) &&
-                        rootCMake.Contains("-Wl,-u,pthread_include_pthread_cond_var_impl", StringComparison.Ordinal),
-                        project.Name + ": legacy SDK tools and real GCC pthread implementation are linked");
+                    Check(template.EspressifExample is not null, project.Name + ": native SDK example is declared");
                 }
                 if (template.EspressifExample is { } example)
                 {
@@ -85,8 +98,7 @@ internal static class EspressifProjectChecks
                     project.Name + ": no developer tool path embedded in source");
             }
         }
-        Check(targets.SetEquals(officialOnly ? ["esp32", "esp32p4", "esp32s3", "esp32c3", "esp32c5", "esp32c6"] :
-            ["esp32", "esp32p4", "esp32s3", "esp32c3", "esp32c5", "esp32c6", "esp8266"]),
+        Check(targets.SetEquals(["esp32", "esp32p4", "esp32s3", "esp32c3", "esp32c5", "esp32c6"]),
             "all requested SDK targets are represented without ambiguous suffix guessing");
         var sample = installed.Single(pack => pack.Manifest.Devices[0].Espressif!.Target == "esp32c3");
         var deviceSample = sample.Manifest.Devices[0];
@@ -101,7 +113,15 @@ internal static class EspressifProjectChecks
                 Target = "esp8266"
             }
         },
-            "PACK_ESPRESSIF_SDK", "ESP8266 cannot masquerade as an IDF 5.5 target");
+            "PACK_ESPRESSIF_RETIRED", "ESP8266 cannot masquerade as an IDF 5.5 target");
+        Reject(sample, deviceSample with
+        {
+            Architecture = "xtensa",
+            ToolsetId = "espressif.esp8266-rtos",
+            ToolsetVersion = "3.4.0",
+            CompilerId = "esp8266-rtos",
+            Espressif = new("esp8266-rtos-sdk", "esp8266", "3.4.0")
+        }, "PACK_ESPRESSIF_RETIRED", "retired SDK pack rejected even with matching legacy tool identifiers");
         Reject(sample, deviceSample with
         {
             Espressif = deviceSample.Espressif! with
@@ -140,6 +160,24 @@ internal static class EspressifProjectChecks
         }, "PACK_ESPRESSIF_BUILD", "template cannot overwrite generated component declaration");
         var projectRoot = Path.Combine(outputDirectory, "projects", "esp32c3_hello_world");
         var manifest = await ProjectService.ReadAsync(projectRoot);
+        var retired = manifest with
+        {
+            PackId = "espressif.esp8266",
+            PackVersion = "0.1.0",
+            DeviceId = "ESP8266",
+            ToolsetId = "espressif.esp8266-rtos",
+            ToolsetVersion = "3.4.0",
+            CompilerId = "esp8266-rtos",
+            DevelopmentComponents = [new("espressif.esp8266-rtos", "3.4.0", "esp8266-rtos")],
+            Espressif = new("esp8266-rtos-sdk", "esp8266", "3.4.0")
+        };
+        await JsonStore.WriteAsync(Path.Combine(projectRoot, ".studiox", "project.json"), retired);
+        await RejectProjectAsync(projectRoot, "PROJECT_ESPRESSIF_RETIRED", "retired SDK project is rejected before build");
+        await JsonStore.WriteAsync(Path.Combine(projectRoot, ".studiox", "project.json"), retired with
+        {
+            Espressif = null
+        });
+        await RejectProjectAsync(projectRoot, "PROJECT_ESPRESSIF_RETIRED", "missing SDK metadata cannot silently route a retired project to bare-metal");
         await JsonStore.WriteAsync(Path.Combine(projectRoot, ".studiox", "project.json"), manifest with
         {
             Espressif = null

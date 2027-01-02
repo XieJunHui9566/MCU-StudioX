@@ -125,6 +125,26 @@ using (var session = new ProjectChangeService().Watch(project))
     await Task.Delay(250);
     Check(observed.Count == count, "disposed session publishes no late notifications");
 }
+var regenerated = new ProjectChangeBatch(project, 11, [
+    new("Core/Src/main.c", ProjectFileChangeKind.Created),
+    new("Core/Src/main.h", ProjectFileChangeKind.Deleted),
+    new("Drivers/old.h")
+]).Merge(new(project, 12, [
+    new("Core/Src/main.c"),
+    new("Core/Src/main.h", ProjectFileChangeKind.Created),
+    new("Drivers/new.h", ProjectFileChangeKind.Renamed, "Drivers/old.h"),
+    new("Drivers/old.h", ProjectFileChangeKind.Created)
+]));
+Check(regenerated.Revision == 12 && regenerated.Changes.Count == 5 &&
+    regenerated.Changes.Take(2).All(change => change.Kind == ProjectFileChangeKind.Created) &&
+    regenerated.Changes[3].PreviousPath == "Drivers/old.h" && regenerated.Changes[4].Path == "Drivers/old.h",
+    "separate generation bursts merge replacements without crossing a rename or losing its recreated origin");
+var full = regenerated.Merge(new(project, 13, Enumerable.Range(0, 2048)
+    .Select(i => new ProjectFileChange($"Drivers/Inc/header{i}.h", ProjectFileChangeKind.Created)).ToArray(),
+    RequiresRescan: true, Diagnostic: "earlier loss")).Merge(new(project, 14, [new("Board.ioc")]));
+Check(full.RequiresRescan && full.Changes.Count <= 2048 && full.Changes.Any(change => change.PreviousPath == "Drivers/old.h") &&
+    full.Diagnostic?.Contains("earlier loss", StringComparison.Ordinal) == true && full.Diagnostic.Contains("2,048", StringComparison.Ordinal),
+    "generation overflow is bounded and retains full reconciliation, observed moves and original loss diagnostics");
 var files = new ProjectFileService();
 await using (var query = new WorkspaceFileQuerySession(new(files), project))
 {

@@ -16,6 +16,8 @@ internal sealed class CodeCompletionData : ICompletionData
     private readonly CodeSuggestion suggestion;
     private readonly Action<bool> inserted;
     private readonly Action<Exception> failed;
+    private object? row;
+    private object? description;
     public CodeCompletionData(TextDocument document, CodeSuggestion suggestion, int startOffset, int endOffset, int priority, Action<bool> inserted, Action<Exception> failed)
     {
         this.document = document;
@@ -27,7 +29,18 @@ internal sealed class CodeCompletionData : ICompletionData
         end = document.CreateAnchor(endOffset);
         end.MovementType = AnchorMovementType.AfterInsertion;
         Priority = priority;
-        Content = CreateRow(suggestion);
+        Text = suggestion.FilterText.Trim();
+    }
+    public ImageSource? Image => null;
+    public string Text
+    {
+        get;
+    }
+    // 列表过滤只读取 Text。仅在 WPF 显示候选行或选中说明时构造控件，避免一次生成百套文档提示。
+    public object Content => row ??= CreateRow(suggestion);
+    public object Description => description ??= CreateDescription(suggestion);
+    private static object CreateDescription(CodeSuggestion suggestion)
+    {
         var description = new StackPanel { MaxWidth = 520, Margin = new Thickness(8) };
         description.Children.Add(new TextBlock { Text = suggestion.Label.Trim(), FontFamily = new FontFamily("Cascadia Mono, Consolas"), TextWrapping = TextWrapping.Wrap });
         description.Children.Add(new TextBlock { Text = suggestion.Detail, Margin = new Thickness(0, 6, 0, 0), TextWrapping = TextWrapping.Wrap });
@@ -35,17 +48,7 @@ internal sealed class CodeCompletionData : ICompletionData
         {
             description.Children.Add(new TextBlock { Text = suggestion.Documentation, Margin = new Thickness(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap });
         }
-        Description = description;
-    }
-    public ImageSource? Image => null;
-    public string Text => suggestion.FilterText.Trim();
-    public object Content
-    {
-        get;
-    }
-    public object Description
-    {
-        get;
+        return description;
     }
     public double Priority
     {

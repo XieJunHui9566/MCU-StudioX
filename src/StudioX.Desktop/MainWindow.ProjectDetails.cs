@@ -6,7 +6,19 @@ using StudioX.Engine;
 
 public partial class MainWindow
 {
-    private ProjectManifest? currentProjectManifest;
+    private ProjectManifest? currentProjectManifest
+    {
+        get;
+        set
+        {
+            // 重新加载模板时可能仍是同一份编辑缓冲区，旧型号的建议不能继续接受。
+            if (!ReferenceEquals(field, value))
+            {
+                CancelInlineCompletion();
+            }
+            field = value;
+        }
+    }
     private int projectDetailsRevision;
 
     private async void DevicesAndTemplates_Click(object sender, RoutedEventArgs e)
@@ -34,10 +46,19 @@ public partial class MainWindow
     private void SetProjectDetailsMode(ProjectManifest? project)
     {
         currentProjectManifest = project;
-        OpenCubeMxButton.Visibility = project?.Kind == ProjectKind.CubeMx ? Visibility.Visible : Visibility.Collapsed;
-        OpenCubeMxButton.ToolTip = project?.CubeMx is { } cube
-            ? $"用 STM32CubeMX 打开 {cube.IocFile}。如需重新生成，请先备份并启用 Keep User Code。"
-            : null;
+        HeaderDevice.Text = project?.DeviceId ?? "";
+        var editor = ProjectConfigurationLauncher.For(project);
+        var ioc = ProjectConfigurationLauncher.IocFile(project);
+        var configuration = ioc ?? project?.Vendor?.ConfigurationFile;
+        OpenConfigurationButton.Visibility = editor is null ? Visibility.Collapsed : Visibility.Visible;
+        SetGraphicalProject(project);
+        ConfigurationCaption.Text = editor?.Caption ?? "";
+        OpenConfigurationButton.ToolTip = editor is null ? null : !editor.OpensFile
+            ? $"启动 {editor.DisplayName}。在工作区打开 {configuration}，尚未导入时选择「导入已有工程」。"
+            : $"用 {editor.DisplayName} 打开 {configuration}。" + (ioc is not null
+                ? "重新生成时请启用 Keep User Code。" : "重新生成前请备份并核对用户代码保留区。");
+        System.Windows.Automation.AutomationProperties.SetName(OpenConfigurationButton,
+            editor is null ? "" : $"打开 {editor.DisplayName} · {configuration}");
         FitToolbar();
         BuildAssemblyMenu.IsEnabled = BuildAssemblyButton.IsEnabled = BuildAssemblyService.Supports(project);
         InvalidateBuildAssembly("成功编译后显示当前固件对应的汇编。");
@@ -75,16 +96,17 @@ public partial class MainWindow
         CurrentProjectName.Text = project.Name;
         CurrentProjectDeviceId.Text = project.Kind == ProjectKind.Zephyr && project.Zephyr?.FormatVersion != 2
             ? project.Zephyr!.BoardTarget : project.DeviceId;
-        CurrentProjectTemplateId.Text = project.Kind == ProjectKind.CubeMx ? "CubeMX 导入" : project.TemplateId;
+        CurrentProjectTemplateId.Text = project.Kind == ProjectKind.CubeMx ? "CubeMX 导入" :
+            project.Vendor?.TargetName ?? project.Vendor?.Generator ?? project.TemplateId;
         CurrentProjectDescriptionHeading.Text = project.Kind switch
         {
-            ProjectKind.CubeMx => "工程来源说明",
+            ProjectKind.CubeMx or ProjectKind.Vendor => "工程来源说明",
             ProjectKind.Zephyr => "Zephyr 自定义板级配置（创建时）",
             _ => "模板默认配置（创建时）"
         };
-        TemplateDefaultsNote.Visibility = project.Kind is ProjectKind.Arduino or ProjectKind.CubeMx or ProjectKind.Zephyr or ProjectKind.MicroPython
+        TemplateDefaultsNote.Visibility = project.Kind is ProjectKind.Arduino or ProjectKind.CubeMx or ProjectKind.Vendor or ProjectKind.Zephyr or ProjectKind.MicroPython
             ? Visibility.Collapsed : Visibility.Visible;
-        CurrentProjectPackVersion.Text = project.Kind == ProjectKind.CubeMx ? "不适用" : project.PackVersion;
+        CurrentProjectPackVersion.Text = project.Kind is ProjectKind.CubeMx or ProjectKind.Vendor ? "不适用" : project.PackVersion;
         CurrentProjectToolset.Text = project.Kind == ProjectKind.Zephyr
             ? $"Zephyr {project.Zephyr!.ZephyrVersion} · {project.ToolsetId} {project.ToolsetVersion} · {project.Zephyr.BoardTarget}"
             : $"{project.ToolsetId} {project.ToolsetVersion} · {project.CompilerId}";

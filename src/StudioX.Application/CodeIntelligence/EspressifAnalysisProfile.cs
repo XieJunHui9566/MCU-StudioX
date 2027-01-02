@@ -26,7 +26,7 @@ internal sealed record EspressifAnalysisProfile(string Target, string HeaderRoot
     private sealed record AnalysisTools(int FormatVersion, string Id, string Version, string Host, string CompilerId,
         Dictionary<string, string> Executables, string? Purpose, Dictionary<string, string>? ComponentVersions,
         Dictionary<string, string>? ResourceDirectories);
-    public static bool IsXtensa(string target) => target is "esp32" or "esp32s3" or "esp8266";
+    public static bool IsXtensa(string target) => target is "esp32" or "esp32s3";
 
     public static async Task<EspressifAnalysisProfile> ReadAsync(string runtime, string projectRoot,
         ProjectManifest project, CancellationToken token)
@@ -45,12 +45,7 @@ internal sealed record EspressifAnalysisProfile(string Target, string HeaderRoot
         // 这里只读取头文件，不执行 GCC 或 SDK 脚本；所有资源路径仍由开发环境组件边界约束。
         var tools = new ResolvedToolset(manifest, root, "").ForEspressifTarget(settings.Target);
         var compilerRoot = Path.GetDirectoryName(Path.GetDirectoryName(tools.Tool("gcc")))!;
-        var targetTriple = settings.Target switch
-        {
-            "esp8266" => "xtensa-lx106-elf",
-            "esp32" or "esp32s3" => "xtensa-esp-elf",
-            _ => "riscv32-esp-elf"
-        };
+        var targetTriple = IsXtensa(settings.Target) ? "xtensa-esp-elf" : "riscv32-esp-elf";
         var result = new List<string>
         {
             IsXtensa(settings.Target) ? "--target=i386-unknown-elf" : "--target=riscv32-unknown-elf",

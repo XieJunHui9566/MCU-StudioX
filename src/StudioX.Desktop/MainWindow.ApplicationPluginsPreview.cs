@@ -92,6 +92,27 @@ public partial class MainWindow
         await ReloadPluginWorkspaceAsync(CancellationToken.None);
         Check(!CanRunPlugin(projectManifest.Id) && application.Contributions.Count == 1, "工程插件在欢迎页不启动");
 
+        async Task ClickCounter(string stage)
+        {
+            // 通过保留下来的渲染器触发实际按钮。直接调用宿主会绕过面板持有的会话检查。
+            var key = installed.Id + "/status";
+            var displayed = application.LatestPanels[key];
+            UpdatePluginPanel(key, displayed with
+            {
+                Widgets = [.. displayed.Widgets, new("counter", "button", "累计", CommandId: "increment")]
+            });
+            ShowDocument(pluginActivities[installed.Id].Tab);
+            await Layout();
+            var button = PluginDescendants(originalPanel.Host).OfType<Button>().Single(b => Equals(b.Content, "累计"));
+            var before = Count(application, installed.Id);
+            Check(button.IsVisible && button.IsEnabled, stage + " 应用级面板按钮可用");
+            button.RaiseEvent(new System.Windows.RoutedEventArgs(Button.ClickEvent));
+            await pluginInvocationTask;
+            await Layout();
+            Check(Count(application, installed.Id) == before + 1 &&
+                PluginDescendants(originalPanel.Host).OfType<TextBox>().Single().Text == "保留迁移输入",
+                stage + " 面板按钮只调用一次且不覆盖已有输入");
+        }
         foreach (var name in new[] { "project-a", "project-b" })
         {
             await StopPluginWorkspaceAsync();
@@ -102,6 +123,7 @@ public partial class MainWindow
                 pluginWorkspace.Contributions.All(active => active.Manifest.Scope == "project"), name + " 只启动工程插件且保留应用会话");
             Check(ReferenceEquals(originalPanel.Host, pluginPanels[installed.Id + "/status"].Host) &&
                 PluginDescendants(originalPanel.Host).OfType<TextBox>().Single().Text == "保留迁移输入", name + " 保留输入和面板实例");
+            await ClickCounter(name);
         }
         var inFlight = InvokePluginCommandAsync(installed.Id, "delay", Empty());
         Check(ReferenceEquals(pluginInvocationSession, application), "在途命令绑定应用会话");
@@ -109,8 +131,9 @@ public partial class MainWindow
         projectDirectory = null;
         await inFlight;
         await Layout();
-        Check(ReferenceEquals(application, pluginApplication) && Count(application, installed.Id) == 2 && pluginWorkspace is null,
+        Check(ReferenceEquals(application, pluginApplication) && Count(application, installed.Id) == 4 && pluginWorkspace is null,
             "关闭工程不取消应用级在途命令");
+        await ClickCounter("关闭工程后");
         Check(CanRunPlugin(installed.Id) && CapturePluginCommandContext(installed.Id).EnumerateObject().Count() == 0,
             "关闭工程后命令继续可用且不传工程上下文");
 

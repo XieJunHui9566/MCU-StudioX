@@ -99,7 +99,8 @@ internal static class LiveDiagnosticChecks
             var slow = "int probe(void) { return FAKE_REAL_ERROR; } // FAKE_DELAY\n";
             using var cancelled = CancellationTokenSource.CreateLinkedTokenSource(token);
             var pending = service.SynchronizeDiagnosticsAsync(path, slow, [new(path, slow)], cancelled.Token);
-            var waiting = Path.Combine(fixture, ".fixture-waiting");
+            var signals = Path.Combine(Directory.EnumerateDirectories(Path.Combine(output, "fixture-data", "language-cache")).Single(), ".cache");
+            var waiting = Path.Combine(signals, ".fixture-waiting");
             while (!File.Exists(waiting))
             {
                 await Task.Delay(20, token);
@@ -130,7 +131,7 @@ internal static class LiveDiagnosticChecks
                 await File.WriteAllTextAsync(Path.Combine(fixture, ".fixture-init-delay"), "delay", token);
                 await File.AppendAllTextAsync(projectManifest, "\n", token);
                 var loadingOld = service.SynchronizeDiagnosticsAsync(path, stale, [new(path, stale)], token);
-                while (!File.Exists(Path.Combine(fixture, ".fixture-initializing")))
+                while (!File.Exists(Path.Combine(signals, ".fixture-initializing")))
                 {
                     await Task.Delay(20, token);
                 }
@@ -149,7 +150,7 @@ internal static class LiveDiagnosticChecks
             await service.RefreshEnvironmentAsync(token);
             async Task KillOwnedServer()
             {
-                var pid = int.Parse(await File.ReadAllTextAsync(Path.Combine(fixture, ".fixture-pid"), token));
+                var pid = int.Parse(await File.ReadAllTextAsync(Path.Combine(signals, ".fixture-pid"), token));
                 using var process = Process.GetProcessById(pid);
                 if (!string.Equals(process.MainModule?.FileName, Path.GetFullPath(Path.Combine(bin, "clangd.exe")), StringComparison.OrdinalIgnoreCase))
                 {

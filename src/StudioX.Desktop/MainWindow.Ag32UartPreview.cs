@@ -53,7 +53,7 @@ public partial class MainWindow
                     bounds.Contains(label.TransformToAncestor(diagram).TransformBounds(new Rect(label.RenderSize)))),
                 profile.PackageName + " 四边编号顺序正确，外置标签完整");
         }
-        var view = Ag32PinMapping.Planner;
+        Check(Ag32PinMapping.ExistingPlanner is null, "未打开引脚分配前不创建外设表单");
         foreach (var template in new[] { "minimal", "freertos-mcu" })
         {
             var root = Path.Combine(output, template);
@@ -70,7 +70,12 @@ public partial class MainWindow
             var original = await File.ReadAllBytesAsync(main);
             await OpenProjectAsync(root, CancellationToken.None);
             await OpenSourceAsync("src/main.c", CancellationToken.None);
+            if (template == "minimal")
+            {
+                Check(Ag32PinMapping.ExistingPlanner is null, "仅打开工程无需加载引脚分配表单");
+            }
             await ClickAsync(Ag32PinMappingRailButton);
+            var view = Ag32PinMapping.ExistingPlanner ?? throw new InvalidOperationException("图形配置没有加载");
             Check(view.PinTab.IsSelected && !view.HasChanges, "从左侧工具栏进入，查看配置不创建草稿");
             Check(!view.PinEditor.IsVisible && view.PinLegend.IsVisible, "未选择引脚时显示状态图例，留出封装操作空间");
             if (template == "minimal")
@@ -79,14 +84,16 @@ public partial class MainWindow
             }
             var padsByPin = view.PackageDiagram.Children.OfType<Button>().ToDictionary(button => (int)button.Tag);
             var fixedPins = view.Snapshot!.Pins.Where(pin => pin.FixedPin is not null).ToArray();
-            Check(fixedPins.Length == 8 && fixedPins.All(pin => !pin.CanAssign) &&
+            Check(fixedPins.Count(p => p.FixedPin!.Kind is Ag32FixedPinKind.Supply or Ag32FixedPinKind.Ground) == 8 &&
+                fixedPins.Count(p => p.FixedPin!.Kind == Ag32FixedPinKind.Dedicated) == 6 &&
+                fixedPins.All(pin => !pin.CanAssign) &&
                 Equals(padsByPin[24].Background, Ag32PackageDiagram.SupplyPadBrush) &&
                 Equals(padsByPin[23].Background, Ag32PackageDiagram.GroundPadBrush) &&
                 Equals(padsByPin[10].Background, Ag32PackageDiagram.AvailablePadBrush),
-                "LQFP48 电源、地与可分配脚颜色独立，八个固定脚不能分配");
+                "LQFP48 电源、地与可分配脚颜色独立，八个供电脚和六个专用脚不能分配");
             await ClickAsync(padsByPin[8]);
             Check(view.PinDetails.Text.Contains("VSSA") && view.PinDetails.Text.Contains("模拟地") &&
-                view.ActivePinMenu is { } fixedMenu && !fixedMenu.Items.OfType<MenuItem>().Any(item => item.Tag is Ag32PinFunction) &&
+                view.ActivePinMenu is { } fixedMenu && !fixedMenu.Items.OfType<Ag32PinFunction>().Any() &&
                 !view.HasChanges, "模拟地可查看手册管脚名与用途，不能创建映射");
             view.ActivePinMenu!.IsOpen = false;
             await Dispatcher.InvokeAsync(() =>
@@ -96,7 +103,20 @@ public partial class MainWindow
             {
                 var button = view.PackageDiagram.Children.OfType<Button>().Single(button => Equals(button.Tag, number));
                 await ClickAsync(button);
-                var choice = view.ActivePinMenu!.Items.OfType<MenuItem>().Single(item => item.Tag is Ag32PinFunction f && f.Name == function);
+                var menu = view.ActivePinMenu!;
+                var functions = menu.Items.OfType<Ag32PinFunction>().ToArray();
+                var realized = functions.Count(item => menu.ItemContainerGenerator.ContainerFromItem(item) != null);
+                Check(realized > 0 && realized < functions.Length, "引脚菜单只生成视口附近的功能行");
+                menu.SearchBox.Text = "missing_pin_function";
+                Check(!menu.Items.OfType<Ag32PinFunction>().Any(), "筛选无匹配时不保留上次选项");
+                menu.SearchBox.Clear();
+                Check(menu.Items.OfType<Ag32PinFunction>().SequenceEqual(functions), "清空搜索完整恢复引脚功能目录");
+                menu.SearchBox.Text = function;
+                await Dispatcher.InvokeAsync(() =>
+                {
+                }, DispatcherPriority.ApplicationIdle);
+                var selected = menu.Items.OfType<Ag32PinFunction>().Single(item => item.Name == function);
+                var choice = (MenuItem)menu.ItemContainerGenerator.ContainerFromItem(selected);
                 ((IInvokeProvider)new MenuItemAutomationPeer(choice).GetPattern(PatternInterface.Invoke)).Invoke();
                 await Dispatcher.InvokeAsync(() =>
                 {

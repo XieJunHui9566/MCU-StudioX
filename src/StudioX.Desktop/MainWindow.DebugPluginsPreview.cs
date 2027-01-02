@@ -43,19 +43,20 @@ public partial class MainWindow
         var root = await DebugSessionService.CreateExampleAsync(services.Packs, services.DataDirectory, Path.Combine(AppContext.BaseDirectory, "device-packs"));
         await OpenProjectAsync(root, CancellationToken.None);
         await PluginManager.RefreshAsync();
-        ShowDocument(ExtensionsTab);
+        ShowPluginCatalog();
         await Settle();
-        var row = PluginManager.CatalogList.Items.Cast<PluginCatalogRow>().Single();
+        var row = PluginCatalog.CatalogList.Items.Cast<PluginCatalogRow>().Single();
         Check(row.CanDebug && row.CanSettings && row.Description.Length > 0, "运行贡献提供设置和调试扩展直接入口及说明");
-        PluginManager.CatalogFilter.Text = "不存在的插件";
-        Check(PluginManager.CatalogList.Items.Count == 0 && PluginManager.EmptyHint.Visibility == Visibility.Visible, "插件搜索无结果有提示");
-        PluginManager.CatalogFilter.Text = "调试快照";
-        Check(PluginManager.CatalogList.Items.Count == 1, "可按中文能力搜索插件");
-        PluginManager.CapabilityFilter.SelectedIndex = 7;
-        Check(PluginManager.CatalogList.Items.Count == 0, "按未声明的数据解码能力筛选");
-        PluginManager.CapabilityFilter.SelectedIndex = 1;
-        Check(PluginManager.CatalogList.Items.Count == 1, "按调试快照能力筛选");
-        PluginManager.CatalogFilter.Text = "";
+        PluginCatalog.CatalogFilter.Text = "不存在的插件";
+        Check(PluginCatalog.CatalogList.Items.Count == 0 && PluginCatalog.EmptyView.Visibility == Visibility.Visible, "插件搜索无结果有提示");
+        PluginCatalog.CatalogFilter.Text = "调试快照";
+        Check(PluginCatalog.CatalogList.Items.Count == 1, "可按中文能力搜索插件");
+        PluginCatalog.CatalogFilter.Text = "调试快照 @cap:decode";
+        Check(PluginCatalog.CatalogList.Items.Count == 0, "按未声明的数据解码能力筛选");
+        PluginCatalog.CatalogFilter.Text = "调试快照 @cap:debugAdapters";
+        Check(PluginCatalog.CatalogList.Items.Count == 1, "按调试快照能力筛选");
+        PluginCatalog.CatalogFilter.Text = "";
+        PluginCatalog.CatalogList.SelectedIndex = 0;
         await Settle();
         Render(this, Path.Combine(directory, "plugin-manager.png"));
         await PluginManager.ShowDebugRequestedAsync!(installed.Id);
@@ -71,6 +72,33 @@ public partial class MainWindow
         ShowDocument(item.Tab);
         await Settle();
         Render(this, Path.Combine(directory, "debug-plugin-stopped.png"));
+        var originalWidth = Width;
+        var originalHeight = Height;
+        var originalTypography = typographySettings;
+        Width = 1000;
+        Height = 720;
+        ApplyTypography(originalTypography with
+        {
+            FontSize = 24
+        });
+        await Settle();
+        item.View.RefreshButton.BringIntoView();
+        await Settle();
+        var refresh = item.View.RefreshButton;
+        var page = item.View.PageScroll;
+        var buttonBounds = refresh.TransformToAncestor(page).TransformBounds(new Rect(refresh.RenderSize));
+        Check(refresh.IsVisible && refresh.IsEnabled && buttonBounds.Left >= -1 && buttonBounds.Right <= page.ViewportWidth + 1 &&
+            buttonBounds.Top >= -1 && buttonBounds.Bottom <= page.ViewportHeight + 1, "窄窗最大字号可操作重新解释快照");
+        var previousRevision = item.Session.Current.Revision;
+        refresh.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+        await WaitAsync(() => item.Session.Current.Revision > previousRevision && item.Session.Current.Panel is not null &&
+            item.View.PanelHost.Content is not null);
+        Check(item.View.StateText.Text.Contains("离线模拟"), "重新解释保留离线模拟来源");
+        Render(this, Path.Combine(directory, "debug-plugin-compact.png"));
+        Width = originalWidth;
+        Height = originalHeight;
+        ApplyTypography(originalTypography);
+        await Settle();
         var revision = item.Session.Current.Revision;
         await services.Debugger.ExecuteAsync(DebugAction.StepOver);
         await WaitAsync(() => item.Session.Current.Panel is not null && item.Session.Current.Revision > revision);
@@ -89,7 +117,7 @@ public partial class MainWindow
         await services.PluginManager.SetEnabledAsync(installed.Id, false);
         await WaitAsync(() => item.View.PanelHost.Content is null && item.View.StateText.Text.Contains("停止"));
         RefreshPluginContributionActions();
-        row = PluginManager.CatalogList.Items.Cast<PluginCatalogRow>().Single();
+        row = PluginCatalog.CatalogList.Items.Cast<PluginCatalogRow>().Single();
         Check(!row.CanDebug && !row.CanSettings, "停用后撤销入口和当前标签内容");
         await ReloadPluginWorkspaceAsync(CancellationToken.None);
         Check(pluginDebugViews.Count == 0 && !WorkspaceTabs.Items.Contains(item.Tab), "重新加载工作区移除已撤销的调试扩展标签");

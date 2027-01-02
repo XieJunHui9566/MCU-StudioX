@@ -33,7 +33,8 @@ public sealed class DebugLaunchService(DebugSessionService debugger, OpenOcdServ
         new("restore", "退出恢复", "等待", "结束时才核对目标恢复运行")
     ];
 
-    public async Task StartAsync(string project, bool connectUnderReset, CancellationToken token = default, bool useStLinkHla = false)
+    public async Task StartAsync(string project, bool connectUnderReset, CancellationToken token = default,
+        bool useStLinkHla = false, DownloadConfiguration? expected = null)
     {
         if (Interlocked.CompareExchange(ref connecting, 1, 0) != 0)
         {
@@ -47,6 +48,10 @@ public sealed class DebugLaunchService(DebugSessionService debugger, OpenOcdServ
             }
             Changed?.Invoke();
             var preparation = await HardwareDebugPreparer.PrepareAsync(project, downloads, token);
+            if (expected is not null)
+            {
+                preparation.CheckSelection(expected);
+            }
             preparation = preparation with
             {
                 ConnectUnderReset = connectUnderReset,

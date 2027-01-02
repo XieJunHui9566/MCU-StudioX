@@ -11,9 +11,11 @@ internal static class RemotePackSetChecks
     {
         var root = Path.GetDirectoryName(packDirectory)!;
         using var index = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(root, "index.json")));
-        var entries = index.RootElement.GetProperty("packs").EnumerateArray()
-            .Where(entry => entry.GetProperty("id").GetString()!.StartsWith("espressif.", StringComparison.Ordinal) &&
-                entry.GetProperty("id").GetString() != "espressif.esp8266").Select(entry => entry.Clone()).ToArray();
+        var published = index.RootElement.GetProperty("packs").EnumerateArray()
+            .Where(entry => entry.GetProperty("id").GetString()!.StartsWith("espressif.", StringComparison.Ordinal))
+            .Select(entry => entry.Clone()).ToArray();
+        const string retired = "espressif.esp8266";
+        var entries = published.Where(entry => entry.GetProperty("id").GetString() != retired).ToArray();
         var checks = new List<string>();
         void Check(bool passed, string message)
         {
@@ -38,10 +40,19 @@ internal static class RemotePackSetChecks
             }
         }
         const string commit = "0123456789abcdef0123456789abcdef01234567";
+        // 模拟仍列出旧包的索引；不提供旧包的下载内容，检查同步前已排除该身份。
+        if (published.Length == entries.Length)
+        {
+            published = [.. entries, JsonSerializer.SerializeToElement(new
+            {
+                path = "packs/espressif.esp8266-0.1.0.mcupack", id = retired, version = "0.1.0",
+                sha256 = new string('a', 64), size = 1, retainVersion = true
+            })];
+        }
         var handler = new LocalCatalogHandler(commit, JsonSerializer.SerializeToUtf8Bytes(new
         {
             formatVersion = 1,
-            packs = entries
+            packs = published
         }), archives);
         using var client = new HttpClient(handler);
         using var sync = new GitHubPackSyncService(repository, client);
@@ -54,6 +65,7 @@ internal static class RemotePackSetChecks
             "incremental sync imports every missing retained version from the real catalog");
         Check(handler.ArchiveRequests == 12, "incremental sync downloads each missing identity once");
         var installed = await repository.ListCatalogAsync();
+        Check(installed.All(pack => pack.Manifest.Id != retired), "retired package excluded from remote sync");
         Check(installed.Count == 24 && PackCatalogPolicy.SelectCurrentVersions(installed).Count == 24,
             "all actual SDK identities survive visibility and retention policy");
         result = await sync.SyncAsync();

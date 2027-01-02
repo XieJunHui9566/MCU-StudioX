@@ -25,6 +25,7 @@ public sealed partial class BuildService
         {
             case ProjectKind.Pack:
             case ProjectKind.CubeMx:
+            case ProjectKind.Vendor:
                 var (project, receipt, _) = await BuildDetailsService.CurrentReceiptAsync(root, token);
                 if (project != expected || receipt.Images is not { Length: > 0 })
 
@@ -45,7 +46,7 @@ public sealed partial class BuildService
                         await CheckFileAsync(image.SymbolsPath, image.SymbolsSha256);
                     }
                 }
-                if (project.Logic != null || project.PinMapping != null)
+                if (project.Logic != null || project.PinMapping != null && !await ProjectService.IsBlankAg32RtosAsync(root, project, token))
                 {
                     var logic = project.Logic != null
                         ? await new Hdl.Ag32NativeBuildService(catalog).RequireImageAsync(root, token)

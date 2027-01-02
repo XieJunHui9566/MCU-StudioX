@@ -23,14 +23,9 @@ internal sealed class SymbolRenameDialog : Window
         panel.Children.Add(name);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         var cancel = new Button { Content = "取消", IsCancel = true, Margin = new(0, 0, 8, 0) };
-        var preview = new Button { Content = "预览修改", IsDefault = true };
-        preview.Click += (_, _) =>
-        {
-            if (NewName.Length > 0)
-            {
-                DialogResult = true;
-            }
-        };
+        var preview = new Button { Content = "预览修改", IsDefault = true, IsEnabled = NewName.Length > 0 };
+        name.TextChanged += (_, _) => preview.IsEnabled = NewName.Length > 0;
+        preview.Click += (_, _) => DialogResult = true;
         buttons.Children.Add(cancel);
         buttons.Children.Add(preview);
         panel.Children.Add(buttons);

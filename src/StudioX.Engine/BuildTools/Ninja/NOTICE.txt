@@ -1,0 +1,17 @@
+Ninja build system, versions 1.10.2 and 1.12.1
+Copyright Google Inc. and the Ninja contributors.
+Licensed under the Apache License, Version 2.0. See COPYING.
+
+Upstream sources
+https://github.com/ninja-build/ninja/tree/v1.10.2
+https://github.com/ninja-build/ninja/tree/v1.12.1
+
+MCU StudioX modifies src/subprocess-win32.cc and src/ninja.cc for Windows AppContainer.
+Subprocess output pipes use the LOCAL namespace. For non-console commands
+the standard input is a read pipe with its writer closed to provide EOF.
+The added studiox_cmake.h runs simple CMake directory and executable chains
+in the same AppContainer. The child stops on the first unsuccessful command.
+
+For 1.10.2, src/build.cc uses the added studiox_depfile.h for UTF-8 dependency
+paths when the original ANSI name is absent and an exact conversion exists.
+For 1.12.1, MinGW includes the upstream Windows UTF-8 application manifest.

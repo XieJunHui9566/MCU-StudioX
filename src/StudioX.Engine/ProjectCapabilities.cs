@@ -62,6 +62,7 @@ public sealed record ProjectCapabilities(
                 ? "调试复用已保存的下载串口和波特率，先握手；仅握手失败才制作对应型号的 Mon51 监控，制作后按输出提示重新上电。"
                 : project.DeviceId + " 未接入 Mon51 串口仿真；可正常编译和 ISP 下载，调试入口不可用。"),
         ProjectKind.CubeMx => CubeMx(project.DeviceId),
+        ProjectKind.Vendor => Vendor(project),
         ProjectKind.Pack => new(true, true, true, project.Espressif is null or { Framework: "esp-idf" }, true, project.Espressif is null,
             project.Espressif is not null ? "SDK 工程支持配置、编译和串口下载；源码调试尚未接入，硬件行为以对应板卡验收为准。"
                 : "原生工程支持配置、编译和源码登记；下载与调试还需器件包提供匹配配置，软件检查不代表实板验收。",
@@ -70,13 +71,40 @@ public sealed record ProjectCapabilities(
         _ => new(false, false, false, false, false, false, "尚未打开受支持的工程。", "请先打开工程。", "请先打开工程。")
     };
 
+    private static ProjectCapabilities Vendor(ProjectManifest project)
+    {
+        var supported = VendorHardware.Supports(project);
+        var binding = VendorPyHardware.Supports(project) || VendorGdHardware.Find(project.DeviceId)?.RequiresBinding == true;
+        if (project.Vendor is { StandaloneCMake: true } or { Generator: LegacyMdkService.Generator })
+
+        {
+            return new(true, true, true, false, supported, supported,
+                            $"ARM CMake · {project.DeviceId} · 内置 ARM GCC、CMake 和 Ninja。",
+                            project.Vendor.StandaloneCMake
+                                ? "在根目录 CMakeLists.txt 中管理源码、包含路径和宏。修改后重新编译，IDE 会保留你的编辑。"
+                                : "请用「打开工程」完成一次性 ARM CMake 转换。",
+                            !supported ? OpenOcdService.UnavailableMessage(project) :
+                            binding ? "请在下载设置中核对料号并绑定芯片。调试不会自动下载。" :
+                            Stm32DownloadCatalog.FindProfile(project.DeviceId) != null
+                                ? "ST-Link 和 CMSIS-DAP 支持下载与调试，J-Link 仅支持下载。调试前请核对板上固件。"
+                                : "使用 CMSIS-DAP 下载与调试。请核对芯片丝印和固件，调试不会自动下载。");
+        }
+        return new(true, true, true, false, supported, supported,
+            $"{project.Vendor?.Generator} 工程使用内置 ARM GCC、CMake 和 Ninja。每次构建核对器件、内存与导出配置。",
+            "导出目标由厂商工具维护，可让内置 Agent 预览并登记额外目录和宏。更换器件后用「打开工程」重新选择当前目录。",
+            supported && binding
+                ? "首次使用或换板时，请在下载设置中核对实物完整料号，绑定芯片后再下载或调试。调试不会自动下载。"
+                : supported ? "下载或调试前请核对芯片丝印、探针、Flash 容量与板上程序。调试不会自动下载。"
+                  : OpenOcdService.UnavailableMessage(project));
+    }
+
     private static ProjectCapabilities CubeMx(string device)
     {
         var supported = Stm32DownloadCatalog.FindProfile(device) is not null;
         var target = CubeMxIdentity.DescribeTarget(device);
         return new(true, true, true, true, supported, supported,
             "CubeMX 工程支持 CMake 配置、编译和源码登记。每次连接前重新核对 .ioc。" + target,
-            "用户源码在根 CMakeLists.txt 登记。生成前备份工程，修改生成文件时将代码放在 USER CODE 保留区。",
+            "可让内置 Agent 预览并登记源码目录，或自行维护根 CMakeLists.txt。生成文件内的代码请放进 USER CODE 保留区。",
             target);
     }
 }

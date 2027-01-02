@@ -63,6 +63,20 @@ internal static class Program
     private static void CheckEditorSynchronization()
     {
         var source = new SourceDocument("src/main.c", "old", Encoding.UTF8, "hash-old", false);
+        var restored = new EditorDocumentSession(new EditorDocumentSession.Prepared(source, Thread.CurrentThread, "new"));
+        Check(restored.IsDirty && restored.Buffer.Text == "new" && !restored.Buffer.UndoStack.CanUndo,
+            "直接载入等长草稿，保留保存基线且不触发可撤销修改");
+        restored.Buffer.Replace(0, 3, "old");
+        Check(!restored.IsDirty, "等长替换回基线后重新判定无修改");
+        restored.Buffer.UndoStack.Undo();
+        Check(restored.IsDirty, "撤销等长替换后恢复未保存状态");
+        restored.Source = source with
+        {
+            Text = "new"
+        };
+        Check(!restored.IsDirty, "保存基线变化即使没有文本修改也会刷新状态");
+        restored.DiskConflict = "外部冲突";
+        Check(restored.IsDirty, "磁盘冲突不能被已缓存的干净状态遮蔽");
         var session = new EditorDocumentSession(source);
         var captures = 0;
         var restores = 0;

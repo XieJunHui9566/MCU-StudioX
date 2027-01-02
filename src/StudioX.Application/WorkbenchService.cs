@@ -17,6 +17,10 @@ public sealed class WorkbenchService : IAsyncDisposable
     public Task<BundledPackImportResult> ImportBundledPacksAsync(string installationDirectory, CancellationToken token = default) =>
         new BundledPackService(Packs, ZephyrPacks).ImportAsync(installationDirectory, token);
 
+    public GraphicalProjectService GraphicalProjects
+    {
+        get;
+    }
     public BuildAssemblyService BuildAssembly
     {
         get;
@@ -120,16 +124,19 @@ public sealed class WorkbenchService : IAsyncDisposable
         WorkspaceDiscovery = new Editing.WorkspaceDiscoveryService(Files);
         WorkbenchLayout = new Editing.WorkbenchLayoutService(DataDirectory);
         Git = new GitRepositoryService(RuntimeDirectory);
+        GraphicalProjects = new(DataDirectory, Git);
+        ProjectGit = new ProjectGitService(Git, DataDirectory);
         GitGraph = new GitGraphService(Git);
         GitHubAuthentication = new GitHubAuthenticationService(Git);
         GitHubProfiles = new GitHubProfileService(GitHubAuthentication);
         GitHubAccounts = new GitHubAccountService(GitHubAuthentication, GitHubProfiles);
         GitHubPullRequests = new GitHubPullRequestService(GitHubAuthentication);
-        Projects = new ProjectService(Git.InitializeAsync);
-        ZephyrProjects = new ZephyrProjectService(Git.InitializeAsync);
+        Projects = new ProjectService(ProjectGit.EnsureInitializedAsync);
+        ZephyrProjects = new ZephyrProjectService(ProjectGit.EnsureInitializedAsync);
         Terminal = new Terminal.ProjectTerminalService(Git);
         Packs = new PackRepository(Path.Combine(DataDirectory, "packs"));
         ZephyrPacks = new ZephyrPackRepository(Path.Combine(DataDirectory, "zephyr-packs"));
+        AiPackGuides = new AiPackGuideService(Packs, ZephyrPacks);
         RemotePacks = new GitHubPackSyncService(Packs);
         Toolsets = new ToolsetCatalog(Path.Combine(RuntimeDirectory, "toolsets"), DataDirectory);
         PeripheralDevelopment = new(Toolsets);
@@ -140,7 +147,7 @@ public sealed class WorkbenchService : IAsyncDisposable
         BuildAssembly = new(Toolsets);
         Mx251Settings = new(Builds, Files);
         Mx251Downloads = new(new Mx251IspService(Toolsets, DataDirectory), Builds, Devices);
-        Arduino = new(Builds, Devices, Git.InitializeAsync);
+        Arduino = new(Builds, Devices, ProjectGit.EnsureInitializedAsync);
         PicDownloads = new(new StudioX.Engine.Pic.PicDownloadService(Toolsets, Builds.Pic, DataDirectory), Devices);
         PicDebug = new(Toolsets, Builds.Pic, DataDirectory);
         ComponentMigration = new(Packs, Builds);
@@ -281,6 +288,10 @@ public sealed class WorkbenchService : IAsyncDisposable
         get;
     }
     public GitRepositoryService Git
+    {
+        get;
+    }
+    public ProjectGitService ProjectGit
     {
         get;
     }
@@ -469,6 +480,10 @@ public sealed class WorkbenchService : IAsyncDisposable
         get;
     }
     public EspressifComponentRegistryService EspressifComponents
+    {
+        get;
+    }
+    public AiPackGuideService AiPackGuides
     {
         get;
     }

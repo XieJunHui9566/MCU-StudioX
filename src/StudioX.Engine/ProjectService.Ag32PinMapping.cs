@@ -9,6 +9,19 @@ public sealed partial class ProjectService
 
     private static readonly byte[] InitialAg32PinMap = new Ag32PinPlanDocument([]).Render([], Ag32PinClockSettings.NewProject);
 
+    // 只允许原始空白配置单独编译 RTOS 固件。改过的 VE 仍须完整预检，不能把配置错误当作空映射。
+    internal static async Task<bool> IsBlankAg32RtosAsync(string root, ProjectManifest project, CancellationToken token)
+    {
+        if (project is not { TemplateId: "freertos-mcu", Logic: null, PinMapping: { } mapping })
+
+        {
+            return false;
+        }
+        var path = PathBoundary.Resolve(root, mapping.PinMapFile);
+        return File.Exists(path) && new FileInfo(path).Length == InitialAg32PinMap.Length &&
+            (await File.ReadAllBytesAsync(path, token)).AsSpan().SequenceEqual(InitialAg32PinMap);
+    }
+
     /// <summary>为已有 AGM 工程显式启用基础映射，保留原 .ve、MCU 源码和全部器件资源。</summary>
     public static async Task<ProjectManifest> EnableAg32PinMappingAsync(string directory, CancellationToken cancellationToken = default)
     {

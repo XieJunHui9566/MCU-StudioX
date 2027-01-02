@@ -19,8 +19,8 @@ public partial class MainWindow
         var title = definition.Title ?? active.Manifest.DisplayName;
         // 入口与图案完全来自插件清单；宿主没有插件 ID 或插件专属图案分支。
         FrameworkElement icon = definition.Icon is { } drawing
-            ? new PluginActivityIconView(drawing) { Width = 18, Height = 18 }
-            : new Icon { Kind = "plug", Width = 18, Height = 18 };
+            ? new PluginActivityIconView(drawing) { Width = 23, Height = 23 }
+            : new Icon { Kind = "plug" };
         icon.SetBinding(definition.Icon is null ? StudioX.Desktop.Icon.ForegroundProperty : PluginActivityIconView.ForegroundProperty,
             new Binding("Foreground") { RelativeSource = new RelativeSource(RelativeSourceMode.FindAncestor, typeof(Button), 1) });
         var button = new Button
@@ -29,10 +29,11 @@ public partial class MainWindow
             Style = (Style)FindResource("RailButton"),
             ToolTip = definition.Tooltip ?? title + (string.IsNullOrEmpty(active.Manifest.Description) ? "" : "\n" + active.Manifest.Description)
         };
+        ToolRail.SetCaption(button, title);
         AutomationProperties.SetName(button, "插件：" + title);
         var body = new StackPanel { Margin = new Thickness(16, 6, 16, 16) };
         var scroll = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-        var tab = new TabItem { Content = scroll, Visibility = Visibility.Collapsed, MinHeight = 34, Padding = new Thickness(12, 4, 8, 4) };
+        var tab = new TabItem { Content = scroll, Visibility = Visibility.Collapsed };
         tab.Header = CreateTabHeader(tab, new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center });
         AutomationProperties.SetName(tab, title);
         AttachTabMouseActions(tab);
@@ -58,10 +59,10 @@ public partial class MainWindow
 
     private void RefreshPluginActivitySelection()
     {
-        foreach (var item in pluginActivities.Values)
+        foreach (var (pluginId, item) in pluginActivities)
         {
-            item.Button.SetResourceReference(Control.ForegroundProperty, item.Tab.IsSelected && item.Tab.Visibility == Visibility.Visible ? "Accent" : "Muted");
-            item.Button.SetResourceReference(Control.BackgroundProperty, item.Tab.IsSelected && item.Tab.Visibility == Visibility.Visible ? "HoverSurface" : "ChromeSurface");
+            item.Button.Tag = item.Tab.IsSelected && item.Tab.Visibility == Visibility.Visible ||
+                pluginWindows.Any(pair => pair.Value.Window.IsVisible && pair.Key.StartsWith(pluginId + "/", StringComparison.Ordinal));
         }
     }
 

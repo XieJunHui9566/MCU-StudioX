@@ -53,8 +53,8 @@ public sealed class DebugConnectionWindow : Window
         cell.Setters.Add(new Setter(VerticalAlignmentProperty, VerticalAlignment.Center));
         foreach (var (label, field, width) in new[]
         {
-            ("阶段", nameof(DebugLaunchStep.Name), DataGridLength.SizeToCells),
-            ("状态", nameof(DebugLaunchStep.Status), DataGridLength.SizeToCells),
+            ("阶段", nameof(DebugLaunchStep.Name), DataGridLength.Auto),
+            ("状态", nameof(DebugLaunchStep.Status), DataGridLength.Auto),
             ("说明", nameof(DebugLaunchStep.Detail), new DataGridLength(1, DataGridLengthUnitType.Star))
         })
         {
@@ -94,12 +94,15 @@ public sealed class DebugConnectionWindow : Window
         start.IsEnabled = !review;
         top.Children.Add(new WrapPanel { Children = { reset, legacy }, Margin = new(0, 4, 0, 0) });
         top.Children.Add(elapsed);
-        body.Children.Add(top);
+        var options = new ScrollViewer { Content = top, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        body.Children.Add(options);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new(0, 10, 0, 0) };
         buttons.Children.Add(start);
         buttons.Children.Add(cancel);
         Grid.SetRow(buttons, 3);
         body.Children.Add(buttons);
+        // 探针和器件名称可能很长，保留阶段记录、诊断以及取消操作的位置。
+        body.SizeChanged += (_, _) => options.MaxHeight = Math.Max(110, body.ActualHeight - buttons.ActualHeight - 170);
         Grid.SetRow(detail, 2);
         body.Children.Add(detail);
         Grid.SetRow(grid, 1);

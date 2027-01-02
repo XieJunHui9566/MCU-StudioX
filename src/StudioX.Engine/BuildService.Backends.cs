@@ -8,6 +8,7 @@ public sealed partial class BuildService
     [
         new DelegatingProjectBuildBackend(ProjectKind.Pack, NativeAsync),
         new DelegatingProjectBuildBackend(ProjectKind.CubeMx, NativeAsync),
+        new DelegatingProjectBuildBackend(ProjectKind.Vendor, NativeAsync),
         new DelegatingProjectBuildBackend(ProjectKind.Arduino, request => Arduino.BuildAsync(request.Root, request.Output, request.Token)),
         new DelegatingProjectBuildBackend(ProjectKind.Pic, async request =>
         {
@@ -21,6 +22,7 @@ public sealed partial class BuildService
         }),
         new DelegatingProjectBuildBackend(ProjectKind.Zephyr, async request =>
         {
+            using var storage = ProjectBuildStorage.Acquire(request.Root, "zephyr");
             Zephyr.ZephyrBuildService.Invalidate(request.Root);
             using var components = await PrepareComponentsAsync(request.Root, request.Project, request.Progress, request.Token);
             return await new Zephyr.ZephyrBuildService(userDataDirectory ?? Path.Combine(
@@ -32,7 +34,7 @@ public sealed partial class BuildService
 
     private Task<BuildReport> NativeAsync(BuildBackendRequest request) => request.Project.ToolsetId == Mx251Profile.ToolsetId
         ? ExecuteMx251Async(request)
-        : ExecuteNativeAsync(request.Root, request.Project, request.ConfigureOnly, request.Progress, request.Token, request.Output, request.Verification);
+        : ExecuteNativeAsync(request.Root, request.Project, request.ConfigureOnly, request.Progress, request.Token, request.Output, request.Verification, request.ForEditor);
 
     private async Task<BuildReport> ExecuteMx251Async(BuildBackendRequest request)
     {
@@ -42,7 +44,7 @@ public sealed partial class BuildService
         try
         {
             using var components = await PrepareComponentsAsync(request.Root, request.Project, request.Progress, request.Token);
-            return await Mx251BuildService.ExecuteAsync(request.Root, request.Project,
+            return await Mx251BuildService.ExecuteAsync(request.Root, UserDataDirectory, request.Project,
                 components.Tools.Single(tool => tool.Manifest.Id == request.Project.ToolsetId), request.Output, request.Token,
                 components.Tools.SingleOrDefault(tool => tool.Manifest.Id == Mx251CMake.ToolsetId), request.ConfigureOnly, outputLease?.Token, request.Progress);
         }

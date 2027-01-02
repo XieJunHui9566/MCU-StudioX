@@ -8,6 +8,9 @@ public sealed class HdlWorkflowService(ToolsetCatalog catalog, string licenseDir
 {
     private readonly Ag32NativeBuildService build = new(catalog, licenseDirectory);
     private readonly HdlSimulationEngine simulation = new(catalog);
+    public Task<BuildReport> CheckVerilogAsync(string root, CancellationToken token = default,
+        IProgress<string>? progress = null, IProgress<string>? output = null, Ag32NativeBuildSettings? draft = null) =>
+        build.CheckVerilogAsync(root, token, progress, output, draft);
     public Task<Ag32NativeBuildSettings> ReadBuildAsync(string root, CancellationToken token = default) => build.ReadSettingsAsync(root, token);
     public Task SaveBuildAsync(string root, Ag32NativeBuildSettings settings, CancellationToken token = default) => build.SaveSettingsAsync(root, settings, token);
     public Task<HdlSimulationSettings> ReadSimulationAsync(string root, CancellationToken token = default) => simulation.ReadSettingsAsync(root, token);

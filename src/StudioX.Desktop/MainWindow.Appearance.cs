@@ -21,8 +21,16 @@ public partial class MainWindow
         resources["WorkbenchFontFamily"] = TextFontCatalog.InterfaceFont(typographySettings.FontFamily);
         resources["WorkbenchFontSize"] = size;
         resources["WorkbenchCaptionSize"] = Math.Max(11, size - 2);
-        resources["WorkbenchDetailSize"] = Math.Max(11, size - 1);
+        var detailSize = Math.Max(11, size - 1);
+        resources["WorkbenchDetailSize"] = detailSize;
+        GeneralDebugTools.FitAddressColumns(detailSize);
+        Mon51Tools.SourceTools.FitAddressColumns(detailSize);
         resources["WorkbenchHeadingSize"] = size + 3;
+        FitWorkbenchPanes();
+        FitProjectForms();
+        // 关闭的主菜单由独立的 Popup 承载，不能依赖主窗口沿可视树传播字号变化。
+        MainMenuItems.Resources["WorkbenchFontFamily"] = resources["WorkbenchFontFamily"];
+        MainMenuItems.Resources["WorkbenchFontSize"] = size;
         FitToolbar();
         if (Status.Text.StartsWith("界面字号 ", StringComparison.Ordinal))
 
@@ -169,10 +177,27 @@ public partial class MainWindow
         // 无视频时插画使用更实的编辑背景，避免角色亮部降低代码对比度。
         Set("EditorSurface", "Background", transparentWork ? (media ? (byte)100 : (byte)170) : (byte)255);
         Set("HoverSurface", "Panel", media ? (byte)205 : (byte)255);
+        // 侧栏与输出使用介于编辑器和外框之间的底色。选区只叠加一层强调色，沿用正文前景。
+        var canvas = (Color)ColorConverter.ConvertFromString(currentTheme.Colors["Background"]);
+        var surface = (Color)ColorConverter.ConvertFromString(currentTheme.Colors["Surface"]);
+        var accent = (Color)ColorConverter.ConvertFromString(currentTheme.Colors["Accent"]);
+        var dark = canvas.R + canvas.G + canvas.B < 420;
+        var weight = dark ? .48 : .12;
+        byte Mix(byte a, byte b) => (byte)Math.Round(a + (b - a) * weight);
+        UpdateBrush("PaneSurface", Color.FromArgb(transparentWork ? (byte)195 : (byte)255,
+            Mix(canvas.R, surface.R), Mix(canvas.G, surface.G), Mix(canvas.B, surface.B)));
+        accent.A = dark ? (byte)63 : (byte)42;
+        UpdateBrush("SelectionSurface", accent);
+
         void Set(string key, string source, byte alpha)
         {
             var color = (Color)ColorConverter.ConvertFromString(currentTheme.Colors[source]);
             color.A = alpha;
+            UpdateBrush(key, color);
+        }
+
+        static void UpdateBrush(string key, Color color)
+        {
             var resources = System.Windows.Application.Current.Resources;
             if (resources[key] is not SolidColorBrush existing || existing.Color != color)
 

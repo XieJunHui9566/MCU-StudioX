@@ -1,7 +1,9 @@
 namespace StudioX.Desktop;
 
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Media;
 using StudioX.Application;
 using StudioX.Extensions.Abstractions;
@@ -16,22 +18,23 @@ internal sealed class PluginAppearanceView : UserControl
     private string? previewAsset;
     private Task<ImageSource>? previewImage;
     private int artworkPreviewGeneration;
-    private readonly ComboBox themePicker = new() { Name = "AppearanceTheme", DisplayMemberPath = "DisplayName" };
+    private readonly ComboBox themePicker = new() { Name = "AppearanceTheme" };
     private readonly ComboBox uiFont = new() { Name = "AppearanceUiFont", IsTextSearchEnabled = true };
     private readonly ComboBox codeFont = new() { Name = "AppearanceCodeFont", IsTextSearchEnabled = true };
     private readonly Slider uiSize = new() { Name = "AppearanceUiSize", Minimum = TypographySettings.MinimumSize, Maximum = TypographySettings.MaximumSize, TickFrequency = 1, IsSnapToTickEnabled = true };
     private readonly Slider codeSize = new() { Name = "AppearanceCodeSize", Minimum = 10, Maximum = 28, TickFrequency = 1, IsSnapToTickEnabled = true };
     private readonly CheckBox bold = new() { Name = "AppearanceBold", Content = "粗体", Margin = new Thickness(0, 4, 18, 4) };
     private readonly CheckBox italic = new() { Name = "AppearanceItalic", Content = "斜体", Margin = new Thickness(0, 4, 0, 4) };
-    private readonly CheckBox showArtwork = new() { Name = "AppearanceIllustration", Content = "显示氛围背景", Margin = new Thickness(0, 4, 0, 4) };
+    private readonly StackPanel artworkControls = new();
+    private readonly CheckBox showArtwork = new() { Name = "AppearanceIllustration", Content = new TextBlock { Text = "显示氛围背景", TextWrapping = TextWrapping.Wrap }, Margin = new Thickness(0, 8, 0, 0) };
     private readonly Slider artworkOpacity = new() { Name = "AppearanceIllustrationOpacity", Minimum = 0, Maximum = 100, Value = 75, TickFrequency = 5, IsSnapToTickEnabled = true };
     private readonly Image sampleArtwork = new() { Name = "AppearanceArtworkPreview", Stretch = Stretch.UniformToFill, IsHitTestVisible = false };
     private readonly Border sampleVeil = new() { IsHitTestVisible = false };
-    private readonly Border sample = new() { Padding = new Thickness(20), CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1), Margin = new Thickness(0, 12, 0, 0) };
+    private readonly Border sample = new() { CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1), Margin = new Thickness(0, 6, 0, 0) };
     private readonly TextBlock sampleUi = new() { Text = "MCU StudioX · 工程 / 编辑 / 调试", TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock sampleCode = new() { Text = "/* 外观预览 · 字体与配色 */\n#include <stdint.h>\n\nint main(void)\n{\n    return 0;\n}", Margin = new Thickness(0, 14, 0, 0), TextWrapping = TextWrapping.Wrap };
     private readonly WrapPanel swatches = new() { Margin = new Thickness(0, 14, 0, 0) };
-    private readonly TextBlock status = new() { Name = "AppearanceStatus", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 0) };
+    private readonly TextBlock status = new() { Name = "AppearanceStatus", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
     private bool ready;
 
     internal Task PendingApply { get; private set; } = Task.CompletedTask;
@@ -54,61 +57,78 @@ internal sealed class PluginAppearanceView : UserControl
             .Where(TextFontCatalog.IsTextFamily)
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 
-        var body = new StackPanel { MaxWidth = 1000, HorizontalAlignment = HorizontalAlignment.Stretch };
-        body.Children.Add(Label("选择主题、氛围与字体，查看预览后应用。", true));
-        body.Children.Add(Field("主题", themePicker));
-        var illustration = new Grid { Margin = new Thickness(0, 10, 0, 0) };
-        illustration.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(180) });
-        illustration.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(280) });
-        illustration.Children.Add(showArtwork);
-        var strength = SizeField("氛围强度", artworkOpacity, "%");
-        Grid.SetColumn(strength, 1);
-        illustration.Children.Add(strength);
-        body.Children.Add(illustration);
-        var columns = new WrapPanel();
-        var ui = new StackPanel { Width = 330, Margin = new Thickness(0, 0, 24, 0) };
-        ui.Children.Add(Field("界面字体", uiFont));
-        ui.Children.Add(SizeField("界面字号", uiSize));
-        var editor = new StackPanel { Width = 330 };
-        editor.Children.Add(Field("代码字体", codeFont));
-        editor.Children.Add(SizeField("代码字号", codeSize));
-        var styles = new StackPanel { Orientation = Orientation.Horizontal };
+        var body = new Grid { MaxWidth = 1160, Margin = new Thickness(0, 12, 0, 0) };
+        var fieldsColumn = new ColumnDefinition();
+        body.ColumnDefinitions.Add(fieldsColumn);
+        body.ColumnDefinitions.Add(new ColumnDefinition());
+        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var fields = new StackPanel();
+        fields.Children.Add(Field("颜色主题", themePicker, nameof(ThemeDefinition.DisplayName)));
+        artworkControls.Children.Add(showArtwork);
+        artworkControls.Children.Add(SizeField("氛围强度", artworkOpacity, "%"));
+        fields.Children.Add(artworkControls);
+        fields.Children.Add(Separator());
+        fields.Children.Add(Field("界面字体", uiFont));
+        fields.Children.Add(SizeField("界面字号", uiSize));
+        fields.Children.Add(Separator());
+        fields.Children.Add(Field("代码字体", codeFont));
+        fields.Children.Add(SizeField("代码字号", codeSize));
+        var styles = new WrapPanel();
         styles.Children.Add(bold);
         styles.Children.Add(italic);
-        editor.Children.Add(styles);
-        columns.Children.Add(ui);
-        columns.Children.Add(editor);
-        body.Children.Add(columns);
-        var sampleContent = new StackPanel();
+        fields.Children.Add(styles);
+        body.Children.Add(fields);
+
+        var preview = new StackPanel();
+        preview.Children.Add(Label("实时预览", true));
+        var sampleContent = new StackPanel { Margin = new Thickness(16) };
         sampleContent.Children.Add(sampleUi);
         sampleContent.Children.Add(sampleCode);
         sampleContent.Children.Add(swatches);
         var sampleLayers = new Grid { MinHeight = 250, ClipToBounds = true };
-        sampleLayers.Children.Add(sampleArtwork);
+        // 插画只跟随预览区尺寸，避免原图的纵横比撑高布局并把操作区推到视口外。
+        var imageLayer = new Canvas { IsHitTestVisible = false };
+        sampleArtwork.SetBinding(WidthProperty, new Binding(nameof(ActualWidth)) { Source = imageLayer });
+        sampleArtwork.SetBinding(HeightProperty, new Binding(nameof(ActualHeight)) { Source = imageLayer });
+        imageLayer.Children.Add(sampleArtwork);
+        sampleLayers.Children.Add(imageLayer);
         sampleLayers.Children.Add(sampleVeil);
         sampleLayers.Children.Add(sampleContent);
         sample.Child = sampleLayers;
-        body.Children.Add(sample);
+        preview.Children.Add(sample);
         var actions = new WrapPanel { Margin = new Thickness(0, 14, 0, 0) };
         var save = new Button { Name = "AppearanceApply", Content = "应用外观", Margin = new Thickness(0, 0, 10, 6) };
+        save.SetResourceReference(StyleProperty, "PrimaryButton");
         save.Click += async (_, _) =>
         {
             PendingApply = SaveAsync();
             await PendingApply;
         };
-        var reset = new Button { Name = "AppearanceReset", Content = "恢复默认配色与字体", Margin = new Thickness(0, 0, 10, 6) };
+        var reset = new Button { Name = "AppearanceReset", Content = "恢复默认", ToolTip = "预览默认配色与字体", Margin = new Thickness(0, 0, 10, 6) };
         reset.Click += (_, _) => Load(new(ThemeService.Dark, new(), new()));
-        var reload = new Button { Content = "读取当前外观", Margin = new Thickness(0, 0, 0, 6) };
+        var reload = new Button { Name = "AppearanceReload", Content = "还原更改", ToolTip = "放弃本页未应用的更改，读取当前外观", Margin = new Thickness(0, 0, 0, 6) };
         reload.Click += (_, _) => Load(current());
         actions.Children.Add(save);
         actions.Children.Add(reset);
         actions.Children.Add(reload);
-        body.Children.Add(actions);
+        preview.Children.Add(actions);
         status.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-        body.Children.Add(status);
-        var surface = new Border { Child = body, Padding = new Thickness(16), CornerRadius = new CornerRadius(6) };
-        surface.SetResourceReference(Border.BackgroundProperty, "ToolSurface");
-        Content = surface;
+        status.SetResourceReference(TextBlock.FontSizeProperty, "WorkbenchDetailSize");
+        preview.Children.Add(status);
+        body.Children.Add(preview);
+        // 以插件实际获得的宽度决定预览位置，窄栏只使用宿主的纵向滚动。
+        body.SizeChanged += (_, _) =>
+        {
+            var stacked = body.ActualWidth < 50 * FontSize;
+            fieldsColumn.Width = new GridLength(stacked ? 0 : 4, GridUnitType.Star);
+            body.ColumnDefinitions[1].Width = new GridLength(5, GridUnitType.Star);
+            Grid.SetColumn(fields, stacked ? 1 : 0);
+            Grid.SetColumn(preview, 1);
+            Grid.SetRow(preview, stacked ? 1 : 0);
+            preview.Margin = stacked ? new Thickness(0, 16, 0, 0) : new Thickness(24, 0, 0, 0);
+        };
+        Content = body;
         themePicker.SelectionChanged += (_, _) =>
         {
             if (ready && themePicker.SelectedItem is ThemeDefinition theme)
@@ -220,6 +240,7 @@ internal sealed class PluginAppearanceView : UserControl
     private void LoadArtworkControls(ThemeDefinition theme)
     {
         var available = ((ThemeDefinition)themePicker.SelectedItem).Artwork is not null;
+        artworkControls.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
         showArtwork.IsEnabled = available;
         showArtwork.IsChecked = available && theme.Artwork is not null;
         artworkOpacity.IsEnabled = available;
@@ -272,7 +293,9 @@ internal sealed class PluginAppearanceView : UserControl
         {
             swatches.Children.Add(new Border { Background = Color(key), Width = 40, Height = 8, Margin = new Thickness(0, 0, 6, 0), CornerRadius = new CornerRadius(3), ToolTip = draft.Theme.Colors[key] });
         }
-        status.Text = "预览未保存";
+        var saved = current();
+        status.Text = draft.Theme.Id == saved.Theme.Id && draft.Theme.Artwork == saved.Theme.Artwork &&
+            draft.Typography == saved.Typography && draft.Editor == saved.Editor ? "当前外观" : "预览未保存";
         if (IsVisible)
         {
             PendingArtworkPreview = PreviewArtworkAsync(draft.Theme, ++artworkPreviewGeneration);
@@ -343,20 +366,37 @@ internal sealed class PluginAppearanceView : UserControl
         }
     }
 
-    private static StackPanel Field(string text, FrameworkElement input)
+    private static Border Separator()
     {
+        var line = new Border { Height = 1, Margin = new Thickness(0, 12, 0, 12) };
+        line.SetResourceReference(Border.BackgroundProperty, "Border");
+        return line;
+    }
+
+    private static StackPanel Field(string text, ComboBox input, string? path = null)
+    {
+        AutomationProperties.SetName(input, text);
+        if (path is not null)
+        {
+            TextSearch.SetTextPath(input, path);
+        }
+        var value = new FrameworkElementFactory(typeof(TextBlock));
+        value.SetValue(TextBlock.TextWrappingProperty, TextWrapping.Wrap);
+        value.SetBinding(TextBlock.TextProperty, path is null ? new Binding() : new Binding(path));
+        input.ItemTemplate = new DataTemplate { VisualTree = value };
         input.Margin = new Thickness(0, 6, 0, 0);
-        var group = new StackPanel { Margin = new Thickness(0, 12, 0, 0) };
-        group.Children.Add(Label(text));
+        var group = new StackPanel();
+        group.Children.Add(Label(text, true));
         group.Children.Add(input);
         return group;
     }
 
     private static StackPanel SizeField(string text, Slider slider, string unit = "px")
     {
-        var caption = Label(text);
+        AutomationProperties.SetName(slider, text);
+        var caption = Label($"{text} · {slider.Value:0} {unit}");
         slider.ValueChanged += (_, _) => caption.Text = $"{text} · {slider.Value:0} {unit}";
-        var group = new StackPanel { Margin = new Thickness(0, 12, 0, 0) };
+        var group = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
         group.Children.Add(caption);
         group.Children.Add(slider);
         return group;

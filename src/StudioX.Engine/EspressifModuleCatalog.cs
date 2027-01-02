@@ -19,7 +19,6 @@ public static class EspressifModuleCatalog
         AddEsp32C3(profiles);
         AddEsp32C5(profiles);
         AddEsp32C6(profiles);
-        AddEsp8266(profiles);
         return profiles;
     }
 
@@ -171,18 +170,6 @@ public static class EspressifModuleCatalog
             var antenna = family.EndsWith('U') ? "外接天线连接器" : "PCB 天线";
             AddVariants(profiles, "esp32c6", family, mini, $"数据手册 v1.5；封装内 Flash，{antenna}。", 80,
                 [new("N4", 4), new("H4", 4, Note: "105 °C 等级"), new("H8", 8, Note: "105 °C 等级")]);
-        }
-    }
-
-    private static void AddEsp8266(List<EspressifModuleProfile> profiles)
-    {
-        const string source = "https://documentation.espressif.com/esp-wroom-02u_esp-wroom-02d_datasheet_en.html";
-        foreach (var family in new[] { "ESP-WROOM-02D", "ESP-WROOM-02U" })
-        {
-            var antenna = family.EndsWith('U') ? "外接天线 U.FL 连接器" : "PCB 天线";
-            // 保守的 DIO / 40 MHz 可用于这些模块，不根据第三方 ESP-12 或 NodeMCU 名字推断容量。
-            AddVariants(profiles, "esp8266", family, source, $"数据手册 v2.3 表 1-1/1-2；{antenna}；NRND；无 PSRAM。", 40,
-                [new("H2", 2, Note: "105 °C 等级"), new("N2", 2), new("N4", 4), new("N16", 16)], flashMode: "dio");
         }
     }
 

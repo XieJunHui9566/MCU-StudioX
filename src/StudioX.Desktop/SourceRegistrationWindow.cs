@@ -42,7 +42,7 @@ internal sealed class SourceRegistrationWindow : Window
         this.log = log;
         Title = "源码登记与编译列表";
         Width = 1120;
-        Height = 750;
+        Height = Math.Min(750, SystemParameters.WorkArea.Height - 48);
         MinWidth = 760;
         MinHeight = 540;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -65,10 +65,29 @@ internal sealed class SourceRegistrationWindow : Window
         });
         var heading = new StackPanel { Margin = new(0, 0, 0, 14) };
         heading.Children.Add(new TextBlock { Text = "移除登记保留磁盘文件", TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 0, 12) });
-        var selectors = new WrapPanel();
+        var selectors = new Grid();
+        selectors.ColumnDefinitions.Add(new()
+        {
+            Width = GridLength.Auto
+        });
+        selectors.ColumnDefinitions.Add(new()
+        {
+            Width = new GridLength(2, GridUnitType.Star)
+        });
+        selectors.ColumnDefinitions.Add(new()
+        {
+            Width = GridLength.Auto
+        });
+        selectors.ColumnDefinitions.Add(new());
         selectors.Children.Add(new TextBlock { Text = "构建文件  ", VerticalAlignment = VerticalAlignment.Center });
+        Grid.SetColumn(Configuration, 1);
+        Configuration.SetBinding(ToolTipProperty, new System.Windows.Data.Binding(nameof(ComboBox.SelectedItem)) { Source = Configuration });
         selectors.Children.Add(Configuration);
-        selectors.Children.Add(new TextBlock { Text = "目标  ", VerticalAlignment = VerticalAlignment.Center });
+        var targetLabel = new TextBlock { Text = "目标  ", VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(targetLabel, 2);
+        selectors.Children.Add(targetLabel);
+        Grid.SetColumn(Target, 3);
+        Target.SetBinding(ToolTipProperty, new System.Windows.Data.Binding(nameof(ComboBox.SelectedItem)) { Source = Target });
         selectors.Children.Add(Target);
         heading.Children.Add(selectors);
         root.Children.Add(heading);
@@ -92,7 +111,7 @@ internal sealed class SourceRegistrationWindow : Window
         Grid.SetRow(body, 1);
         root.Children.Add(body);
         var footer = new StackPanel();
-        footer.Children.Add(Status);
+        footer.Children.Add(new ScrollViewer { Content = Status, MaxHeight = 96, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         footer.Children.Add(new TextBlock { Text = "保存修改后重新配置或编译", TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 0, 12) });
         var buttons = new WrapPanel();
         buttons.Children.Add(Preview);
@@ -254,7 +273,7 @@ internal sealed class SourceRegistrationWindow : Window
             Height = GridLength.Auto
         });
         pane.RowDefinitions.Add(new());
-        pane.Children.Add(new TextBlock { Text = title, Margin = new(0, 0, 0, 6) });
+        pane.Children.Add(new TextBlock { Text = title, TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 0, 6) });
         Grid.SetRow(text, 1);
         pane.Children.Add(text);
         return pane;

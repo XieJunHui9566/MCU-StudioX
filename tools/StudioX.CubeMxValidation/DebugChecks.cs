@@ -34,7 +34,7 @@ internal static class DebugChecks
         new("STM32U375RGT6", "Cortex-M33", true, "STM32U375xx", 1024)
     ];
 
-    public static async Task<int> RunAsync(string runtime, string directory)
+    public static async Task<int> RunAsync(string runtime, string directory, bool mcpOnly = false)
     {
         var root = Path.GetFullPath(directory);
         if (Directory.Exists(root))
@@ -42,11 +42,16 @@ internal static class DebugChecks
             throw new InvalidOperationException("Use a new debug validation directory.");
         }
         await using var services = new WorkbenchService(runtime, Path.Combine(root, "user-data"));
+        if (mcpOnly)
+        {
+            await CheckAsync(services, root, Fixtures.Single(item => item.Part == "STM32L476RGT6"));
+            return 0;
+        }
         foreach (var fixture in Fixtures)
         {
             await CheckAsync(services, root, fixture);
         }
-        var result = $"PASS: {string.Join(" / ", Fixtures.Select(item => item.Part))}, named ELF, GDB source paths and lines, F1/F4 Chinese paths with spaces, ST-Link + DAP OpenOCD noinit, J-Link download only, reject mismatched CPU and stripped symbols, replaced ELF and changed .ioc. No hardware access.";
+        var result = $"PASS: {string.Join(" / ", Fixtures.Select(item => item.Part))}, named ELF, Chinese paths with spaces, saved ST-Link + DAP selections, GDB source breakpoints and OpenOCD noinit, J-Link download only, reject mismatched CPU and stripped symbols, replaced ELF and changed .ioc. No hardware access.";
         await File.WriteAllTextAsync(Path.Combine(root, "result.txt"), result);
         Console.WriteLine(result);
         return 0;
@@ -56,7 +61,7 @@ internal static class DebugChecks
     {
         var (part, core, fpu, define, flashKiB) = fixture;
         var cpu = core == "Cortex-M0+" ? "cortex-m0plus" : core.ToLowerInvariant();
-        var directory = Path.Combine(root, (part is "STM32F103C8T6" or "STM32F407ZGT6" ? "中文 调试 " : "debug fixture ") + part);
+        var directory = Path.Combine(root, "中文 调试 " + part);
         string PathTo(string path) => Path.Combine(directory, path);
         Directory.CreateDirectory(PathTo("cmake/stm32cubemx"));
         Directory.CreateDirectory(PathTo("Core/Src"));
@@ -117,29 +122,49 @@ internal static class DebugChecks
         Check(build.Success, build.Log);
         var preview = await services.Downloads.PreviewAsync(directory, config.Options);
         Check(preview.Format == "elf" && Path.GetFileName(preview.SourceImage) == "board_app.elf", "Missing original ELF");
-        var prepared = await HardwareDebugPreparer.PrepareAsync(directory, services.Downloads);
-        Check(Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(prepared.Elf))) == preview.Sha256, "Debug ELF differs from download");
-        await CheckLocalSymbolsAsync(prepared, 4);
         foreach (var probe in new[] { "stlink", "cmsis-dap", "jlink" })
         {
-            var selected = config with
+            // 模拟界面切换探针。调试准备必须重新读取下载设置，不能只替换传给规划器的内存对象。
+            var options = new DownloadOptions(probe, 2000, probe == "jlink" ? null : "offline-" + probe);
+            await services.Downloads.SaveOptionsAsync(directory, options);
+            var download = await services.Downloads.PrepareAsync(directory, options);
+            Check(download.Configuration.Options == options &&
+                  download.Arguments.Any(arg => arg.EndsWith(probe + ".cfg", StringComparison.Ordinal)), "Wrong download probe " + probe);
+            if (probe == "stlink")
             {
-                Options = new(probe, 2000)
-            };
-            var download = await services.Downloads.PrepareAsync(directory, selected.Options);
-            Check(download.Arguments.Any(arg => arg.EndsWith(probe + ".cfg", StringComparison.Ordinal)), "Wrong download probe " + probe);
+                OpenOcdImageChecks.CheckDownloadPolicy(download);
+                if (part == "STM32F103C8T6")
+
+                {
+                    SwdPlanChecks.CheckCatalog(directory, project, download.Tools);
+                }
+            }
             if (probe == "jlink")
             {
-                await services.Downloads.SaveOptionsAsync(directory, selected.Options);
                 await RejectAsync("DEBUG_PROBE", () => HardwareDebugPreparer.PrepareAsync(directory, services.Downloads));
                 await services.Downloads.SaveOptionsAsync(directory, config.Options);
                 continue;
             }
-            var plan = OpenOcdDebugPlanner.Create(directory, selected, prepared.Tools, prepared.Elf, tclPort: 46666);
+            var prepared = await HardwareDebugPreparer.PrepareAsync(directory, services.Downloads);
+            Check(prepared.BuildGuard is not null && prepared.BuildGuard == download.BuildGuard, "Missing CubeMX build guard");
+            using (await prepared.BuildGuard!.AcquireAsync(directory, prepared.Elf, null, default))
+            {
+            }
+            Check(prepared.Configuration.Options == options, "Wrong saved debug probe " + probe);
+            if (part == "STM32L476RGT6" && probe == "stlink")
+
+            {
+                await SwdPlanChecks.CheckApprovalsAsync(services, prepared);
+            }
+            Check(Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(prepared.Elf))) == preview.Sha256, "Debug ELF differs from download");
+            await CheckLocalSymbolsAsync(prepared, 4);
+            var plan = OpenOcdDebugPlanner.Create(directory, prepared.Configuration, prepared.Tools, prepared.Elf, tclPort: 46666);
             var identify = Array.FindIndex(plan.AttachCommands, command => command.Contains("monitor studiox_check_target", StringComparison.Ordinal));
             var verify = Array.FindIndex(plan.AttachCommands, command => command.Contains("monitor verify_image", StringComparison.Ordinal));
             Check(plan.OpenOcdArguments.Contains("gdb flash_program disable") &&
                   plan.OpenOcdArguments.Any(arg => arg.EndsWith(probe + ".cfg", StringComparison.Ordinal)) &&
+                  plan.OpenOcdArguments.Any(arg => arg.StartsWith("adapter serial ", StringComparison.Ordinal) && arg.Contains(options.Serial!, StringComparison.Ordinal)) &&
+                  download.Arguments.Any(arg => arg.StartsWith("adapter serial ", StringComparison.Ordinal) && arg.Contains(options.Serial!, StringComparison.Ordinal)) &&
                   identify >= 0 && verify > identify &&
                   !plan.InitializeCommands.Any(command => command.Contains("target-download", StringComparison.Ordinal)), "Unsafe debug plan " + probe);
             // 仅解析默认附加配置，禁用自动 init，在配置阶段退出。下载命令及复位连接参数不能传给进程。
@@ -177,11 +202,41 @@ internal static class DebugChecks
         }
         else if (part == "STM32F407ZGT6")
         {
+            var original = await File.ReadAllBytesAsync(preview.SourceImage);
             await File.AppendAllTextAsync(preview.SourceImage, "unexpected");
             await RejectAsync("DOWNLOAD_CHANGED", () => HardwareDebugPreparer.PrepareAsync(directory, services.Downloads));
-            File.Copy(prepared.Elf, preview.SourceImage, overwrite: true);
+            await File.WriteAllBytesAsync(preview.SourceImage, original);
             await File.WriteAllTextAsync(PathTo("Board.ioc"), "Mcu.CPN=STM32F103C8T6\nProjectManager.ProjectName=Board\n");
             await RejectAsync("DEBUG_TARGET", () => HardwareDebugPreparer.PrepareAsync(directory, services.Downloads));
+            // F401CC 的 Ux 和 Yx 均为有效封装，不能在一个工程中混用。
+            const string order = "Mcu.CPN=STM32F401CCU6\n";
+            await File.WriteAllTextAsync(PathTo("Board.ioc"), order + "Mcu.Name=STM32F401C(B-C)Ux");
+            Check((await services.CubeMx.InspectAsync(directory)).TargetId == "STM32F401CC", "Lost F401 Ux package");
+            await File.WriteAllTextAsync(PathTo("Board.ioc"), order + "Mcu.Name=STM32F401C(B-C)Yx");
+            await RejectAsync("CUBEMX_IDENTITY", () => services.CubeMx.InspectAsync(directory));
+        }
+        else if (part == "STM32H743ZIT6")
+        {
+            // 二次生成后仍为 H7、M7，但器件与 Flash 布局已不同，不能复用旧下载凭据。
+            await File.WriteAllTextAsync(PathTo("Board.ioc"), "Mcu.CPN=STM32H723ZGT6\nProjectManager.ProjectName=Board\n");
+            await RejectAsync("DOWNLOAD_UNSUPPORTED", () => services.Downloads.PrepareAsync(directory, config.Options));
+            await RejectAsync("DEBUG_TARGET", () => HardwareDebugPreparer.PrepareAsync(directory, services.Downloads));
+        }
+        else if (part == "STM32C031C6T6")
+        {
+            // 短型号确定容量，但不能把目录中排在前面的 Tx 当成封装依据。
+            const string model = "Mcu.CPN=STM32C031C6\n";
+            const string selector = "Mcu.Name=STM32C031C(4-6)Ux\n";
+            await File.WriteAllTextAsync(PathTo("Board.ioc"), model + selector);
+            Check((await services.CubeMx.InspectAsync(directory)).FlashKiB == 32, "Lost C031 Ux selector");
+            const string package = model + "Mcu.UserName=STM32C031C6Ux\n";
+            await File.WriteAllTextAsync(PathTo("Board.ioc"), package + selector);
+            Check((await services.CubeMx.InspectAsync(directory)).FlashKiB == 32, "Lost C031 Ux package");
+            foreach (var conflict in new[] { "Mcu.Name=STM32C031C(4-6)Tx", "ProjectManager.DeviceId=STM32C031C6Tx", "ProjectManager.DeviceId=STM32C031C4Ux" })
+            {
+                await File.WriteAllTextAsync(PathTo("Board.ioc"), package + conflict);
+                await RejectAsync("CUBEMX_IDENTITY", () => services.CubeMx.InspectAsync(directory));
+            }
         }
         Console.WriteLine($"PASS {part} / {core} / board_app.elf");
     }

@@ -8,7 +8,8 @@ using StudioX.Foundation;
 public sealed partial class FirmwareFaultService(ToolsetCatalog tools)
 {
     private readonly ProcessRunner runner = new();
-    private async Task<(ProjectManifest Project, ResolvedToolset Tools, string Elf, string Hash)> SymbolsAsync(string project, CancellationToken token)
+    private async Task<(ProjectManifest Project, ResolvedToolset Tools, string Elf, string Hash)> SymbolsAsync(
+        string project, CancellationToken token, ToolWorkspace? snapshot = null)
     {
         var root = Path.GetFullPath(project);
         var manifest = await ProjectService.ReadAsync(root, token);
@@ -34,6 +35,15 @@ public sealed partial class FirmwareFaultService(ToolsetCatalog tools)
         {
             throw new StudioXException("FAULT_ELF", "ELF 与构建凭据不一致。");
         }
+        if (OperatingSystem.IsWindows() && snapshot is not null)
+        {
+            // 保持同一句柄直到复制结束，核对过的 ELF 不能在 GDB 启动前被替换。
+            WindowsFileIdentity.RequireSingleLink(stream.SafeFileHandle, elf);
+            stream.Position = 0;
+            await using var target = new FileStream(Path.Combine(snapshot.DirectoryPath, "image.elf"),
+                FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, true);
+            await stream.CopyToAsync(target, token);
+        }
         var resolved = await tools.ResolveAsync(manifest.ToolsetId, manifest.ToolsetVersion, manifest.CompilerId, token);
         if (manifest.Espressif is { } sdk)
         {
@@ -49,20 +59,37 @@ public sealed partial class FirmwareFaultService(ToolsetCatalog tools)
             {
                 return report;
             }
-            var symbols = await SymbolsAsync(project, token);
+            using var snapshot = OperatingSystem.IsWindows() ? new ToolWorkspace() : null;
+            var symbols = await SymbolsAsync(project, token, snapshot);
             if (!symbols.Project.DeviceId.Equals(report.Evidence.Device, StringComparison.OrdinalIgnoreCase))
             {
                 throw new StudioXException("FAULT_DEVICE", "现场器件与当前工程不一致。");
             }
-            var args = new List<string> { "--nx", "--batch", "-iex", "set auto-load off", "-iex", "set may-call-functions off", symbols.Elf };
+            var args = new List<string> { "--nx", "--batch", "-iex", "set auto-load off", "-iex", "set may-call-functions off",
+                snapshot is null ? symbols.Elf : "image.elf" };
             foreach (var address in report.Addresses.Take(64))
             {
                 args.AddRange(["-ex", $"info line *0x{address:x8}", "-ex", $"info symbol 0x{address:x8}"]);
             }
-            var result = await runner.RunAsync(new(symbols.Tools.Tool("gdb"), args, project, TimeSpan.FromSeconds(30), ToolsetEnvironment.Create(symbols.Tools), RemoveEnvironment: ToolsetEnvironment.AmbientVariables)
+            var gdb = symbols.Tools.Tool("gdb");
+            var timeout = TimeSpan.FromSeconds(30);
+            ProcessResult result;
+            if (OperatingSystem.IsWindows() && snapshot is not null)
             {
-                WriteDirectories = []
-            }, token);
+                // 只解析符号。真实调试仍由独立的设备会话访问 OpenOCD。
+                using var lease = ToolUsageLease.ForExecutable(gdb);
+                var program = await OfflineToolFiles.StageAsync(snapshot, symbols.Tools, gdb, token);
+                await OfflineToolFiles.StagePythonLibraryAsync(snapshot, symbols.Tools, gdb, token);
+                result = await WindowsOfflineTool.RunAsync(snapshot, new(program, args, snapshot.DirectoryPath, timeout), token);
+            }
+            else
+            {
+                result = await runner.RunAsync(new(gdb, args, project, timeout, ToolsetEnvironment.Create(symbols.Tools),
+                    RemoveEnvironment: ToolsetEnvironment.AmbientVariables)
+                {
+                    WriteDirectories = []
+                }, token);
+            }
             var text = result.StandardOutput + "\n" + result.StandardError;
             if (result.ExitCode != 0 || result.TimedOut || result.OutputTruncated)
             {

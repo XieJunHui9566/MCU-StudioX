@@ -17,7 +17,7 @@ internal static class EspressifBuildEnvironment
             var name = Path.GetFileName(file);
             if (name == "idf-env.json" || name.StartsWith("espidf.constraints.", StringComparison.Ordinal) && name.EndsWith(".txt", StringComparison.Ordinal))
             {
-                await File.WriteAllBytesAsync(PathBoundary.Resolve(state, name), await File.ReadAllBytesAsync(file, token), token);
+                await EspressifNativeTools.WriteHookAsync(PathBoundary.Resolve(state, name), await File.ReadAllBytesAsync(file, token), token);
             }
         }
         environment["IDF_PATH"] = EspressifNativePath.For(tools.ResourceDirectory("idf"));
@@ -25,7 +25,19 @@ internal static class EspressifBuildEnvironment
         environment["IDF_PYTHON_ENV_PATH"] = EspressifNativePath.For(tools.ResourceDirectory("python-env"));
         environment["PYTHONHOME"] = environment["IDF_PYTHON_ENV_PATH"];
         environment["IDF_TARGET"] = settings.Target;
-        environment["ESP_IDF_VERSION"] = settings.Framework == "esp-idf" ? settings.SdkVersion : "3.4";
+        environment["ESP_IDF_VERSION"] = settings.SdkVersion;
+        if (tools.Manifest.ResourceDirectories?.TryGetValue("rom-elfs", out var roms) == true)
+        {
+            // 只接受本组件清单内当前目标的 ROM 符号。SDK 的 gen_gdbinit.py 直接拼接文件名，末尾需保留斜杠。
+            var directory = tools.ResourceDirectory("rom-elfs");
+            if (Directory.Exists(directory) &&
+                Directory.EnumerateFiles(directory, settings.Target + "_rev*_rom.elf").Any(file =>
+                    tools.Manifest.Sha256.ContainsKey(roms + "/" + Path.GetFileName(file))))
+
+            {
+                environment["ESP_ROM_ELF_DIR"] = EspressifNativePath.For(directory).Replace('\\', '/') + "/";
+            }
+        }
         environment["PYTHON"] = EspressifNativePath.ForExecutable(tools.Tool("python"));
         environment["PATH"] = string.Join(Path.PathSeparator, tools.Manifest.Executables.Keys
             .Select(role => EspressifNativePath.For(Path.GetDirectoryName(tools.Tool(role))!))

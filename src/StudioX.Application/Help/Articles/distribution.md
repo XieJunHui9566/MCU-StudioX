@@ -24,7 +24,7 @@
 
 编译失败或取消后，已创建副本及 `.studiox/component-migration-result.json` 保留，页面显示原始诊断，可打开副本修复；原工程不受影响。ARM、RISC-V、STC 的原生 Pack、Espressif SDK、AGM 引脚映射及自定义逻辑工程使用此入口。CubeMX、MicroPython 和 Zephyr 当前需要专用迁移流程，页面会明确提示。编译成功只证明软件构建通过，应用行为和实板功能仍需确认。
 
-ESP 工程保留原生组件、CMake、`sdkconfig`、`sdkconfig.defaults`、依赖锁和模块选择；配置输入另存于副本的 `.studiox/migration-inputs/`，可与构建后的配置比较。SDK 的 Kconfig 可能更新副本配置，IDE 不改写应用 API；真正切换 SDK 时请核对对应[官方迁移指南](https://docs.espressif.com/projects/esp-idf/en/v5.5/esp32/migration-guides/index.html)。当前开发构建已在隔离工程验证 IDF 5.5.4、5.5.5、6.0.3、6.1.0；预装仍是 5.5.4，新增版本的本地编译验证不代表公开组件发布或实板验收。ESP8266 RTOS SDK 为 3.4.0。不同 SDK 须使用经过验证的组件和匹配器件包，新建 ESP 工程明确选择 IDF 组件版本，不按最新版猜测。
+ESP 工程保留原生组件、CMake、`sdkconfig`、`sdkconfig.defaults`、依赖锁和模块选择；配置输入另存于副本的 `.studiox/migration-inputs/`，可与构建后的配置比较。SDK 的 Kconfig 可能更新副本配置，IDE 不改写应用 API；真正切换 SDK 时请核对对应[官方迁移指南](https://docs.espressif.com/projects/esp-idf/en/v5.5/esp32/migration-guides/index.html)。当前开发构建已在隔离工程验证 IDF 5.5.4、5.5.5、6.0.3、6.1.0；预装仍是 5.5.4，新增版本的本地编译验证不代表公开组件发布或实板验收。不同 SDK 须使用经过验证的组件和匹配器件包，新建 ESP 工程明确选择 IDF 组件版本，不按最新版猜测。
 
 新建 ESP 验证副本请选择不含空格或分号的 ASCII 目录名。已有父目录可以使用实际可用的 Windows 短路径；新目录尚未创建，不能保证短名称可用。预览会在复制和工具校验前提示不支持的路径，不调整系统磁盘设置或搬移原工程。
 

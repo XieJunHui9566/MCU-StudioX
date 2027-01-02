@@ -25,6 +25,10 @@ public partial class HelpCenterView : UserControl
                 compact = next;
                 SetCatalogVisible(!compact);
             }
+            else
+            {
+                SetCatalogVisible(CatalogPanel.Visibility == Visibility.Visible);
+            }
         };
         Open("quick-start");
     }
@@ -118,8 +122,13 @@ public partial class HelpCenterView : UserControl
     private void CatalogToggle_Click(object sender, RoutedEventArgs e) => SetCatalogVisible(CatalogPanel.Visibility != Visibility.Visible);
     private void SetCatalogVisible(bool visible)
     {
+        // 双侧栏下只容得下一个面板。选择主题或再次点击目录即可返回正文。
+        var catalogOnly = visible && ActualWidth < 600;
         CatalogPanel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-        CatalogColumn.Width = visible ? new GridLength(compact ? 210 : 246) : new GridLength(0);
+        CatalogColumn.Width = catalogOnly ? new GridLength(1, GridUnitType.Star)
+            : visible ? new GridLength(compact ? 210 : 246) : new GridLength(0);
+        ArticlePanel.Visibility = catalogOnly ? Visibility.Collapsed : Visibility.Visible;
+        Grid.SetColumnSpan(CatalogPanel, catalogOnly ? 2 : 1);
     }
     private void CopyArticle_Click(object sender, RoutedEventArgs e)
     {

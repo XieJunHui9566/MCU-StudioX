@@ -15,6 +15,15 @@ public sealed record ProjectDeviceInfo(string Manufacturer, string DeviceName, s
             ProjectCapabilities.For(project).Scope),
         ProjectKind.Arduino => new(project.Arduino!.Platform.Id == "esp32" ? "Espressif" : "Microchip", Engine.Arduino.ArduinoBoard.Require(project.Arduino.BoardId).DisplayName,
             "Arduino sketch", "官方 Arduino 编译流程；库和工具版本按工程锁定。", project.Arduino!.Platform.DisplayName, ProjectCapabilities.For(project).Scope),
+        ProjectKind.Vendor => new(project.Vendor!.Generator switch
+        {
+            "GD32 Embedded Builder" => "GigaDevice",
+            "AT32 Work Bench" => "ArteryTek",
+            "PY32Studio" => "Puya",
+            LegacyMdkService.Generator => LegacyMdkService.Manufacturer(project.DeviceId),
+            _ => "未记录"
+        }, project.DeviceId, project.Vendor.StandaloneCMake ? "ARM CMake" : project.Vendor.Generator, ProjectCapabilities.For(project).SourceWorkflow,
+            project.Vendor.StandaloneCMake ? "CMakeLists.txt" : project.Vendor.ConfigurationFile, ProjectCapabilities.For(project).RuntimeWorkflow),
         ProjectKind.CubeMx => new("STMicroelectronics", project.DeviceId, "STM32CubeMX 生成工程",
             "保留 CubeMX 生成的工程配置，未使用 StudioX 起始模板。", "CubeMX / ARM GCC", CubeMxIdentity.DescribeTarget(project.DeviceId)),
         ProjectKind.Zephyr when project.Zephyr?.FormatVersion == 2 => new("STMicroelectronics", project.DeviceId, "Zephyr",
@@ -30,7 +39,7 @@ public sealed record ProjectDeviceInfo(string Manufacturer, string DeviceName, s
         CancellationToken cancellationToken = default)
     {
         var recorded = Recorded(project);
-        if (project.Kind is ProjectKind.Arduino or ProjectKind.CubeMx || project.Zephyr?.FormatVersion == 2)
+        if (project.Kind is ProjectKind.Arduino or ProjectKind.CubeMx or ProjectKind.Vendor || project.Zephyr?.FormatVersion == 2)
         {
             return recorded;
         }

@@ -2,11 +2,40 @@ namespace StudioX.Desktop;
 
 using System.Windows;
 using StudioX.Application;
+using StudioX.Application.Editing;
 using StudioX.Engine;
 
 public partial class MainWindow
 {
-    private async Task OpenProjectAsync(string directory, CancellationToken token, Func<SourceDocument, MessageBoxResult>? decide = null)
+    private void UpdateProjectLabels(ProjectManifest project)
+    {
+        WindowProjectTitle.Text = project.Name;
+        Title = project.Name + " — MCU StudioX";
+        BuildConfiguration.Text = project.Kind switch
+        {
+            ProjectKind.Zephyr => "Zephyr",
+            ProjectKind.MicroPython => "MicroPython",
+            ProjectKind.Arduino => "Arduino",
+            ProjectKind.Pic => "PIC / XC8 C99",
+            _ => project.Vendor?.TargetName ?? project.CubeMx?.ConfigurePreset ?? project.CubeMx?.BuildType ?? "Debug"
+        };
+        DeviceLabel.Text = project.Kind switch
+        {
+            ProjectKind.Arduino => "开发板 / " + StudioX.Engine.Arduino.ArduinoBoard.Require(project.Arduino!.BoardId).DisplayName,
+            ProjectKind.Zephyr when project.Zephyr?.FormatVersion != 2 => "板级目标 / " + project.Zephyr!.BoardTarget,
+            _ => "器件 / " + project.DeviceId
+        };
+        ToolsetLabel.Text = project.Kind switch
+        {
+            ProjectKind.Zephyr => "Zephyr " + project.Zephyr!.ZephyrVersion + " · " + project.DeviceId,
+            ProjectKind.MicroPython => "MicroPython " + project.MicroPython!.Version + " · " + project.MicroPython.Board,
+            ProjectKind.Arduino => project.Arduino!.Platform.DisplayName + " / CLI " + StudioX.Engine.Arduino.ArduinoPlatform.CliVersion,
+            _ => $"开发环境组件 / {project.ToolsetId} {project.ToolsetVersion}"
+        };
+    }
+
+    private async Task OpenProjectAsync(string directory, CancellationToken token, Func<SourceDocument, MessageBoxResult>? decide = null,
+        ProjectManifest? inspected = null, EditorWorkspaceSnapshot? recovery = null)
     {
         directory = Path.GetFullPath(directory);
         if (string.Equals(projectDirectory, directory, StringComparison.OrdinalIgnoreCase))
@@ -15,33 +44,51 @@ public partial class MainWindow
             {
                 ShowDocument(activeEditor.Tab);
             }
+            if (inspected is not null)
+            {
+                Status.Text = "已打开 " + inspected.Name;
+            }
             return;
         }
         // 先确认目标仍是工程，再关闭当前文档和调试会话。
-        var project = await Task.Run(() => ProjectService.ReadAsync(directory, token), token);
+        var project = inspected ?? await Task.Run(() => ProjectService.ReadAsync(directory, token), token);
         if (!await ConfirmDocumentsAsync(decide))
         {
+            Status.Text = "已取消切换工程。";
             return;
         }
-        await projectTransitions.StopCurrentAsync(token);
-        await services.McuCodeGeneration.RecoverAsync(directory, token);
-        CancelBuildMemoryRefresh();
-        // 官方 SDK 示例保留原文件名和目录；由创建记录指定入口，旧工程继续使用原有默认位置。
-        var mainPath = project.EntryFile ?? (project.Kind == ProjectKind.CubeMx ? "Core/Src/main.c" : "src/main.c");
-        // 缓存命中的异步读取也可能在调用线程完成。将器件目录解析、入口文件读取和下载配置一起移出 UI，
-        // 在绑定新工程前取得完整结果，避免先清空再重建烧录器和调试控件。
-        var openEntry = !restoringEditorSession;
-        var (source, download) = await Task.Run(async () =>
+        // 关闭确认已经完成。旧工程尚未卸下时，两组文档都不能再产生未经确认的修改。
+        var wasEnabled = editorGroups!.IsEnabled;
+        Task<PreparedEditors> editors;
+        Task<DownloadConfiguration?> configuration;
+        try
         {
-            var entry = openEntry && services.Files.FileExists(directory, mainPath)
-                ? await services.Files.ReadAsync(directory, mainPath, token)
-                : null;
-            var configuration = await services.Downloads.ConfigurationAsync(directory, token);
-            return (entry, configuration);
-        }, token);
-        token.ThrowIfCancellationRequested();
-        ClearAg32Documents();
-        ClearEditorDocuments();
+            if (projectDirectory is not null)
+            {
+                editorGroups.IsEnabled = false;
+            }
+            await Task.Run(() => services.McuCodeGeneration.RecoverAsync(directory, token), token);
+            // 厂商生成事务恢复后再取保存基线。磁盘读取、正文分行与下载配置互不依赖。
+            var owner = Dispatcher.Thread;
+            editors = Task.Run(() => PrepareEditorsAsync(directory, project, recovery, owner, token), token);
+            configuration = Task.Run(() => services.Downloads.ConfigurationAsync(directory, token), token);
+            await Task.WhenAll(editors, configuration);
+            token.ThrowIfCancellationRequested();
+            // 新入口损坏、下载配置解析失败或读取时取消，不能让仍显示的旧工程丢掉监听和代码提示。
+            await projectTransitions.StopCurrentAsync(token);
+            CancelBuildMemoryRefresh();
+            CancelProjectTreeLoading();
+            loadingProjectDirectories.Clear();
+            loadedProjectDirectories.Clear();
+            ProjectTree.Items.Clear();
+            ClearAg32Documents();
+            ClearEditorDocuments();
+        }
+        finally
+        {
+            editorGroups.IsEnabled = wasEnabled;
+        }
+        var prepared = await editors;
         projectDirectory = directory;
         ResetBuildHistory();
         ResetFirstProjectEvidence();
@@ -55,35 +102,32 @@ public partial class MainWindow
         GitHubWorkspace.SetProject(directory);
         BuildMemory.SetMessage("正在读取上次构建的占用…");
         SetProjectDetailsMode(project);
+        // 新目录生效时同步切换下载配置，不能在后续等待被取消时留下旧工程的探针信息。
+        ApplyDownloadConfiguration(await configuration);
+        ProjectLabel.Text = directory;
+        UpdateProjectLabels(project);
         StartProjectSynchronization(directory);
+        string? cubeWarning = null;
+        if (recovery is not null)
+        {
+            // 在下一次可取消的等待前交接全部草稿。工程树、插件、CMake 和索引无需阻塞首屏。
+            await RestoreEditorTabsAsync(recovery, prepared.Restored);
+            cubeWarning = await ProtectCubeMxSourceAsync(directory, null, "CubeMX 恢复工程", token);
+        }
         await ProjectTerminal.SetProjectAsync(directory);
-        await services.Debugger.OpenProjectAsync(directory, token);
-        ApplyDownloadConfiguration(download);
+        await Task.Run(() => services.Debugger.OpenProjectAsync(directory, token), token);
         // 新建入口负责关闭确认；器件与模板入口仅展示当前工程配置。
         PackagesTab.Visibility = Visibility.Collapsed;
-        ProjectLabel.Text = directory;
-        WindowProjectTitle.Text = project.Name;
-        Title = project.Name + " — MCU StudioX";
-        BuildConfiguration.Text = project.Kind == ProjectKind.Zephyr
-                ? project.Name + " · Zephyr"
-            : project.Name + " · " + (project.CubeMx?.ConfigurePreset ?? project.CubeMx?.BuildType ?? "Debug");
-        DeviceLabel.Text = IsLegacyZephyrProject
-            ? "板级目标 / " + project.Zephyr!.BoardTarget
-            : "器件 / " + project.DeviceId;
-        ToolsetLabel.Text = project.Kind == ProjectKind.Zephyr
-            ? "Zephyr " + project.Zephyr!.ZephyrVersion + " · " + project.DeviceId
-            : $"开发环境组件 / {project.ToolsetId} {project.ToolsetVersion}";
-        string? cubeWarning = null;
-        if (source is not null)
+        if (prepared.Entry is { } entry)
         {
             // 配置已在后台预读，绑定工具栏后主动让出一帧，避免与首次编辑器布局占用同一轮输入调度。
             await Dispatcher.InvokeAsync(static () =>
             {
             }, System.Windows.Threading.DispatcherPriority.Background, token);
-            ShowSource(source);
-            cubeWarning = await ProtectCubeMxSourceAsync(directory, source, "CubeMX 打开工程", token);
+            ShowPreparedSource(new EditorDocumentSession(entry));
+            cubeWarning = await ProtectCubeMxSourceAsync(directory, entry.Source, "CubeMX 打开工程", token);
         }
-        else
+        else if (recovery is null)
         {
             ShowDocument(WelcomeTab);
         }
@@ -92,10 +136,9 @@ public partial class MainWindow
         {
         }, System.Windows.Threading.DispatcherPriority.Background);
         await PopulateProjectTreeAsync(project.Name, token: token);
+        await InitializeProjectGitAsync(directory, token);
         if (project.Kind == ProjectKind.MicroPython)
         {
-            BuildConfiguration.Text = project.Name + " · MicroPython";
-            ToolsetLabel.Text = "MicroPython " + project.MicroPython!.Version + " · " + project.MicroPython.Board;
             BuildMemory.SetMessage("脚本在板上解释器中运行；请使用 MicroPython 页面。");
             MicroPythonPanel.SetProject(directory, project.MicroPython);
             await services.RecentProjects.RememberAsync(project.Name, directory, token);
@@ -106,14 +149,10 @@ public partial class MainWindow
         MicroPythonPanel.SetProject(null, null);
         if (project.Kind == ProjectKind.Arduino)
         {
-            BuildConfiguration.Text = project.Name + " · Arduino";
-            DeviceLabel.Text = "开发板 / " + StudioX.Engine.Arduino.ArduinoBoard.Require(project.Arduino!.BoardId).DisplayName;
-            ToolsetLabel.Text = project.Arduino!.Platform.DisplayName + " / CLI " + StudioX.Engine.Arduino.ArduinoPlatform.CliVersion;
             BuildMemory.SetMessage("Arduino 构建输出包含 Flash / RAM 占用；尚未进行实板验证。");
         }
         if (project.Kind == ProjectKind.Pic)
         {
-            BuildConfiguration.Text = project.Name + " · PIC / XC8 C99";
             BuildMemory.SetMessage(project.Pic!.CapacityDescription + "；占用见 XC8 输出。当前支持 HEX 导出，尚未接入烧录与调试。");
         }
         if (project.Kind is not (ProjectKind.Zephyr or ProjectKind.Arduino or ProjectKind.Pic))
@@ -128,11 +167,11 @@ public partial class MainWindow
             BuildMemory.SetMessage(IsLegacyZephyrProject ? "历史实验工程仅支持打开和编辑。" : "Zephyr 存储区占用见构建输出的 Memory region 表。");
             var boardDts = await services.ZephyrProjects.FindBoardDevicetreeAsync(directory, project, token);
             ZephyrDeviceTreeButton.IsEnabled = boardDts is not null;
-            if (boardDts is not null)
+            if (boardDts is not null && recovery is null)
             {
                 await ShowZephyrBoardDevicetreeAsync(boardDts, token);
             }
-            else
+            else if (boardDts is null)
             {
                 Status.Text = "已打开 " + project.Name + " · Zephyr；此工程没有板级 DTS 源文件。";
             }
@@ -145,7 +184,7 @@ public partial class MainWindow
         Status.Text = "正在准备代码提示…";
         try
         {
-            if (project.Kind == ProjectKind.CubeMx && !await ConfigureCubeMxAsync(directory, token))
+            if (project.Kind is ProjectKind.CubeMx or ProjectKind.Vendor && !await ConfigureImportedAsync(directory, token))
             {
                 Status.Text = "工程已打开；CMake 配置失败，请查看构建日志并修正工程配置。";
                 return;
@@ -279,7 +318,6 @@ public partial class MainWindow
         VerifyProjectComponentsButton.IsEnabled = available;
         BuildButton.IsEnabled = BuildMenu.IsEnabled = available && ProjectCapabilities.For(currentProjectManifest).Build;
         CloseProjectMenu.IsEnabled = CloseProjectButton.IsEnabled = available;
-        DownloadButton.IsEnabled = DownloadMenu.IsEnabled = available && supportsDownload && (!IsMicroPythonProject || !MicroPythonPanel.IsBusy);
         MicroPythonRunButton.Visibility = IsMicroPythonProject ? Visibility.Visible : Visibility.Collapsed;
         MicroPythonRunButton.IsEnabled = available && IsMicroPythonProject && !MicroPythonPanel.IsBusy;
         MicroPythonRunLabel.Text = MicroPythonPanel.IsScriptRunning ? "运行中…" : "开始运行";

@@ -66,7 +66,7 @@ public partial class MainWindow
         var deviceSupport = item.IsDirectory && item.RelativePath == "device";
         var node = item.IsDirectory
             ? new TreeViewItem { Header = FileLabel(item.Name, true, deviceSupport ? " · 器件支持" : "") }
-            : new ProjectFileNode { Header = item.Name, Style = (System.Windows.Style)FindResource(typeof(TreeViewItem)) };
+            : new ProjectFileNode { Header = item.Name, Style = (System.Windows.Style)ProjectTree.FindResource(typeof(TreeViewItem)) };
         node.Tag = item;
         if (item.IsLink)
         {
@@ -89,8 +89,59 @@ public partial class MainWindow
         return node;
     }
 
-    private async Task SynchronizeProjectTreeAsync(ProjectChangeBatch batch, CancellationToken token)
+    // 一次生成可能涉及几千个输入，目录与编辑器只需按自身深度查找，不逐个遍历整批通知。
+    private sealed class AffectedProjectPaths
     {
+        private readonly HashSet<string> paths = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> parents = new(StringComparer.OrdinalIgnoreCase);
+        private readonly bool all;
+
+        public AffectedProjectPaths(ProjectChangeBatch batch)
+        {
+            all = batch.RequiresRescan;
+            if (all)
+            {
+                return;
+            }
+            foreach (var change in batch.Changes)
+            {
+                paths.Add(change.Path);
+                if (change.Kind != ProjectFileChangeKind.Changed)
+
+                {
+                    parents.Add(ProjectFileService.ParentDirectory(change.Path));
+                }
+                if (change.PreviousPath is { } previous)
+                {
+                    paths.Add(previous);
+                    parents.Add(ProjectFileService.ParentDirectory(previous));
+                }
+            }
+        }
+
+        public bool Includes(string path)
+        {
+            if (all)
+            {
+                return true;
+            }
+            for (var current = path; current.Length > 0; current = ProjectFileService.ParentDirectory(current))
+
+            {
+                if (paths.Contains(current))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public bool RefreshDirectory(string path) => parents.Contains(path) || Includes(path);
+    }
+
+    private async Task SynchronizeProjectTreeAsync(ProjectChangeBatch batch, CancellationToken token, AffectedProjectPaths? affected = null)
+    {
+        affected ??= new AffectedProjectPaths(batch);
         var selected = SelectedProjectEntry?.RelativePath;
         await Task.WhenAll(loadingProjectDirectories.Values.ToArray()).WaitAsync(token);
         var renames = batch.Changes.Where(change => change.Kind == ProjectFileChangeKind.Renamed).ToArray();
@@ -163,9 +214,7 @@ public partial class MainWindow
                 continue;
             }
             var path = ((ProjectEntry)node.Tag).RelativePath;
-            if (!batch.RequiresRescan && !batch.Changes.Any(change => ProjectFileService.ParentDirectory(change.Path).Equals(path, StringComparison.OrdinalIgnoreCase) ||
-                ProjectFileService.ContainsPath(change.Path, path) ||
-                change.PreviousPath is { } previous && ProjectFileService.ParentDirectory(previous).Equals(path, StringComparison.OrdinalIgnoreCase)))
+            if (!affected.RefreshDirectory(path))
             {
                 continue;
             }

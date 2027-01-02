@@ -40,9 +40,36 @@ public sealed class GdbDebugAdapter(IGdbMiTransport transport, DebugTargetProfil
             MiRecord.Quote(point.File + ":" + point.Line.ToString(CultureInfo.InvariantCulture)), token);
         var breakpoint = result.Get("bkpt") ?? throw new StudioXException("GDB_PROTOCOL", "缺少断点响应。");
         var verified = breakpoint.String("addr") != "<PENDING>";
-        return (breakpoint.String("number"), verified, verified ? BreakpointLocation(breakpoint, point.File) : null);
+        return (breakpoint.String("number"), verified, verified ? BreakpointLocation(breakpoint, point.File, result) : null);
     }
-    public static SourceLocation? BreakpointLocation(MiValue info, string fallbackFile)
+    public static SourceLocation? BreakpointLocation(MiValue info, string fallbackFile, MiValue? response = null)
+    {
+        if (info.String("addr") != "<MULTIPLE>")
+        {
+            return ReadLocation(info, fallbackFile);
+        }
+        // 同一行的多个模板实例可能产生多个地址。旧版 MI 将位置紧跟在 bkpt 之后，
+        // 新版使用 locations。只有各位置确实指向同一源码行时才显示统一的绑定位置。
+        var prefix = info.String("number") + ".";
+        var locations = info.Get("locations")?.Values ?? response?.Values ?? [];
+        SourceLocation? common = null;
+        foreach (var location in locations)
+        {
+            if (!location.String("number").StartsWith(prefix, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            var current = ReadLocation(location, "");
+            if (current == null || current.File.Length == 0 || common != null && current != common)
+            {
+                return null;
+            }
+            common = current;
+        }
+        return common;
+    }
+
+    private static SourceLocation? ReadLocation(MiValue info, string fallbackFile)
     {
         if (!int.TryParse(info.String("line"), NumberStyles.None, CultureInfo.InvariantCulture, out var line) || line < 1)
         {

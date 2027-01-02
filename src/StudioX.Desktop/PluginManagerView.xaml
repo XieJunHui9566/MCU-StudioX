@@ -5,209 +5,6 @@
   Background="Transparent">
   <StackPanel>
     <TextBlock
-      Text="工作台插件"
-      FontSize="21"
-      FontWeight="SemiBold" />
-    <TextBlock
-      Text="启用即运行插件；插件具有当前用户权限。"
-      TextWrapping="Wrap"
-      Foreground="{DynamicResource Muted}"
-      Margin="0,8,0,14" />
-    <WrapPanel>
-      <Button
-        x:Name="ImportButton"
-        Content="导入 .studioxplugin…"
-        Click="Import_Click"
-        Margin="0,0,8,8" />
-      <Button
-        x:Name="RefreshButton"
-        Content="刷新"
-        Click="Refresh_Click"
-        Margin="0,0,8,8" />
-      <Button
-        x:Name="CancelButton"
-        Content="取消操作"
-        Click="Cancel_Click"
-        IsEnabled="False"
-        Margin="0,0,8,8" />
-    </WrapPanel>
-    <WrapPanel
-      Margin="0,0,0,12">
-      <TextBlock
-        Text="搜索插件"
-        VerticalAlignment="Center"
-        Margin="0,0,8,0" />
-      <TextBox
-        x:Name="CatalogFilter"
-        Width="250"
-        MaxLength="120"
-        ToolTip="按名称、ID、说明或能力搜索插件"
-        TextChanged="CatalogFilter_TextChanged"
-        Margin="0,0,8,0" />
-      <ComboBox
-        x:Name="CapabilityFilter"
-        Width="150"
-        SelectedIndex="0"
-        ToolTip="按声明的能力筛选"
-        SelectionChanged="CapabilityFilter_SelectionChanged"
-        Margin="0,0,12,0">
-        <ComboBoxItem
-          Content="全部能力"
-          Tag="" />
-        <ComboBoxItem
-          Content="调试快照"
-          Tag="debugAdapters" />
-        <ComboBoxItem
-          Content="语言补全"
-          Tag="languages" />
-        <ComboBoxItem
-          Content="设置"
-          Tag="settings" />
-        <ComboBoxItem
-          Content="面板"
-          Tag="panels" />
-        <ComboBoxItem
-          Content="Agent 工具"
-          Tag="agentTools" />
-        <ComboBoxItem
-          Content="命令"
-          Tag="commands" />
-        <ComboBoxItem
-          Content="数据解码"
-          Tag="decode" />
-      </ComboBox>
-      <TextBlock
-        x:Name="CatalogSummary"
-        Foreground="{DynamicResource Muted}"
-        VerticalAlignment="Center" />
-    </WrapPanel>
-    <ItemsControl
-      x:Name="CatalogList">
-      <ItemsControl.ItemTemplate>
-        <DataTemplate>
-          <Border
-            Background="Transparent"
-            BorderBrush="{DynamicResource Border}"
-            BorderThickness="0,0,0,1"
-            Padding="0,12">
-            <Grid>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition
-                  Width="*" />
-                <ColumnDefinition
-                  Width="Auto" />
-              </Grid.ColumnDefinitions>
-              <StackPanel
-                Margin="0,0,12,0">
-                <TextBlock
-                  Text="{Binding DisplayName}"
-                  FontWeight="SemiBold"
-                  TextWrapping="Wrap" />
-                <TextBlock
-                  Text="{Binding IdentityText}"
-                  Foreground="{DynamicResource Muted}"
-                  FontSize="11"
-                  TextWrapping="Wrap"
-                  Margin="0,5,0,0" />
-                <TextBlock
-                  Text="{Binding CapabilityText}"
-                  Foreground="{DynamicResource Muted}"
-                  FontSize="11"
-                  TextWrapping="Wrap"
-                  Margin="0,3,0,0" />
-                <TextBlock
-                  Text="{Binding Description}"
-                  TextWrapping="Wrap"
-                  Margin="0,5,0,0" />
-                <TextBlock
-                  Text="{Binding OriginText}"
-                  Foreground="{DynamicResource Muted}"
-                  FontSize="11"
-                  Margin="0,3,0,0" />
-                <TextBlock
-                  Text="{Binding StateText}"
-                  Foreground="{DynamicResource Accent}"
-                  FontSize="12"
-                  TextWrapping="Wrap"
-                  Margin="0,5,0,0" />
-              </StackPanel>
-              <StackPanel
-                Grid.Column="1"
-                VerticalAlignment="Center">
-                <Button
-                  Content="{Binding ToggleText}"
-                  IsEnabled="{Binding CanToggle}"
-                  Tag="{Binding}"
-                  Click="Toggle_Click"
-                  Margin="0,0,0,6" />
-                <Button
-                  Content="卸载"
-                  IsEnabled="{Binding CanUninstall}"
-                  Tag="{Binding}"
-                  Click="Uninstall_Click" />
-                <Button
-                  Content="插件设置…"
-                  IsEnabled="{Binding CanSettings}"
-                  Tag="{Binding}"
-                  Click="Settings_Click"
-                  Margin="0,6,0,0">
-                  <Button.Style>
-                    <Style
-                      TargetType="Button"
-                      BasedOn="{StaticResource {x:Type Button}}">
-                      <Setter
-                        Property="Visibility"
-                        Value="Collapsed" />
-                      <Style.Triggers>
-                        <DataTrigger
-                          Binding="{Binding HasSettings}"
-                          Value="True">
-                          <Setter
-                            Property="Visibility"
-                            Value="Visible" />
-                        </DataTrigger>
-                      </Style.Triggers>
-                    </Style>
-                  </Button.Style>
-                </Button>
-                <Button
-                  Content="打开调试扩展"
-                  IsEnabled="{Binding CanDebug}"
-                  Tag="{Binding}"
-                  Click="Debug_Click"
-                  Margin="0,6,0,0"
-                  ToolTip="需要打开工程且插件运行成功；此入口不会连接设备。">
-                  <Button.Style>
-                    <Style
-                      TargetType="Button"
-                      BasedOn="{StaticResource {x:Type Button}}">
-                      <Setter
-                        Property="Visibility"
-                        Value="Collapsed" />
-                      <Style.Triggers>
-                        <DataTrigger
-                          Binding="{Binding HasDebug}"
-                          Value="True">
-                          <Setter
-                            Property="Visibility"
-                            Value="Visible" />
-                        </DataTrigger>
-                      </Style.Triggers>
-                    </Style>
-                  </Button.Style>
-                </Button>
-              </StackPanel>
-            </Grid>
-          </Border>
-        </DataTemplate>
-      </ItemsControl.ItemTemplate>
-    </ItemsControl>
-    <TextBlock
-      x:Name="EmptyHint"
-      Text="未安装工作台插件。"
-      Foreground="{DynamicResource Muted}"
-      Margin="0,8,0,0" />
-    <TextBlock
       x:Name="OperationStatus"
       Foreground="{DynamicResource Muted}"
       TextWrapping="Wrap"
@@ -221,16 +18,55 @@
       Margin="0,20,0,8" />
     <TextBox
       x:Name="CommandFilter"
-      ToolTip="筛选插件命令 · Ctrl+Shift+P"
+      AutomationProperties.Name="筛选插件命令"
+      ToolTip="输入插件名称或命令名称进行筛选"
       MaxLength="120"
       TextChanged="CommandFilter_TextChanged"
       Margin="0,0,0,8" />
-    <WrapPanel
-      x:Name="CommandsHost" />
+    <StackPanel
+      x:Name="CommandsHost">
+      <StackPanel.Resources>
+        <Style
+          TargetType="Button"
+          BasedOn="{StaticResource LabeledToolButton}">
+          <Setter
+            Property="HorizontalContentAlignment"
+            Value="Stretch" />
+          <Setter
+            Property="ContentTemplate">
+            <Setter.Value>
+              <DataTemplate>
+                <DockPanel>
+                  <TextBlock
+                    DockPanel.Dock="Right"
+                    Text="{Binding ToolTip, RelativeSource={RelativeSource AncestorType=Button}}"
+                    Margin="12,0,0,0"
+                    Foreground="{DynamicResource Muted}"
+                    TextWrapping="Wrap"
+                    FontSize="{DynamicResource WorkbenchDetailSize}"
+                    VerticalAlignment="Center" />
+                  <TextBlock
+                    Text="{Binding}"
+                    TextWrapping="Wrap"
+                    VerticalAlignment="Center" />
+                </DockPanel>
+              </DataTemplate>
+            </Setter.Value>
+          </Setter>
+        </Style>
+      </StackPanel.Resources>
+    </StackPanel>
+    <TextBlock
+      x:Name="EmptyCommandsHint"
+      Visibility="Collapsed"
+      Text="没有匹配的命令，可清空命令筛选。"
+      TextWrapping="Wrap"
+      Foreground="{DynamicResource Muted}" />
     <WrapPanel
       Margin="0,4,0,4">
       <TextBlock
         x:Name="CommandStatus"
+        TextWrapping="Wrap"
         Foreground="{DynamicResource Muted}"
         VerticalAlignment="Center"
         Margin="0,0,10,0" />
@@ -249,7 +85,9 @@
     <StackPanel
       x:Name="PanelsHost" />
     <Expander
+      x:Name="LogSection"
       Header="插件日志与诊断"
+      Foreground="{DynamicResource Text}"
       Margin="0,16,0,0">
       <TextBox
         x:Name="DiagnosticLog"

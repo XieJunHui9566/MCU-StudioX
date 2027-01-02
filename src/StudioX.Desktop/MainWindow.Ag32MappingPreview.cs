@@ -66,6 +66,18 @@ public partial class MainWindow
             {
                 throw new InvalidOperationException("片内互联必须和源码、引脚映射共用同一文档栏。");
             }
+            if (model.Interconnect is { Ips.Length: 0 })
+            {
+                if (!editor.Preview.IsVisible)
+                {
+                    editor.ShowPreview.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }
+                editor.SourceTab.IsSelected = true;
+                await editor.ReferencesReady;
+                await Dispatcher.InvokeAsync(() =>
+                {
+                }, DispatcherPriority.ApplicationIdle);
+            }
             if (model.Interconnect is null || model.Interconnect.Ips.Length == 0 &&
                 (editor.Wires.Children.Count == 0 || editor.References.Items.Count == 0))
 
@@ -79,6 +91,10 @@ public partial class MainWindow
                 await Dispatcher.InvokeAsync(() =>
                 {
                 }, DispatcherPriority.ApplicationIdle);
+                if (editor.IpTab.Content is Ag32SoftIpView draft)
+                {
+                    await draft.PreviewReady;
+                }
                 if (editor.IpTab.Content is not Ag32SoftIpView soft || soft.Rows.Children.Count != model.Interconnect.Ips.Length ||
                     soft.Verilog.Text.Length == 0 || soft.Manifest.Text.Length == 0 || soft.Header.Text.Length == 0)
 
@@ -303,10 +319,12 @@ public partial class MainWindow
             Render(this, Path.Combine(directory, "analog-configuration.png"));
             await ExerciseAg32TimingControlsAsync(directory, fixture, planner, Check, LayoutAsync);
             planner.PinTab.IsSelected = true;
+            await LayoutAsync();
             planner.PackageDiagram.Children.OfType<Button>().Single(button => Equals(button.Tag, 10))
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await LayoutAsync();
             Check(planner.ActivePinMenu is null && planner.AnalogInspector.IsVisible,
-                "预留的模拟引脚不能再被菜单分配为数字功能");
+                $"预留的模拟引脚不能再被菜单分配为数字功能（{planner.PinDetails.Text}，当前页 {planner.UartPort.SelectedItem}）");
             planner.AnalogEnabled.IsChecked = false;
             planner.SavePlanButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await pendingOperation;
@@ -320,8 +338,13 @@ public partial class MainWindow
                     .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 return planner.ActivePinMenu ?? throw new InvalidOperationException("点击引脚没有打开功能菜单。");
             }
-            static MenuItem FunctionItem(Ag32PinFunctionMenu menu, string name) => menu.Items.OfType<MenuItem>()
-                .Single(item => item.Tag is Ag32PinFunction function && function.Name == name);
+            static MenuItem FunctionItem(Ag32PinFunctionMenu menu, string name)
+            {
+                menu.SearchBox.Text = name;
+                menu.UpdateLayout();
+                var function = menu.Items.OfType<Ag32PinFunction>().Single(item => item.Name == name);
+                return (MenuItem)menu.ItemContainerGenerator.ContainerFromItem(function);
+            }
             async Task ChooseAsync(MenuItem item)
             {
                 await Dispatcher.InvokeAsync(() =>
@@ -349,8 +372,7 @@ public partial class MainWindow
             Check(planner.ActivePinMenu is null && !planner.HasChanges, "关闭菜单不创建脏草稿");
             pinMenu = OpenPinMenu(2);
             pinMenu.SearchBox.Text = "gpio4_4";
-            Check(pinMenu.Items.OfType<MenuItem>().Where(item => item.Tag is Ag32PinFunction && item.Visibility == Visibility.Visible)
-                .Select(item => ((Ag32PinFunction)item.Tag).Name).SequenceEqual(new[] { "GPIO4_4" }),
+            Check(pinMenu.Items.OfType<Ag32PinFunction>().Select(item => item.Name).SequenceEqual(new[] { "GPIO4_4" }),
                 "搜索不区分大小写，仅显示匹配功能");
             var gpioItem = FunctionItem(pinMenu, "GPIO4_4");
             Check(((StackPanel)gpioItem.Header).Children.OfType<TextBlock>().First().Text == "GPIO4_4" &&
@@ -448,25 +470,36 @@ public partial class MainWindow
                 "菜单选择其它功能仅替换当前物理引脚");
             planner.SetSnapshot(originalSnapshot);
             var reservedMenu = OpenPinMenu(originalSnapshot.Pins.First(pin => !pin.CanAssign).Number);
-            Check(!reservedMenu.Items.OfType<MenuItem>().Any(item => item.Tag is Ag32PinFunction) && !planner.HasChanges,
+            Check(!reservedMenu.Items.OfType<Ag32PinFunction>().Any() && !planner.HasChanges,
                 "保留引脚仅显示说明，不提供可分配功能");
             var staleMenu = OpenPinMenu(2);
+            var staleItem = FunctionItem(staleMenu, "GPIO4_4");
             planner.SetBusy(true);
-            FunctionItem(staleMenu, "GPIO4_4").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            staleItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Check(!staleMenu.IsOpen && planner.ActivePinMenu is null && !planner.HasChanges,
                 "进入忙碌状态关闭菜单并拒绝旧菜单选择");
             planner.SetBusy(false);
             staleMenu = OpenPinMenu(2);
+            staleItem = FunctionItem(staleMenu, "GPIO4_4");
             planner.SetSnapshot(originalSnapshot);
-            FunctionItem(staleMenu, "GPIO4_4").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            staleItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Check(!staleMenu.IsOpen && !planner.HasChanges && planner.GetAssignments().Single().PinNumber == 21,
                 "重载引脚数据使旧菜单失效");
+            // 模拟编辑器基于旧 VE 打开，后台读取期间用户开始输入。新读数不得恢复旧表单。
+            planner.SetSnapshot(originalSnapshot with
+            {
+                SourceSha256 = new string('0', 64)
+            });
+            var refreshing = RefreshAg32PinPlanAsync(fixture, CancellationToken.None);
+            planner.SysClock.Text = "120";
+            await refreshing;
+            Check(planner.HasChanges && planner.SysClock.Text == "120", "读取期间创建的新草稿不会被旧请求覆盖");
             planner.SetSnapshot(originalSnapshot with
             {
                 CanEdit = false
             });
             var readOnlyMenu = OpenPinMenu(2);
-            Check(!readOnlyMenu.Items.OfType<MenuItem>().Any(item => item.Tag is Ag32PinFunction) && !planner.HasChanges,
+            Check(!readOnlyMenu.Items.OfType<Ag32PinFunction>().Any() && !planner.HasChanges,
                 "只读 VE 的引脚菜单不提供分配功能");
             planner.SetSnapshot(originalSnapshot);
             await RefreshPacksAsync(CancellationToken.None);

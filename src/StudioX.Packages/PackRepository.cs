@@ -67,10 +67,12 @@ public sealed partial class PackRepository(string rootDirectory)
                 {
                     throw new StudioXException("PACK_VERSION_CONFLICT", "同 ID 和版本已有不同内容，不能覆盖。");
                 }
+                await PackGuideStore.EnsureAsync(finalDirectory, PackProgrammingGuide.Create(manifest), cancellationToken);
                 return installed;
             }
             await JsonStore.WriteAsync(Path.Combine(staging, "installation.json"), new Installation(1, contentHash), cancellationToken);
             await JsonStore.WriteAsync(Path.Combine(staging, HashIndex), hashes, cancellationToken);
+            await PackGuideStore.EnsureAsync(staging, PackProgrammingGuide.Create(manifest), cancellationToken);
             Directory.CreateDirectory(Path.GetDirectoryName(finalDirectory)!);
             cancellationToken.ThrowIfCancellationRequested();
             await DirectoryMoves.MoveAsync(staging, finalDirectory, cancellationToken);
@@ -95,24 +97,8 @@ public sealed partial class PackRepository(string rootDirectory)
         }
     }
 
-    public async Task<IReadOnlyList<InstalledPack>> ListAsync(CancellationToken cancellationToken = default)
-    {
-        PackFileTree.RejectLinkedAncestors(RootDirectory);
-        if (!Directory.Exists(RootDirectory))
-        {
-            return [];
-        }
-        var result = new List<InstalledPack>();
-        foreach (var id in Directory.EnumerateDirectories(RootDirectory).Where(p => !Path.GetFileName(p).StartsWith('.')))
-        {
-            _ = PathBoundary.Resolve(RootDirectory, Path.GetFileName(id));
-            foreach (var version in Directory.EnumerateDirectories(id))
-            {
-                result.Add(await OpenAsync(version, cancellationToken));
-            }
-        }
-        return result.OrderBy(p => p.Manifest.Id, StringComparer.Ordinal).ThenBy(p => p.Manifest.Version, StringComparer.Ordinal).ToArray();
-    }
+    public Task<IReadOnlyList<InstalledPack>> ListAsync(CancellationToken cancellationToken = default) =>
+        ReadCatalogAsync(null, cancellationToken, verifyContents: true);
 
     private static async Task<InstalledPack> OpenAsync(string directory, CancellationToken cancellationToken)
     {

@@ -14,7 +14,6 @@ public partial class PluginManagerView : UserControl
     private CancellationTokenSource? operation;
     private Task pendingOperation = Task.CompletedTask;
     private bool stopped;
-    private readonly HashSet<string> settingsPlugins = [], debugPlugins = [];
     public Func<string, Task>? ShowSettingsRequestedAsync
     {
         get; set;
@@ -33,14 +32,39 @@ public partial class PluginManagerView : UserControl
     }
     public bool IsOperating => operation is not null;
 
-    public PluginManagerView()
+    private PluginCatalogView catalog = null!;
+    private PluginDetailView details = null!;
+    private PluginCatalogRow[] rows = [];
+    private readonly Dictionary<string, PluginActiveContribution> runningPlugins = new(StringComparer.Ordinal);
+    internal Action<PluginCatalogRow>? ShowDetails
     {
-        InitializeComponent();
+        get; set;
+    }
+    internal Action<string>? OpenActivity
+    {
+        get; set;
+    }
+    internal Action<bool>? ShowTools
+    {
+        get; set;
     }
 
-    public void Attach(PluginManagerService manager)
+    public PluginManagerView() => InitializeComponent();
+
+    internal void Attach(PluginManagerService manager, PluginCatalogView sidebar, PluginDetailView detail)
     {
         service = manager;
+        catalog = sidebar;
+        details = detail;
+        catalog.ImportButton.Click += Import_Click;
+        catalog.RefreshButton.Click += Refresh_Click;
+        catalog.CancelButton.Click += Cancel_Click;
+        details.CancelOperation.Click += Cancel_Click;
+        details.StopCommand.Click += CancelCommand_Click;
+        catalog.Requested = details.Requested = Request;
+        catalog.OperationStatus.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding("Text") { Source = OperationStatus });
+        details.Operation.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding("Text") { Source = OperationStatus });
+        ShowCatalog();
     }
 
     public async Task RefreshAsync(CancellationToken token = default)
@@ -49,113 +73,158 @@ public partial class PluginManagerView : UserControl
         {
             return;
         }
-        entries = (await service.ListAsync(token)).ToArray();
+        SetCatalog(await service.ListAsync(token));
+    }
+
+    internal void SetCatalog(IReadOnlyList<PluginCatalogEntry> items)
+    {
+        entries = items.ToArray();
         ShowCatalog();
     }
 
     private void ShowCatalog()
     {
-        if (CatalogList is null || CatalogFilter is null || CapabilityFilter is null)
+        var busy = operation is not null || stopped;
+        rows = entries.Select(entry =>
         {
-            return;
+            runningPlugins.TryGetValue(entry.Id, out var active);
+            bool current = active is not null && entry.Enabled && entry.Manifest?.Version == active.Manifest.Version;
+            return new PluginCatalogRow(entry, busy, current && active!.Contribution.Settings.Length > 0,
+                current && active!.Contribution.DebugAdapters.Length > 0, current, current && active!.Contribution.Panels.Length > 0);
+        }).ToArray();
+        catalog.Present(rows, busy);
+        details.CancelOperation.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        if (details.PluginId is { } id)
+
+        {
+            PresentDetail(rows.FirstOrDefault(row => row.Entry.Id == id));
         }
-        var query = CatalogFilter.Text.Trim();
-        var capability = (CapabilityFilter.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
-        var rows = entries.Select(entry => new PluginCatalogRow(entry, operation is not null || stopped, settingsPlugins.Contains(entry.Id), debugPlugins.Contains(entry.Id)))
-            .Where(row => (capability.Length == 0 || row.Entry.Capabilities.Contains(capability)) &&
-                (row.DisplayName + " " + row.Entry.Id + " " + row.Description + " " + row.CapabilityText).Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
-        CatalogList.ItemsSource = rows;
-        CatalogSummary.Text = $"显示 {rows.Length} / {entries.Length} 个插件";
-        EmptyHint.Text = entries.Length == 0 ? "未安装工作台插件。" : "没有匹配的插件，可清空筛选条件。";
-        EmptyHint.Visibility = rows.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        ImportButton.IsEnabled = RefreshButton.IsEnabled = operation is null && !stopped;
-        CancelButton.IsEnabled = operation is not null;
+    }
+
+    private void PresentDetail(PluginCatalogRow? row)
+    {
+        details.Present(row, row is null ? null : runningPlugins.GetValueOrDefault(row.Entry.Id),
+            CommandsHost.Children.OfType<Button>());
     }
 
     public void SetContributions(IReadOnlyList<PluginActiveContribution> contributions, Func<string, bool> running)
     {
-        settingsPlugins.Clear();
-        debugPlugins.Clear();
+        runningPlugins.Clear();
         foreach (var plugin in contributions.Where(p => running(p.Id)))
         {
-            if (plugin.Contribution.Settings.Length > 0)
-            {
-                settingsPlugins.Add(plugin.Id);
-            }
-            if (plugin.Contribution.DebugAdapters.Length > 0)
-            {
-                debugPlugins.Add(plugin.Id);
-            }
+            runningPlugins[plugin.Id] = plugin;
         }
         ShowCatalog();
     }
 
-    private void CatalogFilter_TextChanged(object sender, TextChangedEventArgs e) => ShowCatalog();
-    private void CapabilityFilter_SelectionChanged(object sender, SelectionChangedEventArgs e) => ShowCatalog();
-    private async void Settings_Click(object sender, RoutedEventArgs e) => await ShowContributionAsync(sender, ShowSettingsRequestedAsync);
-    private async void Debug_Click(object sender, RoutedEventArgs e) => await ShowContributionAsync(sender, ShowDebugRequestedAsync);
-    private async Task ShowContributionAsync(object sender, Func<string, Task>? action)
+    private async void Request(PluginCatalogRow row, PluginAction action)
     {
-        if (operation is not null || stopped || action is null || (sender as Button)?.Tag is not PluginCatalogRow row)
+        // 打开的菜单可能跨越刷新、卸载或工程切换，迟到的操作不能作用到新会话。
+        if (!rows.Contains(row) || stopped)
         {
             return;
         }
+        var id = row.Entry.Id;
         try
         {
-            await action(row.Entry.Id);
+            switch (action)
+            {
+                case PluginAction.Details:
+                    PresentDetail(row);
+                    ShowDetails?.Invoke(row);
+                    break;
+                case PluginAction.Open when row.CanOpen:
+                    OpenActivity?.Invoke(id);
+                    break;
+                case PluginAction.Tools:
+                case PluginAction.Log:
+                    ShowTools?.Invoke(action == PluginAction.Log);
+                    break;
+                case PluginAction.CopyId:
+                    Clipboard.SetText(id);
+                    OperationStatus.Text = "已复制 " + id;
+                    break;
+                case PluginAction.Settings when row.CanSettings && ShowSettingsRequestedAsync is not null:
+                    await ShowSettingsRequestedAsync(id);
+                    break;
+                case PluginAction.Debug when row.CanDebug && ShowDebugRequestedAsync is not null:
+                    await ShowDebugRequestedAsync(id);
+                    break;
+                case PluginAction.Toggle when row.CanToggle:
+                    if (!row.Entry.Enabled && MessageBox.Show(Window.GetWindow(catalog) ?? Window.GetWindow(details),
+                        $"允许“{row.DisplayName}”以当前用户权限运行？\n\n{id}  ·  {row.VersionText}\n{row.CapabilityText}\n\n请仅启用你信任的插件。",
+                        "启用插件", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+                    {
+                        return;
+                    }
+                    if (!rows.Contains(row))
+                    {
+                        return;
+                    }
+                    await RunAsync(async token =>
+                    {
+                        await service!.SetEnabledAsync(id, !row.Entry.Enabled, token);
+                        if (WorkspaceChangedAsync is not null)
+                        {
+                            await WorkspaceChangedAsync(token);
+                        }
+                        OperationStatus.Text = row.DisplayName + (row.Entry.Enabled ? " 已停用。" : " 已启用。");
+                    });
+                    break;
+                case PluginAction.Uninstall when row.CanUninstall:
+                    if (MessageBox.Show(Window.GetWindow(catalog) ?? Window.GetWindow(details),
+                        $"卸载“{row.DisplayName}”？\n\n{id}  ·  {row.VersionText}", "卸载插件",
+                        MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes || !rows.Contains(row))
+                    {
+                        return;
+                    }
+                    await RunAsync(async token =>
+                    {
+                        await service!.UninstallAsync(id, token);
+                        if (WorkspaceChangedAsync is not null)
+                        {
+                            await WorkspaceChangedAsync(token);
+                        }
+                        OperationStatus.Text = row.DisplayName + " 已卸载。";
+                    });
+                    break;
+            }
         }
         catch (Exception error)
         {
             Log(error.ToString());
-            OperationStatus.Text = "插件入口打开失败：" + error.Message;
+            OperationStatus.Text = "插件操作失败：" + error.Message;
         }
     }
 
     private async void Import_Click(object sender, RoutedEventArgs e)
     {
         var picker = new OpenFileDialog { Title = "安装工作台插件", Filter = "StudioX 插件|*.studioxplugin", CheckFileExists = true };
-        if (picker.ShowDialog(Window.GetWindow(this)) == true)
+        if (picker.ShowDialog(Window.GetWindow(catalog)) != true)
         {
-            await RunAsync(async token =>
-            {
-                await service!.ImportAsync(picker.FileName, token);
-                OperationStatus.Text = "插件已安装，点击启用后才会运行。";
-            });
+            return;
+        }
+        PluginCatalogEntry? installed = null;
+        await RunAsync(async token =>
+        {
+            installed = await service!.ImportAsync(picker.FileName, token);
+            OperationStatus.Text = installed.DisplayName + " 已安装，启用后才会运行。";
+        });
+        if (installed is not null && rows.FirstOrDefault(row => row.Entry.Id == installed.Id) is { } row)
+        {
+            catalog.CatalogFilter.Clear();
+            catalog.CatalogList.SelectedItem = row;
+            catalog.CatalogList.ScrollIntoView(row);
         }
     }
 
-    private async void Refresh_Click(object sender, RoutedEventArgs e) => await RunAsync(RefreshAsync);
-
-    private async void Toggle_Click(object sender, RoutedEventArgs e)
+    private async void Refresh_Click(object sender, RoutedEventArgs e)
     {
-        if ((sender as Button)?.Tag is PluginCatalogRow row)
+        await RunAsync(token =>
         {
-            await RunAsync(async token =>
-            {
-                await service!.SetEnabledAsync(row.Entry.Id, !row.Entry.Enabled, token);
-                if (WorkspaceChangedAsync is not null)
-                {
-                    await WorkspaceChangedAsync(token);
-                }
-                OperationStatus.Text = row.Entry.Enabled ? "插件已停用。" : "已允许运行插件；正在当前工程内加载贡献。";
-            });
-        }
-    }
-
-    private async void Uninstall_Click(object sender, RoutedEventArgs e)
-    {
-        if ((sender as Button)?.Tag is PluginCatalogRow row)
-        {
-            await RunAsync(async token =>
-            {
-                await service!.UninstallAsync(row.Entry.Id, token);
-                if (WorkspaceChangedAsync is not null)
-                {
-                    await WorkspaceChangedAsync(token);
-                }
-                OperationStatus.Text = "插件已卸载。";
-            });
-        }
+            OperationStatus.Text = "已刷新本机插件。";
+            return Task.CompletedTask;
+        });
     }
 
     private void Cancel_Click(object sender, RoutedEventArgs e) => operation?.Cancel();
@@ -170,11 +239,15 @@ public partial class PluginManagerView : UserControl
         {
             return;
         }
+        var query = CommandFilter.Text.Trim();
+        var any = false;
         foreach (var button in CommandsHost.Children.OfType<Button>())
         {
-            button.Visibility = (Convert.ToString(button.Content) ?? "").Contains(CommandFilter.Text.Trim(), StringComparison.OrdinalIgnoreCase)
-                ? Visibility.Visible : Visibility.Collapsed;
+            var matches = (Convert.ToString(button.Content) ?? "").Contains(query, StringComparison.OrdinalIgnoreCase);
+            button.Visibility = matches ? Visibility.Visible : Visibility.Collapsed;
+            any |= matches;
         }
+        EmptyCommandsHint.Visibility = query.Length > 0 && !any ? Visibility.Visible : Visibility.Collapsed;
     }
 
     public void FocusCommandFilter()
@@ -188,6 +261,7 @@ public partial class PluginManagerView : UserControl
     {
         CommandStatus.Text = running ? "插件命令正在执行…" : "";
         CancelCommandButton.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
+        details.StopCommand.Visibility = CancelCommandButton.Visibility;
     }
 
     private async Task RunAsync(Func<CancellationToken, Task> action)
@@ -251,7 +325,7 @@ public partial class PluginManagerView : UserControl
         card.SetResourceReference(Border.BorderBrushProperty, "Accent");
         card.SetResourceReference(Border.BackgroundProperty, "ChromeSurface");
         var choice = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal };
+        var buttons = new WrapPanel();
         var reject = new Button { Content = "拒绝本次", Padding = new Thickness(12, 5, 12, 5) };
         var approve = new Button
         {

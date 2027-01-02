@@ -22,11 +22,25 @@ void Check(bool condition, string description)
     checks++;
 }
 
+if (args is ["--inline-completion"])
+{
+    await InlineCompletionChecks.RunAsync(Check);
+    Console.WriteLine($"PASS {checks} offline inline completion checks.");
+    return;
+}
+
 var root = Path.Combine(Path.GetTempPath(), "studiox-ai-validation-" + Guid.NewGuid().ToString("N"));
 var captured = new List<JsonDocument>();
 Directory.CreateDirectory(root);
 try
 {
+    if (args is ["--pack-guides"])
+    {
+        await PackGuideChecks.RunAsync(root, Check);
+        Console.WriteLine($"PASS {checks} offline pack guide checks.");
+        return;
+    }
+
     var deepSeek = new AiSettings(ReasoningEffort: "max");
     using var http = new HttpClient(new StubHandler(async request =>
     {
@@ -274,6 +288,8 @@ try
         "64 conversation cap rejects new history without pruning existing records");
 
     await ProtocolTransportChecks.RunAsync(Check);
+    await InlineCompletionChecks.RunAsync(Check);
+    await PackGuideChecks.RunAsync(root, Check);
     await CacheOptimizationChecks.RunAsync(projectA, root, Check);
     await AssistantRedesignChecks.RunAsync(projectA, root, Check);
     await AgentBatchChecks.RunAsync(projectA, root, Check);

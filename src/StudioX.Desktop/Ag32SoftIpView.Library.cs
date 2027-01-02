@@ -35,8 +35,8 @@ public partial class Ag32SoftIpView
         using var source = new CancellationTokenSource();
         packageCheck = source;
         saving = true;
-        var paletteEnabled = Palette.IsEnabled;
-        Tools.IsEnabled = Palette.IsEnabled = Examples.IsEnabled = Editor.IsEnabled = false;
+        // 工具栏、示例、包管理和编辑器统一冻结，取消检查按钮仍可用。
+        DesignScroll.IsEnabled = false;
         Actions.Visibility = Visibility.Collapsed;
         CancelCheck.Visibility = Visibility.Visible;
         try
@@ -69,8 +69,7 @@ public partial class Ag32SoftIpView
             saving = false;
             CancelCheck.Visibility = Visibility.Collapsed;
             Actions.Visibility = Visibility.Visible;
-            Tools.IsEnabled = Examples.IsEnabled = Editor.IsEnabled = true;
-            Palette.IsEnabled = paletteEnabled;
+            DesignScroll.IsEnabled = true;
         }
         return false;
     }
@@ -191,6 +190,10 @@ public partial class Ag32SoftIpView
 
     private async void Test_Click(object sender, RoutedEventArgs e)
     {
+        if (!RunSelfTest.IsEnabled)
+        {
+            return;
+        }
         if (SelfTest == null || saving)
         {
             Report("请在工程工作台中运行自检。");

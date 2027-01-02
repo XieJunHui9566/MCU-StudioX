@@ -50,27 +50,21 @@ public sealed class ToolInventoryService(ToolsetCatalog catalog)
             var project = await ProjectService.ReadAsync(projectDirectory, token);
             var needs = await ProjectDevelopmentComponents.ReadAsync(projectDirectory, project, token);
             var pins = await ProjectDevelopmentComponents.ReadPinsAsync(projectDirectory, needs, token);
-            var verified = new List<ResolvedToolset>();
             var text = new StringBuilder("只检查当前工程声明的开发环境组件，不修改工程或内容锁。\n\n");
-            foreach (var need in needs)
+            using var scope = await catalog.OpenComponentsAsync(needs, pins, token, progress, forceVerification: true);
+            var verified = scope.Tools;
+            for (var index = 0; index < needs.Count; index++)
             {
-                token.ThrowIfCancellationRequested();
-                progress?.Report($"校验工程开发环境组件：{need.Id} / {need.Version}…");
-                var resolved = await catalog.ResolveAsync(need.Id, need.Version, need.CompilerId, token, true, progress);
-                ProjectDevelopmentComponents.CheckFingerprint(pins, need.Id, resolved.Fingerprint);
-                verified.Add(resolved);
-                using var lease = ToolUsageLease.Acquire(resolved.RootDirectory);
+                var need = needs[index];
+                var resolved = verified[index];
                 if (need.Id == project.ToolsetId && project.Espressif is { } sdk)
                 {
                     resolved = resolved.ForEspressifTarget(sdk.Target);
                 }
-                foreach (var role in new[] { "gcc", "gxx", "gdb", "cmake", "ninja", "openocd", "sdcc" })
+                var roles = new[] { "gcc", "gxx", "gdb", "cmake", "ninja", "openocd", "sdcc" }
+                    .Where(resolved.Manifest.Executables.ContainsKey);
+                foreach (var (role, result) in await ToolVersionProbe.RunBatchAsync(resolved, roles, TimeSpan.FromSeconds(20), token))
                 {
-                    if (!resolved.Manifest.Executables.ContainsKey(role))
-                    {
-                        continue;
-                    }
-                    var result = await ToolVersionProbe.RunAsync(resolved, role, TimeSpan.FromSeconds(20), token);
                     if (!result.Success)
                     {
                         throw new StudioXException("TOOL_EXECUTE", $"{need.Id} / {need.Version} · {role} 无法启动：\n{result.StandardOutput}\n{result.StandardError}");

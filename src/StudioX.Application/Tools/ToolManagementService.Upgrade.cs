@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using StudioX.Engine;
 using StudioX.Foundation;
+using StudioX.Packages;
 
 public sealed partial class ToolManagementService
 {
@@ -19,6 +20,10 @@ public sealed partial class ToolManagementService
             var offset = bytes is [0xef, 0xbb, 0xbf, ..] ? 3 : 0;
             var manifest = JsonSerializer.Deserialize<ToolsetManifest>(bytes.AsSpan(offset), JsonStore.Options)
                 ?? throw new StudioXException("TOOLS_ARCHIVE", "工具清单为空。");
+            if (EspressifPackProfile.IsRetiredToolset(manifest.Id))
+            {
+                throw new StudioXException("TOOLS_RETIRED", "此版本已不再支持 ESP8266 原生 SDK 开发环境组件。");
+            }
             var identity = manifest.Identity;
             if (manifest.Sha256 is null || manifest.Executables is null)
             {

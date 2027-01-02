@@ -12,7 +12,7 @@ public partial class Ag32InterconnectView
     internal event Action? ExplainRequested;
     private void ExplainAi_Click(object sender, RoutedEventArgs e) => ExplainRequested?.Invoke();
     internal bool HasChanges => !Links.SequenceEqual(plan.Links) || ipEditor?.HasChanges == true;
-    internal bool HasDraft => HasChanges || ipEditor?.DetailContent.Content is Ag32IpWizardView;
+    internal bool HasDraft => HasChanges || !string.IsNullOrWhiteSpace(PortName.Text) || ipEditor?.DetailContent.Content is Ag32IpWizardView;
     internal bool Busy => saving || ipEditor?.Busy == true;
 
     internal void ShowApplyError(string message)
@@ -41,7 +41,8 @@ public partial class Ag32InterconnectView
                 {
                     SelfTest = SelfTest,
                     CheckPackage = CheckPackage,
-                    IpLibrary = IpLibrary
+                    IpLibrary = IpLibrary,
+                    CheckPendingPort = UnfinishedPort
                 };
                 ipEditor.StateChanged += UpdateDraftState;
                 ipEditor.ExplainAi.Click += ExplainAi_Click;
@@ -54,7 +55,7 @@ public partial class Ag32InterconnectView
         }
         else
         {
-            ApplyButton.IsEnabled = editable && HasChanges;
+            ApplyButton.IsEnabled = validDraft && HasChanges;
             QueueWires();
         }
         UpdateDraftState();
@@ -124,6 +125,8 @@ public partial class Ag32InterconnectView
 
     internal void Detach()
     {
+        CancelSearch();
+        ipEditor?.CancelPreview();
         if (discardDecision != null)
         {
             CompleteDecision(false);

@@ -154,12 +154,17 @@ public sealed class BuildAssemblyService(ToolsetCatalog catalog)
         {
             throw Invalid("汇编产物超过查看上限。");
         }
-        var result = new List<BuildAssemblyFile>();
-        foreach (var (relative, source) in candidates.OrderBy(pair => Path.GetExtension(pair.Key) == ".rst" ? 0 : Path.GetExtension(pair.Key) == ".asm" ? 1 : 2).ThenBy(pair => pair.Key, StringComparer.Ordinal))
+        var ordered = candidates.OrderBy(pair => Path.GetExtension(pair.Key) == ".rst" ? 0 : Path.GetExtension(pair.Key) == ".asm" ? 1 : 2)
+            .ThenBy(pair => pair.Key, StringComparer.Ordinal).ToArray();
+        var result = new BuildAssemblyFile[ordered.Length];
+        // 只需摘要，不把多份几 MiB 的清单同时装入内存；界面仍按原有顺序列出。
+        await BuildParallelism.HashFilesAsync(Enumerable.Range(0, ordered.Length), ordered.Length, token, (i, stop) =>
         {
-            result.Add(new(relative, Hash(await ReadBoundedAsync(PathBoundary.Resolve(root, relative), token)), source));
-        }
-        return result.ToArray();
+            var (relative, source) = ordered[i];
+            using var stream = OpenBounded(PathBoundary.Resolve(root, relative));
+            result[i] = new(relative, Convert.ToHexString(ToolsetCatalog.HashToolFile(stream, stop)), source);
+        });
+        return result;
     }
 
     private static string LinkedListing(string raw)
@@ -177,13 +182,26 @@ public sealed class BuildAssemblyService(ToolsetCatalog catalog)
         }
         return result.Length > 0 ? result.ToString() : raw;
     }
-    private static async Task<byte[]> ReadBoundedAsync(string path, CancellationToken token)
+    private static FileStream OpenBounded(string path)
     {
-        await using var stream = File.OpenRead(path);
-        if (stream.Length > 16 * 1024 * 1024)
+        var stream = File.OpenRead(path);
+        try
         {
+            if (stream.Length <= 16 * 1024 * 1024)
+            {
+                return stream;
+            }
             throw Invalid("汇编或构建记录过大，超过 16 MiB 查看上限。");
         }
+        catch
+        {
+            stream.Dispose();
+            throw;
+        }
+    }
+    private static async Task<byte[]> ReadBoundedAsync(string path, CancellationToken token)
+    {
+        await using var stream = OpenBounded(path);
         var bytes = new byte[checked((int)stream.Length)];
         await stream.ReadExactlyAsync(bytes, token);
         return bytes;

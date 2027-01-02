@@ -93,6 +93,26 @@ public static class ToolProcessEnvironment
         return result;
     }
 
+    internal static void ApplyOfflineDefaults(Dictionary<string, string> environment, ToolWorkspace workspace)
+    {
+        // 构建脚本可能间接调用包管理器。禁止这些工具自动获取依赖，私有化配置查找。
+        // 这是工具级默认行为，不能替代 AppContainer 的内核访问检查。
+        var home = workspace.DirectoryPath;
+        environment["GIT_ALLOW_PROTOCOL"] = "file";
+        environment["GIT_TERMINAL_PROMPT"] = "0";
+        environment["GIT_CONFIG_NOSYSTEM"] = "1";
+        environment["GIT_ATTR_NOSYSTEM"] = "1";
+        environment["GIT_CONFIG_GLOBAL"] = Path.Combine(home, ".gitconfig");
+        environment["PIP_NO_INDEX"] = "1";
+        environment["PIP_CONFIG_FILE"] = "NUL";
+        environment["CARGO_NET_OFFLINE"] = "true";
+        environment["CARGO_HOME"] = Path.Combine(home, ".cargo");
+        environment["npm_config_offline"] = "true";
+        environment["npm_config_userconfig"] = Path.Combine(home, ".npmrc");
+        environment["CURL_HOME"] = home;
+        environment["NETRC"] = Path.Combine(home, "_netrc");
+    }
+
     internal static void Apply(ProcessStartInfo start, ToolWorkspace workspace,
         IReadOnlyDictionary<string, string>? options, IReadOnlyList<string>? remove)
     {

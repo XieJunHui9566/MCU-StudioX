@@ -1,0 +1,19 @@
+diff --git a/src/build.cc b/src/build.cc
+index 2fb2aa4..febbdf8 100644
+--- a/src/build.cc
++++ b/src/build.cc
+@@ -41,2 +41,3 @@
+ #include "util.h"
++#include "studiox_depfile.h"
+ 
+@@ -1102,6 +1103,8 @@ bool Builder::ExtractDeps(CommandRunner::Result* result,
+       uint64_t slash_bits;
+-      if (!CanonicalizePath(const_cast<char*>(i->str_), &i->len_, &slash_bits,
++      std::string fixed = StudioXDependency(*i);
++      StringPiece path = fixed.empty() ? *i : StringPiece(fixed);
++      if (!CanonicalizePath(const_cast<char*>(path.str_), &path.len_, &slash_bits,
+                             err))
+         return false;
+-      deps_nodes->push_back(state_->GetNode(*i, slash_bits));
++      deps_nodes->push_back(state_->GetNode(path, slash_bits));
+     }

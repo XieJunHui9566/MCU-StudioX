@@ -8,9 +8,15 @@ using System.Windows.Media;
 internal sealed class PluginPlotView : FrameworkElement
 {
     private readonly Point[] points;
+    private static readonly DependencyProperty TraceProperty = DependencyProperty.Register("Trace", typeof(Brush),
+        typeof(PluginPlotView), new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+    private static readonly DependencyProperty GridLineProperty = DependencyProperty.Register("GridLine", typeof(Brush),
+        typeof(PluginPlotView), new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
 
     public PluginPlotView(JsonElement? data)
     {
+        SetResourceReference(TraceProperty, "Accent");
+        SetResourceReference(GridLineProperty, "Border");
         var values = new List<Point>();
         if (data is { ValueKind: JsonValueKind.Array } array)
         {
@@ -49,8 +55,26 @@ internal sealed class PluginPlotView : FrameworkElement
     {
         base.OnRender(drawing);
         var bounds = new Rect(0, 0, ActualWidth, ActualHeight);
-        var border = new Pen(TryFindResource("Border") as Brush ?? Brushes.Gray, 1);
+        var border = new Pen((Brush)GetValue(GridLineProperty), 1);
+        var trace = (Brush)GetValue(TraceProperty);
         drawing.DrawRectangle(Brushes.Transparent, border, bounds);
+        drawing.PushOpacity(.42);
+        for (var i = 1; i < 8; i++)
+        {
+            var x = ActualWidth * i / 8;
+            drawing.DrawLine(border, new(x, 0), new(x, ActualHeight));
+            if (i % 2 != 0)
+            {
+                continue;
+            }
+            var y = ActualHeight * i / 8;
+            drawing.DrawLine(border, new(0, y), new(ActualWidth, y));
+        }
+        drawing.Pop();
+        if (points.Length == 1)
+        {
+            drawing.DrawEllipse(trace, null, new(ActualWidth / 2, ActualHeight / 2), 3, 3);
+        }
         if (points.Length < 2 || ActualWidth < 4 || ActualHeight < 4)
         {
             return;
@@ -81,7 +105,7 @@ internal sealed class PluginPlotView : FrameworkElement
         }
         geometry.Freeze();
         drawing.PushClip(new RectangleGeometry(bounds));
-        drawing.DrawGeometry(null, new Pen(TryFindResource("Accent") as Brush ?? Brushes.CornflowerBlue, 2), geometry);
+        drawing.DrawGeometry(null, new Pen(trace, 2), geometry);
         drawing.Pop();
     }
 }

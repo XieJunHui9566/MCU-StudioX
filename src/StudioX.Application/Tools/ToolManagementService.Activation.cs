@@ -57,15 +57,11 @@ public sealed partial class ToolManagementService
         var roles = new[] { "gcc", "gdb", "openocd" }.Concat(target is null
             ? resolved.Manifest.Executables.Keys.Where(role => role.StartsWith("gdb-", StringComparison.Ordinal)) : []).Distinct(StringComparer.Ordinal).ToArray();
         var count = 0;
-        foreach (var role in roles)
+        foreach (var (role, result) in await ToolVersionProbe.RunBatchAsync(resolved,
+            roles.Where(resolved.Manifest.Executables.ContainsKey), TimeSpan.FromSeconds(20), token,
+            name => progress?.Report("检查 " + name + " --version…")))
         {
-            if (!resolved.Manifest.Executables.ContainsKey(role))
-            {
-                continue;
-            }
             token.ThrowIfCancellationRequested();
-            progress?.Report("检查 " + role + " --version…");
-            var result = await ToolVersionProbe.RunAsync(resolved, role, TimeSpan.FromSeconds(20), token);
             lines.Add($"\n[{role}] exit={result.ExitCode}, timeout={result.TimedOut}, truncated={result.OutputTruncated}\n" + result.StandardOutput + result.StandardError);
             if (!result.Success)
             {

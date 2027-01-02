@@ -15,8 +15,9 @@ public partial class MainWindow
     private BracketPairColorizer? bracketColors;
     public Task OpenFromCommandLineAsync(string directory, params string[] relativePaths) => RunAsync(async token =>
     {
-        await OpenProjectAsync(Path.GetFullPath(directory), token);
-        if (!string.Equals(projectDirectory, Path.GetFullPath(directory), StringComparison.OrdinalIgnoreCase))
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+        await OpenSelectedProjectAsync(root, token);
+        if (!string.Equals(projectDirectory, root, StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
@@ -50,12 +51,14 @@ public partial class MainWindow
         InitializeFolding();
         InitializeCodeNavigation();
         InitializeDocumentTabs();
+        InitializeMarkdown();
         InitializeOutline();
         InitializeExplorer();
         InitializeDebugger();
         InitializeWorkspaceEditing();
         InitializePeripheralDevelopment();
         InitializeSourceRegistration();
+        InitializeGraphicalCommands();
         InitializeLiveDiagnostics();
         InitializeEditorRecovery();
         ApplyEditorSettings(editorSettings);
@@ -140,14 +143,17 @@ public partial class MainWindow
         }
     }
     private void ShowSource(SourceDocument document)
+        => ShowPreparedSource(new EditorDocumentSession(document));
+
+    private void ShowPreparedSource(EditorDocumentSession session)
     {
         // 明确加载一个新快照；正常切换标签走 ActivateEditor，不替换内存文本或撤销栈。
-        var existing = FindEditor(document.RelativePath);
+        var existing = FindEditor(session.Source.RelativePath);
         if (existing is not null)
         {
             RemoveEditor(existing);
         }
-        var session = AddEditor(document);
+        AddEditor(session);
         ShowDocument(session.Tab);
     }
     private async Task OpenSourceAsync(string relativePath, CancellationToken token)
@@ -155,12 +161,33 @@ public partial class MainWindow
         if (FindEditor(relativePath) is { } existing)
         {
             ShowDocument(existing.Tab);
-            SourceEditor.Focus();
+            FocusDocument();
             return;
         }
-        var document = await services.Files.ReadAsync(RequireProject(), relativePath, token);
-        ShowSource(document);
-        SourceEditor.Focus();
+        var directory = RequireProject();
+        var workspace = projectChangeSession;
+        var owner = Dispatcher.Thread;
+        var document = await Task.Run(async () =>
+        {
+            var source = await services.Files.ReadAsync(directory, relativePath, token);
+            return new EditorDocumentSession.Prepared(source, owner, token: token);
+        }, token);
+        token.ThrowIfCancellationRequested();
+        if (projectDirectory != directory || !ReferenceEquals(workspace, projectChangeSession) || closing)
+
+        {
+            throw new OperationCanceledException("工程已切换，已取消打开旧文件。");
+        }
+        // 并发导航或插件可能在磁盘读取期间已打开此文件，不能替换其新草稿。
+        if (FindEditor(relativePath) is { } opened)
+        {
+            ShowDocument(opened.Tab);
+        }
+        else
+        {
+            ShowPreparedSource(new EditorDocumentSession(document));
+        }
+        FocusDocument();
     }
     private void SourceEditor_TextChanged(object? sender, EventArgs e)
     {

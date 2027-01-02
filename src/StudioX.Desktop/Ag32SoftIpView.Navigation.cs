@@ -27,7 +27,7 @@ public partial class Ag32SoftIpView
 
     private void ToggleTools_Click(object sender, RoutedEventArgs e)
     {
-        var panel = sender == ShowPalette ? Palette : Examples;
+        var panel = sender == ShowPalette ? Palette : sender == ShowExamples ? Examples : PackageActions;
         var expand = panel.Visibility != Visibility.Visible;
         HideTools();
         if (expand)
@@ -36,7 +36,7 @@ public partial class Ag32SoftIpView
         }
     }
 
-    private void HideTools() => Examples.Visibility = Palette.Visibility = Visibility.Collapsed;
+    private void HideTools() => Examples.Visibility = Palette.Visibility = PackageActions.Visibility = Visibility.Collapsed;
 
     private void ShowDetail(string title, FrameworkElement page, Action? onCancel = null)
     {
@@ -87,7 +87,7 @@ public partial class Ag32SoftIpView
             cancel?.Invoke();
             return true;
         }
-        if (!Palette.IsVisible && !Examples.IsVisible)
+        if (!Palette.IsVisible && !Examples.IsVisible && !PackageActions.IsVisible)
         {
             return false;
         }

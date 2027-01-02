@@ -94,9 +94,9 @@ public sealed class HdlSimulationEngine(ToolsetCatalog catalog)
         try
         {
             await HdlSchematicInputs.SnapshotAsync(root, Path.Combine(run, "source"), settings.Inputs, token, drafts);
-            var library = IcarusToolPath.ForLibraryDirectory(tools.ResourceDirectory("ivl"));
-            var arguments = await CaptureArgumentsAsync(settings, library, run, token);
-            await ExecuteAsync(tools, "iverilog", arguments, run, settings.TimeoutSeconds, "读取 testbench 信号", token);
+            using var session = new IcarusSession(tools, run);
+            var arguments = await CaptureArgumentsAsync(settings, session.Library, run, token);
+            await ExecuteAsync(session, tools, "iverilog", arguments, run, settings.TimeoutSeconds, "读取 testbench 信号", token);
             return HdlSimulationSignals.Read(Path.Combine(run, "simulation.vvp"), settings.TestbenchTop, token);
         }
         finally
@@ -123,12 +123,14 @@ public sealed class HdlSimulationEngine(ToolsetCatalog catalog)
         var settingsPath = PathBoundary.Resolve(root, HdlSimulationSettings.RelativePath);
         hashes[HdlSimulationSettings.RelativePath] = File.Exists(settingsPath) ? await Ag32NativeBuildService.HashAsync(settingsPath, token) : "";
         var logPath = Path.Combine(run, "simulation.log");
-        var library = IcarusToolPath.ForLibraryDirectory(tools.ResourceDirectory("ivl"));
-        var arguments = await CaptureArgumentsAsync(settings, library, run, token);
-        await ExecuteAsync(tools, "iverilog", arguments, run, settings.TimeoutSeconds, "编译 testbench", token,
-            logPath, progress, output, settings.TestbenchTop);
-        await ExecuteAsync(tools, "vvp", ["-n", "-M", library, "simulation.vvp"], run, settings.TimeoutSeconds,
-            "RTL 事件仿真", token, logPath, progress, output);
+        using (var session = new IcarusSession(tools, run))
+        {
+            var arguments = await CaptureArgumentsAsync(settings, session.Library, run, token);
+            await ExecuteAsync(session, tools, "iverilog", arguments, run, settings.TimeoutSeconds, "编译 testbench", token,
+                logPath, progress, output, settings.TestbenchTop);
+            await ExecuteAsync(session, tools, "vvp", ["-n", "-M", session.Library, "simulation.vvp"], run, settings.TimeoutSeconds,
+                "RTL 事件仿真", token, logPath, progress, output);
+        }
         var vcd = Path.Combine(run, "wave.vcd");
         if (settings.CaptureStartNanoseconds > 0 && (!File.Exists(vcd) || new FileInfo(vcd).Length == 0))
 
@@ -277,19 +279,20 @@ public sealed class HdlSimulationEngine(ToolsetCatalog catalog)
         return arguments;
     }
 
-    private static async Task ExecuteAsync(ResolvedToolset tools, string executable, IReadOnlyList<string> args,
+    private static async Task ExecuteAsync(IcarusSession session, ResolvedToolset tools, string executable, IReadOnlyList<string> args,
         string run, int timeout, string phase, CancellationToken token, string? logPath = null,
         IProgress<string>? progress = null, IProgress<string>? output = null, string? captureTop = null)
     {
         progress?.Report(phase);
         using var writer = logPath is null ? null : new StreamWriter(logPath, true);
         writer?.WriteLine("[" + phase + "]");
-        var result = await new ProcessRunner().RunAsync(new(tools.Tool(executable), args, run, TimeSpan.FromSeconds(timeout),
+        var result = await session.RunAsync(executable, new(tools.Tool(executable), args, run, TimeSpan.FromSeconds(timeout),
             ToolsetEnvironment.Create(tools), RemoveEnvironment: ["IVERILOG_ICONFIG", "IVERILOG_VPI_MODULE_PATH", "VVP_DUMPER"],
             Output: writer is null ? output : new LogProgress(writer, output), StreamCompleteOutput: true)
         {
             WriteDirectories = [run]
-        }, token);
+        },
+            executable == "iverilog" ? "simulation.vvp" : "wave.vcd", token);
         writer?.WriteLine($"exit={result.ExitCode}; timeout={result.TimedOut}");
         if (result.Success)
         {

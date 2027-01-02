@@ -199,12 +199,35 @@ public partial class MainWindow
         var commands = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         pendingOperation = commands.Task;
         await File.WriteAllTextAsync(Path.Combine(project, "src/moved/改名目录/helper.c"), "int helper(void) { return 7; }\n");
-        await Task.Delay(350);
+        // 模拟外部生成分多轮重写同一批文件，期间 IDE 正在执行长命令。
+        using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8)))
+        {
+            while (queuedProjectChanges?.Changes.Any(change => change.Path == helper.Source.RelativePath) != true)
+
+            {
+                await Task.Delay(25, timeout.Token);
+            }
+            var first = queuedProjectChanges!;
+            var pending = projectSyncTask;
+            await File.WriteAllTextAsync(Path.Combine(project, helper.Source.RelativePath), "int helper(void) { return 8; }\n");
+            await File.WriteAllTextAsync(Path.Combine(project, "src/nested_generated.h"), "#pragma once\n");
+            while (queuedProjectChanges?.Changes.Any(change => change.Path == "src/nested_generated.h") != true)
+
+            {
+                await Task.Delay(25, timeout.Token);
+            }
+            Check(ReferenceEquals(pending, projectSyncTask) && queuedProjectChanges!.Revision > first.Revision &&
+                queuedProjectChanges.Changes.Count(change => change.Path == helper.Source.RelativePath) == 1,
+                "regeneration during a project command coalesces repeated file changes into the pending refresh");
+        }
         Check(helper.Source.DiskHash != (await services.Files.ReadAsync(project, helper.Source.RelativePath)).DiskHash && helper.DiskConflict is null,
             "observed updates wait for an active project command");
         commands.SetResult();
         await Wait(() => helper.DiskConflict is not null);
-        Check(helper.Buffer.Text == helperText, "queued command update retains unsaved contents after completion");
+        Check(helper.Buffer.Text == helperText && queuedProjectChanges is null &&
+            await FindProjectNodeAsync("src/nested_generated.h") is not null &&
+            (await File.ReadAllTextAsync(Path.Combine(project, helper.Source.RelativePath))).Contains("return 8", StringComparison.Ordinal),
+            "queued generation refreshes the tree and retains both the last on-disk update and the editor draft");
         await using (var query = new WorkspaceFileQuerySession(services.WorkspaceDiscovery, project))
         {
             Check((await query.SearchAsync("新增")).Count == 1, "current file discovery sees the live tree state");
@@ -234,6 +257,20 @@ public partial class MainWindow
         await Wait(() => BuildLog.Text.Contains("original simulated loss diagnostic", StringComparison.Ordinal));
         Check(helper.Buffer.Text == helperText && main.Buffer.Text == unsaved, "observable loss recovery preserves all dirty buffers");
         Render(this, Path.Combine(directory, "file-conflicts.png"));
+        var damaged = await Fixture("damaged-workspace");
+        await File.WriteAllBytesAsync(Path.Combine(damaged, "src/main.c"), [0]);
+        try
+        {
+            await OpenProjectAsync(damaged, CancellationToken.None, _ => MessageBoxResult.No);
+            throw new InvalidOperationException("Binary entry should prevent opening the damaged project.");
+        }
+        catch (StudioXException error) when (error.Code == "EDITOR_BINARY")
+        {
+            Check(projectDirectory == project && ReferenceEquals(projectChangeSession, originalSession) &&
+                services.Debugger.ProjectDirectory == project && editorGroups!.IsEnabled &&
+                helper.Buffer.Text == helperText && main.Buffer.Text == unsaved,
+                "failed project preparation keeps the current watcher, debugger settings and unsaved documents");
+        }
         var next = await Fixture("next-workspace");
         originalSession.Notify(new("src/main.c", ProjectFileChangeKind.Renamed, "src/late.c"));
         await OpenProjectAsync(next, CancellationToken.None, _ => MessageBoxResult.No);

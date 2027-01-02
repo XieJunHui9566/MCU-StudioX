@@ -88,7 +88,7 @@ public partial class MainWindow
         }
         else
         {
-            ShowDocument(ExtensionsTab);
+            ShowPluginCatalog();
             Status.Text = "请启用与当前工程匹配的图形配置插件，或明确解除托管后使用手动时钟。";
         }
     }

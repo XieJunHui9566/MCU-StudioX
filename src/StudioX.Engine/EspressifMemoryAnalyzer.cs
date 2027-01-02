@@ -9,17 +9,41 @@ internal static class EspressifMemoryAnalyzer
     internal static async Task<BuildMemoryRegion[]> AnalyzeAsync(string root, string map, ResolvedToolset tools,
         EspressifProjectSettings sdk, CancellationToken token)
     {
+        using var lease = ToolUsageLease.Acquire(tools.RootDirectory);
         var environment = await EspressifBuildEnvironment.CreateAsync(root, tools, sdk, token);
         var nativeMap = EspressifNativePath.ForProject(map);
-        var arguments = sdk.Framework == "esp-idf"
-            ? new[] { "-m", "esp_idf_size.ng", "--format", "json2", nativeMap }
-            : new[] { PathBoundary.Resolve(environment["IDF_PATH"], "tools/idf_size.py"), "--json", nativeMap };
-        var result = await new ProcessRunner().RunAsync(new(EspressifNativePath.For(tools.Tool("python")), arguments,
-            EspressifNativePath.ForProject(root), TimeSpan.FromMinutes(2), environment,
-            RemoveEnvironment: ToolsetEnvironment.AmbientVariables)
+        string[] arguments = ["-m", "esp_idf_size.ng", "--format", "json2", nativeMap];
+        var python = tools.Tool("python");
+        var request = new ProcessRequest(python, arguments, OperatingSystem.IsWindows() ? "" : EspressifNativePath.ForProject(root),
+            TimeSpan.FromMinutes(2), environment, RemoveEnvironment: ToolsetEnvironment.AmbientVariables)
         {
             WriteDirectories = []
-        }, token);
+        };
+        ProcessResult result;
+        if (OperatingSystem.IsWindows())
+        {
+            // Python -m 不能在工程目录查找同名模块。SDK 的分析器从私有空目录运行，只读取本次映射与配套文件。
+            var build = PathBoundary.Resolve(root, ".build");
+            var mapping = PathBoundary.Resolve(build, Path.GetRelativePath(build, map).Replace('\\', '/'));
+            var inputs = new List<string> { mapping };
+            // IDF 的 esp_idf_size 根据 ELF 和 LTO 配置归并存储区。不能按 JSON 内容授权外部路径。
+            var directory = Path.GetDirectoryName(mapping)!;
+            foreach (var relative in new[] { Path.GetFileNameWithoutExtension(mapping) + ".elf",
+                "project_description.json", "config/sdkconfig.json" })
+            {
+                var file = PathBoundary.Resolve(directory, relative);
+                if (File.Exists(file))
+                {
+                    inputs.Add(file);
+                }
+            }
+            using var sandbox = new WindowsComponentSandbox(python, tools.RootDirectory, inputs, token);
+            result = await sandbox.RunAsync(request, token);
+        }
+        else
+        {
+            result = await new ProcessRunner().RunAsync(request, token);
+        }
         // 厂商警告与 JSON 一并保留，即使解析失败也能检查原始工具输出。
         await File.WriteAllTextAsync(PathBoundary.Resolve(root, ".build/studiox-idf-size.log"),
             $"exit={result.ExitCode}; timeout={result.TimedOut}; truncated={result.OutputTruncated}\n" +
@@ -30,7 +54,7 @@ internal static class EspressifMemoryAnalyzer
         }
         try
         {
-            return Parse(result.StandardOutput, sdk);
+            return Parse(result.StandardOutput);
         }
         catch (Exception exception) when (exception is JsonException or KeyNotFoundException or InvalidOperationException)
         {
@@ -38,26 +62,10 @@ internal static class EspressifMemoryAnalyzer
         }
     }
 
-    private static BuildMemoryRegion[] Parse(string json, EspressifProjectSettings sdk)
+    private static BuildMemoryRegion[] Parse(string json)
     {
         using var document = JsonDocument.Parse(json);
         var value = document.RootElement;
-        if (sdk.Framework == "esp8266-rtos-sdk")
-        {
-            BuildMemoryRegion Ram(string name, string usedName, string availableName)
-            {
-                var used = value.GetProperty(usedName).GetUInt64();
-                var total = checked((long)used + value.GetProperty(availableName).GetInt64());
-                if (total < 0)
-                {
-                    throw new InvalidDataException("ESP8266 SDK 统计返回了负容量。");
-                }
-                return new(name, 0, (ulong)total, used, IsLogical: true);
-            }
-            return [Ram("DRAM", "used_dram", "available_dram"), Ram("IRAM", "used_iram", "available_iram"),
-                new("Flash Code", 0, 0, value.GetProperty("flash_code").GetUInt64(), IsLogical: true),
-                new("Flash Data", 0, 0, value.GetProperty("flash_rodata").GetUInt64(), IsLogical: true)];
-        }
         if (value.GetProperty("version").GetString() != "1.1")
         {
             throw new InvalidDataException("不支持此 SDK 内存统计 JSON 格式。");

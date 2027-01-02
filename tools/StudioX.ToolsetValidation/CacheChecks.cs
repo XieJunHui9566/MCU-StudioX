@@ -13,6 +13,7 @@ internal static class CacheChecks
             throw new InvalidOperationException("Use a new check directory.");
         }
         var toolsRoot = Path.Combine(root, "toolsets");
+        ToolWorkspace.Configure(Path.Combine(root, "workspace"));
         var tree = Path.Combine(toolsRoot, "test.tools", "1.0.0");
         Directory.CreateDirectory(Path.Combine(tree, "bin"));
         Directory.CreateDirectory(Path.Combine(tree, "support"));
@@ -204,6 +205,48 @@ internal static class CacheChecks
         var fresh = new ToolsetCatalog(toolsRoot);
         await fresh.ResolveAsync("test.tools", "1.0.0", "test-compiler", progress: progress);
         Check(Full() && !Cached(), "new catalog/process performs complete verification");
+        await ParallelCacheChecks.RunAsync(root, manifest, contents, passed);
+
+        // 覆盖大组件直接复核与分批读取，目录内故意保留空子目录及不同层级的同名文件。
+        var expanded = manifest with
+        {
+            Sha256 = new(manifest.Sha256, StringComparer.Ordinal)
+        };
+        var payload = Encoding.UTF8.GetBytes("Large synthetic SDK header");
+        var digest = Convert.ToHexString(SHA256.HashData(payload));
+        for (var i = 0; i < 1024; i++)
+        {
+            var relative = $"include/测试{i / 128}/inner/{i % 128}.h";
+            var path = Path.Combine(tree, relative);
+            if (i % 128 == 0)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            }
+            File.WriteAllBytes(path, payload);
+            expanded.Sha256.Add(relative, digest);
+        }
+        var empty = Path.Combine(tree, "include/测试3/empty");
+        Directory.CreateDirectory(empty);
+        await JsonStore.WriteAsync(manifestPath, expanded);
+        await Resolve();
+        Check(Full(), "large SDK checks every batch");
+        await Resolve();
+        Check(Cached(), "large SDK rechecks nested entries and empty directories");
+        var added = Path.Combine(empty, "extra.h");
+        File.WriteAllBytes(added, payload);
+        await Reject("TOOL_HASH", () => Resolve());
+        File.Delete(added);
+        await Resolve();
+        Check(Full(), "large SDK failure evicts cached result");
+        Directory.Delete(empty);
+        await Resolve();
+        Check(Full(), "large SDK notices removed empty directory");
+        var lastHeader = Path.Combine(tree, "include/测试7/inner/127.h");
+        File.WriteAllBytes(lastHeader, corrupt);
+        await Reject("TOOL_HASH", () => Resolve());
+        File.WriteAllBytes(lastHeader, payload);
+        await Resolve();
+        Check(Full(), "large SDK verifies the final partial batch again after corruption");
         await File.WriteAllLinesAsync(Path.Combine(root, "result.txt"), passed.Select(name => "PASS: " + name));
         Console.WriteLine($"PASS: {passed.Count} cache and failure checks. Synthetic files only; no tool or hardware execution.");
         return 0;

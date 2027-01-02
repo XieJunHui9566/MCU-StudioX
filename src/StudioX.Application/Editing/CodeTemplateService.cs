@@ -12,7 +12,7 @@ public sealed partial class CodeTemplateService(string dataDirectory)
     public const int MaximumBodyLength = 65_536;
     public const int MaximumFileBytes = 4 * 1024 * 1024;
     public const int MaximumTemplates = 500;
-    public static IReadOnlyList<string> Languages { get; } = Array.AsReadOnly(new[] { "全部", "C/C++", "C", "C++", "Python", "CMake", "Assembly", "Linker", "Devicetree", "Verilog", "JSON", "XML", "AGM Pin Map", "Text" });
+    public static IReadOnlyList<string> Languages { get; } = Array.AsReadOnly(new[] { "全部", "C/C++", "C", "C++", "Python", "CMake", "Assembly", "Linker", "Devicetree", "Verilog", "JSON", "XML", "AGM Pin Map", "Markdown", "Text" });
     private sealed record TemplateFile(int FormatVersion, CodeTemplate[] Templates);
 
     public async Task<CodeTemplateLibrary> LoadAsync(string? projectDirectory, CancellationToken token = default)

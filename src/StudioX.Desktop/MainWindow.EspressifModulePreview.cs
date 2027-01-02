@@ -23,14 +23,9 @@ public partial class MainWindow
         var roots = new Dictionary<string, string>(StringComparer.Ordinal);
         var sourceRoots = new Dictionary<string, string>(StringComparer.Ordinal);
         var originals = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var target in new[] { "esp32s3", "esp32p4", "esp32", "esp32c3", "esp32c5", "esp32c6", "esp8266" })
+        foreach (var target in new[] { "esp32s3", "esp32p4", "esp32", "esp32c3", "esp32c5", "esp32c6" })
         {
             var source = Path.Combine(sourceProjects, target + "_hello_world");
-            if (target == "esp8266" && !Directory.Exists(source))
-            {
-                source = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(sourceProjects))!,
-                    "espressif-projects-current", "projects", "esp8266_hello_world");
-            }
             Check(Directory.Exists(source), "缺少离线工程：" + source);
             var destination = Path.Combine(fixtures, target);
             CopyModuleFixture(source, destination, originals);

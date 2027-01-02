@@ -9,11 +9,16 @@ public static class AnalysisEnvironmentInspector
 {
     public static Task<AnalysisEnvironmentReport> InspectAsync(string directory, ProjectManifest project,
         ResolvedToolset? tools = null, CancellationToken token = default)
-        => InspectAsync(directory, project, tools, new CompilationResponseFiles(), null, token);
+        => InspectAsync(directory, project, tools, token, null);
+
+    public static Task<AnalysisEnvironmentReport> InspectAsync(string directory, ProjectManifest project,
+        ResolvedToolset? tools, CancellationToken token, string? dataDirectory)
+        => InspectAsync(directory, project, tools, new CompilationResponseFiles(), null, dataDirectory, token);
 
     // 加载与健康检查使用同一份有界数据库。逐条投影，不为大 SDK 保留第二套原始参数。
     internal static async Task<AnalysisEnvironmentReport> InspectAsync(string directory, ProjectManifest project,
-        ResolvedToolset? tools, CompilationResponseFiles responses, Action<string, string, string[]>? collect, CancellationToken token)
+        ResolvedToolset? tools, CompilationResponseFiles responses, Action<string, string, string[]>? collect,
+        string? dataDirectory, CancellationToken token)
     {
         var root = Path.GetFullPath(directory);
         var database = PathBoundary.Resolve(root, ".build/compile_commands.json");
@@ -22,6 +27,7 @@ public static class AnalysisEnvironmentInspector
             return new(false, 0, []);
         }
         var issues = new List<AnalysisEnvironmentIssue>();
+        var isolated = EspressifWorkspacePath.UsesPrivateBuild(project);
         var count = 0;
         var inspectedSpecs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
@@ -42,7 +48,10 @@ public static class AnalysisEnvironmentInspector
                         {
                             throw new JsonException("CMAKE_HOME_DIRECTORY 缺少路径值。");
                         }
-                        CheckPath(pair[1], root, "LANGUAGE_CACHE_PROJECT", "分析缓存属于其他工程目录", true);
+                        if (project.Espressif is null || !IsEspressifWorkspace(pair[1], root, dataDirectory))
+                        {
+                            CheckPath(pair[1], root, "LANGUAGE_CACHE_PROJECT", "分析缓存属于其他工程目录", true);
+                        }
                     }
                 }
             }
@@ -75,6 +84,7 @@ public static class AnalysisEnvironmentInspector
                         Add("LANGUAGE_CONFIG_CHANGED", "ESP 模组设置已变化", "模组设置尚未进入生成配置，请核对设置并重新配置工程。", moduleSettings.GetRawText());
                     }
                 }
+                string? configuredFile = null;
                 var descriptionPath = PathBoundary.Resolve(root, ".build/project_description.json");
                 if (File.Exists(descriptionPath))
                 {
@@ -89,12 +99,23 @@ public static class AnalysisEnvironmentInspector
                         Add("LANGUAGE_CACHE_TARGET", "生成配置的芯片目标不同", "请重新配置当前工程，不能沿用另一目标的外设与宏定义。", "target=" + target.GetString(), true);
                     }
                     if (description.RootElement.TryGetProperty("config_file", out var configFile))
+
                     {
-                        var selected = Path.GetFullPath(configFile.GetString()!, root);
-                        if (Inside(root, selected))
-                        {
-                            sdkconfigSource = selected;
-                        }
+                        configuredFile = configFile.GetString() ?? throw new JsonException("config_file 缺少路径值。");
+                    }
+                }
+                // 旧工程的生成宏不能与当前 sdkconfig 混比，也不能沿用旧编译命令去展开响应文件。
+                if (isolated && issues.Any(issue => issue.Code == "LANGUAGE_CACHE_PROJECT"))
+
+                {
+                    return new(true, 0, issues);
+                }
+                if (configuredFile is not null)
+                {
+                    var selected = Path.GetFullPath(configuredFile, root);
+                    if (Inside(root, selected))
+                    {
+                        sdkconfigSource = selected;
                     }
                 }
                 var configPath = PathBoundary.Resolve(root, ".build/config/sdkconfig.json");
@@ -166,7 +187,14 @@ public static class AnalysisEnvironmentInspector
                     normalized = EspressifPathIdentity.NormalizePath(working);
                     if (!InsideNormalized(normalizedRoot, normalized))
                     {
-                        Add("LANGUAGE_DATABASE_PROJECT", "编译数据库仍引用其他工程目录", "工程已移动或复制，请预览并重建配置缓存。", "directory=" + working, true);
+                        Add("LANGUAGE_DATABASE_PROJECT", "编译数据库仍引用其他工程目录",
+                            isolated ? "请直接编译当前工程，成功后将重新生成编译数据库。" : "工程已移动或复制，请预览并重建配置缓存。",
+                            "directory=" + working, true);
+                        if (isolated)
+
+                        {
+                            return new(true, count, issues);
+                        }
                     }
                     if (directories.Count < 1024)
                     {
@@ -271,7 +299,9 @@ public static class AnalysisEnvironmentInspector
         {
             if (!SamePath(saved, expected))
             {
-                Add(code, title, "请预览并重建配置缓存，再重新配置工程；源码、sdkconfig 和工具锁保持保留。",
+                Add(code, title, code == "LANGUAGE_CACHE_PROJECT" && isolated
+                    ? "已停用旧目录的分析配置。直接编译即可按当前路径重新生成。"
+                    : "请预览并重建配置缓存，再重新配置工程；源码、sdkconfig 和工具锁保持保留。",
                 "生成配置=" + saved + "\n当前锁定=" + expected, repair);
             }
         }
@@ -282,6 +312,18 @@ public static class AnalysisEnvironmentInspector
                 CheckPath(saved.GetString()!, expected, code, title, true);
             }
         }
+    }
+
+    // 旧版在 Windows 上原样发布了私有 CMakeCache。只允许当前工程的镜像作为 CMake 源目录，
+    // 发布后的 SDK 描述、编译数据库和工具路径仍须分别指向原工程和已锁定组件。
+    internal static bool IsEspressifWorkspace(string cachedHome, string root, string? dataDirectory)
+    {
+        if (!OperatingSystem.IsWindows() || !Path.IsPathFullyQualified(cachedHome))
+        {
+            return false;
+        }
+        dataDirectory ??= Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MCUStudioX");
+        return SamePath(cachedHome, EspressifWorkspacePath.Project(dataDirectory, root));
     }
 
     private static bool SamePath(string first, string second) => Path.IsPathRooted(first) && EspressifPathIdentity.NormalizePath(Path.GetFullPath(first)).Equals(

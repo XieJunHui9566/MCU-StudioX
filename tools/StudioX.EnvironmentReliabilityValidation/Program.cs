@@ -1,5 +1,30 @@
 using StudioX.EnvironmentReliabilityValidation;
 
+if (OperatingSystem.IsWindows() && args is ["--formal-build", var buildRuntime, var buildPack, var buildOutput])
+{
+    await FormalBuildChecks.RunAsync(Path.GetFullPath(buildRuntime), Path.GetFullPath(buildPack), Path.GetFullPath(buildOutput));
+    return;
+}
+if (OperatingSystem.IsWindows() && args is ["--offline-probes", var probeRuntime, var probeOutput, .. var selected])
+{
+    await ProbeIsolationChecks.RunAsync(Path.GetFullPath(probeRuntime), Path.GetFullPath(probeOutput), selected);
+    return;
+}
+if (OperatingSystem.IsWindows() && args is ["--network-files", var offlineRuntime, var offlineFiles])
+{
+    await NetworkFileChecks.RunAsync(Path.GetFullPath(offlineRuntime), Path.GetFullPath(offlineFiles));
+    return;
+}
+if (OperatingSystem.IsWindows() && args is ["--process-policy", var policyOutput])
+{
+    await ProcessPolicyChecks.RunAsync(Path.GetFullPath(policyOutput));
+    return;
+}
+if (OperatingSystem.IsWindows() && args is ["--process-policy-child", var mode])
+{
+    ProcessPolicyChecks.Probe(mode);
+    return;
+}
 if (OperatingSystem.IsWindows() && args is ["--output-close", var closeOutput])
 {
     await OutputCloseChecks.RunAsync(Path.GetFullPath(closeOutput));
@@ -60,4 +85,4 @@ if (args is ["--offline-resume", var resumePlan, var resumeOutput])
     await OfflineChecks.RunAsync(Path.GetFullPath(resumePlan), Path.GetFullPath(resumeOutput), resume: true);
     return;
 }
-throw new ArgumentException("Use --output-close <new-output>, --yosys <runtime> <new-output>, --appcontainer <runtime> <new-output>, --sandbox-tools <runtime> <new-output> <id/version>..., --sandbox <new-output>, --boundaries <new-output> <existing-ninja>, --offline <explicit-plan.json> <new-output>, or --offline-resume <same-plan.json> <existing-evidence>.");
+throw new ArgumentException("Use --formal-build <runtime> <stm32f103-pack> <new-output>, --offline-probes <runtime> <new-output> [id/role...], --network-files <runtime> <new-output>, --process-policy <new-output>, --output-close <new-output>, --yosys <runtime> <new-output>, --appcontainer <runtime> <new-output>, --sandbox-tools <runtime> <new-output> <id/version>..., --sandbox <new-output>, --boundaries <new-output> <existing-ninja>, --offline <explicit-plan.json> <new-output>, or --offline-resume <same-plan.json> <existing-evidence>.");

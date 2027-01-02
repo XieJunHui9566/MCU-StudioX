@@ -109,7 +109,9 @@ public partial class MainWindow
             var successful = PluginDescendants(protocol.Body).OfType<TextBox>().Last().Text;
             Input(protocol.Body, "报文").Text = "GG";
             await Calculate(protocol.Body);
-            Check(PluginDescendants(protocol.Body).OfType<TextBlock>().Any(block => block.Text.Contains("输入错误 / Error", StringComparison.Ordinal)), "invalid form input renders visible error");
+            Render(this, Path.Combine(directory, "protocol-input-error.png"));
+            Check(PluginDescendants(protocol.Body).OfType<TextBlock>().Any(block => block.IsVisible && block.ActualHeight > 0 &&
+                block.Text.Contains("输入错误 / Error", StringComparison.Ordinal)), "invalid form input renders visible error");
             Check(PluginDescendants(protocol.Body).OfType<TextBox>().Last().Text == successful, "invalid form preserves last successful output");
             Input(protocol.Body, "报文").Text = "01 03 00 00 00 0A";
             await Calculate(protocol.Body);
@@ -200,7 +202,7 @@ public partial class MainWindow
             } while (true);
         }
         static TextBox Input(StackPanel body, string label) => PluginDescendants(body).OfType<StackPanel>()
-            .Where(panel => panel.Children.Count == 2 && panel.Children[0] is TextBlock block && block.Text.StartsWith(label, StringComparison.Ordinal))
+            .Where(panel => panel.Children.Count >= 2 && panel.Children[0] is TextBlock block && block.Text.StartsWith(label, StringComparison.Ordinal))
             .SelectMany(panel => panel.Children.OfType<TextBox>()).Single();
     }
 }

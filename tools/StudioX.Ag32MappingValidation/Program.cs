@@ -133,9 +133,75 @@ if (args is ["--interconnect", var linkTools, var linkOutput, var linkPack, .. v
     return;
 }
 
+if (args is ["--offline-supra", var supraTools, var supraOutput, var supraPack])
+{
+    await OfflineSupraChecks.RunAsync(supraTools, supraOutput, supraPack);
+    return;
+}
+
+if (args is ["--offline-ve", var veTools, var veOutput, var vePack])
+{
+    await OfflineVeChecks.RunAsync(veTools, veOutput, vePack);
+    return;
+}
+
 if (args is ["--build-preflight", var preflightTools, var preflightOutput, var preflightPack])
 {
     await BuildPreflightChecks.RunAsync(preflightTools, preflightOutput, preflightPack);
+    return;
+}
+
+if (args is ["--timing-modes", var modeTools, var modeOutput, var modePack])
+{
+    await TimingModeProjectChecks.RunAsync(modeTools, modeOutput, modePack);
+    return;
+}
+
+if (args is ["--constrained-projects", var constrainedTools, var constrainedOutput, var constrainedPack])
+{
+    await ConstrainedProjectChecks.RunAsync(constrainedTools, constrainedOutput, constrainedPack);
+    return;
+}
+
+if (args is ["--constraint-guards"])
+{
+    ConstrainedGuardChecks.Run();
+    await RouteSelectionChecks.RunAsync();
+    await LogicSelectionChecks.RunAsync();
+    return;
+}
+
+if (args is ["--logic-map", var logicTools, var logicOutput, var logicResources])
+{
+    await RouteSelectionChecks.RunAsync();
+    await LogicSelectionChecks.RunAsync();
+    await LogicMapChecks.RunAsync(logicTools, logicOutput, logicResources);
+    return;
+}
+
+if (args is ["--logic-projects", var projectTools, var projectOutput, var projectPack])
+{
+    await LogicProjectChecks.RunAsync(projectTools, projectOutput, projectPack);
+    return;
+}
+
+if (args is ["--counter-projects", var counterTools, var counterOutput, var counterPack])
+{
+    await CounterProjectChecks.RunAsync(counterTools, counterOutput, counterPack);
+    return;
+}
+
+if (args is ["--increment-map", var incTools, var incOutput, var incMap])
+{
+    await RouteSelectionChecks.RunAsync();
+    await IncrementMapChecks.RunAsync(incTools, incOutput, incMap);
+    await CounterMapChecks.RunAsync(incTools, Path.Combine(incOutput, "counter"), incMap);
+    return;
+}
+
+if (args is ["--verilog-check", var verilogTools, var verilogOutput, var verilogPack])
+{
+    await VerilogSyntaxChecks.RunAsync(verilogTools, verilogOutput, verilogPack);
     return;
 }
 
@@ -163,6 +229,7 @@ if (Directory.Exists(output))
     throw new IOException("Validation output must be new.");
 }
 Directory.CreateDirectory(output);
+ToolWorkspace.Configure(Path.Combine(output, "data"));
 var root = Path.Combine(output, "中文工程 with spaces");
 // 使用真实格式 1 器件包生成夹具，确保容量、厂商和工具锁定也接受与产品相同的身份检查。
 var pack = await new PackRepository(Path.Combine(output, "repository")).ImportAsync(archive);
@@ -335,7 +402,7 @@ using (var cancel = new CancellationTokenSource())
     }
 }
 Check(!File.Exists(secondImage.Path), "Cancelled build leaves no downloadable image");
-Check(!Directory.Exists(Path.Combine(service.LicenseDirectory, "runs")) || !Directory.EnumerateFileSystemEntries(Path.Combine(service.LicenseDirectory, "runs")).Any(), "Private license staging cleaned after success, failure and cancellation");
+Check(!Directory.EnumerateFileSystemEntries(Path.Combine(output, "data", "tool-sessions")).Any(), "Private license staging cleaned after success, failure and cancellation");
 Check((await service.BuildAsync(root)).Success, "Fresh build succeeds after cancellation");
 await File.WriteAllTextAsync(source, "LED_OUT PIN_2:OUTPUT\n");
 Check(!(await service.BuildAsync(root)).Success, "Custom top-level signal cannot silently become an empty mapping");
@@ -357,10 +424,6 @@ await Reject(async () => await service.BuildAsync(root), "AG32_MAPPING_CUSTOM_LO
 Check(!File.Exists(secondImage.Path), "Custom logic rejection invalidates basic image");
 await JsonStore.WriteAsync(Path.Combine(output, "results.json"), new { hardwareConnected = false, realVendorCompile = true, checks = checks.ToArray(), firstImage.Sha256, pin2Sha256 = secondImage.Sha256 });
 File.Delete(Path.Combine(service.LicenseDirectory, "license.txt"));
-if (Directory.Exists(Path.Combine(service.LicenseDirectory, "runs")))
-{
-    Directory.Delete(Path.Combine(service.LicenseDirectory, "runs"));
-}
 Directory.Delete(service.LicenseDirectory);
 Console.WriteLine($"All {checks.Count} checks passed.");
 

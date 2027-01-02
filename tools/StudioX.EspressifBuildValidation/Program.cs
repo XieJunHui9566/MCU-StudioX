@@ -3,18 +3,46 @@ using System.Text.Json;
 using StudioX.Engine;
 using StudioX.Foundation;
 
+if (args is ["--script-policy", var scriptRuntime, var scriptOutput])
+
+{
+    return await EspressifScriptPolicyChecks.RunAsync(Path.GetFullPath(scriptRuntime), Path.GetFullPath(scriptOutput));
+}
+if (args is ["--compiler-policy", var compilerRuntime, var compilerOutput])
+
+{
+    return await EspressifCompilerPolicyChecks.RunAsync(Path.GetFullPath(compilerRuntime), Path.GetFullPath(compilerOutput));
+}
+if (args is ["--custom-policy", var customRuntime, var customOutput])
+
+{
+    return await EspressifCustomCommandChecks.RunAsync(Path.GetFullPath(customRuntime), Path.GetFullPath(customOutput));
+}
 if (args.Length is < 3 or > 4)
 {
-    Console.Error.WriteLine("Usage: StudioX.EspressifBuildValidation <runtime-directory> <projects-directory> <output-directory> [target]");
+    Console.Error.WriteLine("Usage: StudioX.EspressifBuildValidation <runtime-directory> <projects-directory> <output-directory> [target|workspace|diagnostics]");
+    Console.Error.WriteLine("       StudioX.EspressifBuildValidation --script-policy <runtime-directory> <new-output>");
+    Console.Error.WriteLine("       StudioX.EspressifBuildValidation --compiler-policy <runtime-directory> <new-output>");
+    Console.Error.WriteLine("       StudioX.EspressifBuildValidation --custom-policy <runtime-directory> <new-output>");
     return 2;
 }
 var runtime = Path.GetFullPath(args[0]);
 var projects = Path.GetFullPath(args[1]);
 var output = Path.GetFullPath(args[2]);
+if (args.Length == 4 && args[3] == "diagnostics")
+{
+    EspressifDiagnosticChecks.Run();
+    await EspressifDiagnosticChecks.CheckPublicationAsync(output);
+    return 0;
+}
+if (args.Length == 4 && args[3] == "workspace")
+{
+    return await EspressifWorkspaceChecks.RunAsync(runtime, projects, output);
+}
 Directory.CreateDirectory(output);
 var memoryOnly = args.Length == 4 && args[3].StartsWith("memory:", StringComparison.Ordinal);
 var selected = args.Length == 4 ? (memoryOnly ? args[3][7..] : args[3]).Split(',') : ["esp32c3", "esp32s3", "esp32", "esp32p4", "esp32c5", "esp32c6"];
-var catalog = new ToolsetCatalog(Path.Combine(runtime, "toolsets"));
+var catalog = new ToolsetCatalog(Path.Combine(runtime, "toolsets"), Path.Combine(output, "data"));
 if (memoryOnly)
 {
     return await EspressifMemoryChecks.RunAsync(catalog, projects, output, selected);
@@ -27,7 +55,8 @@ if (args.Length == 4 && args[3] == "boundaries")
 {
     return await EspressifBuildBoundaryChecks.RunAsync(catalog, projects, output);
 }
-var builds = new BuildService(catalog);
+ToolWorkspace.Configure(Path.Combine(output, "data"));
+var builds = new BuildService(catalog, userDataDirectory: Path.Combine(output, "data"));
 var results = new List<object>();
 var count = 0;
 foreach (var target in selected)

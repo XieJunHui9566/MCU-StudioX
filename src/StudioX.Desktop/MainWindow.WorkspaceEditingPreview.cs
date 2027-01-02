@@ -55,15 +55,24 @@ public partial class MainWindow
         var source = activeEditor!.Source;
         var dirty = source.Text + "// shared_value draft\n";
         SourceEditor.Text = dirty;
-        ShowWorkspaceSearch(true);
+        SourceEditor.Select(0, 4);
+        ShowWorkspaceSearch(false);
         WorkspaceSearch.Pattern.Text = "shared_value";
+        ShowWorkspaceSearch(true);
+        Check(WorkspaceSearch.Pattern.Text == "shared_value", "switching to replacement keeps the typed query instead of an inactive source selection");
+        SourceEditor.Select(0, 0);
+        Check(WorkspaceSearch.IsVisible && !LeftToolTabs.IsVisible && WorkspaceTabs.SelectedItem == activeEditor.Tab,
+            "project replace keeps the active source tab");
         WorkspaceSearch.Replacement.Text = "counter";
         WorkspaceSearch.WholeWord.IsChecked = true;
         WorkspaceSearch.MatchCase.IsChecked = true;
         WorkspaceSearch.Include.Text = "src/*.c;include/*.h";
-        await SearchWorkspaceAsync(true, CancellationToken.None);
+        await SearchWorkspaceAsync(immediate: true);
         Check(WorkspaceSearch.SelectedChanges.Count == 3, "project replacement preview includes three files");
+        var reviewStatus = EditReview.Status.Text;
         await ApplyWorkspaceChangesAsync(CancellationToken.None);
+        Check(WorkspaceSearch.Undo.IsVisible && !EditReview.Undo.IsEnabled && EditReview.Status.Text == reviewStatus,
+            "sidebar replacement owns its undo and leaves the review page alone");
         Check(editorDocuments.Count == 3 && editorDocuments.All(e => e.IsDirty), "batch changes open closed files as unsaved editor tabs");
         Check((await services.Files.ReadAsync(fixture, "src/main.c")).Text == source.Text, "batch application does not write disk");
         FindEditor("src/main.c")!.Buffer.UndoStack.Undo();
@@ -79,8 +88,10 @@ public partial class MainWindow
         }
         FindEditor("src/main.c")!.Buffer.UndoStack.Redo();
         await UndoWorkspaceChangesAsync();
+        Check(!WorkspaceSearch.Undo.IsVisible && EditReview.Status.Text == reviewStatus,
+            "undoing a sidebar replacement does not report a review operation");
         Check(FindEditor("src/main.c")!.Buffer.Text == dirty && !FindEditor("src/other.c")!.IsDirty, "batch undo restores all earlier buffer states");
-        await SearchWorkspaceAsync(true, CancellationToken.None);
+        await SearchWorkspaceAsync(immediate: true);
         foreach (var theme in new[] { ThemeService.Dark, ThemeService.Light })
         {
             ApplyTheme(theme);
@@ -90,6 +101,7 @@ public partial class MainWindow
             }, DispatcherPriority.Render);
             Render(this, Path.Combine(directory, "workspace-search-" + theme.Id + ".png"));
         }
+        await File.WriteAllLinesAsync(Path.Combine(directory, "search-checks.txt"), checks);
         ApplyTheme(ThemeService.Dark);
         ShowDocument(FindEditor("src/main.c")!.Tab);
         SourceEditor.CaretOffset = dirty.IndexOf("shared_value", StringComparison.Ordinal);
@@ -100,15 +112,17 @@ public partial class MainWindow
         var rename = await services.Intelligence.RenameAsync("src/main.c", dirty, dirty.IndexOf("shared_value", StringComparison.Ordinal),
             "shared_value", "shared_counter", CaptureWorkspaceBuffers());
         workspaceEditProject = fixture;
-        WorkspaceSearch.SetResult(rename, "语义重命名 shared_value → shared_counter", true);
-        WorkspaceSearch.Files.SelectedItem = WorkspaceSearch.Files.Items.Cast<WorkspaceChangeRow>().Single(r => r.Path == "src/main.c");
-        WorkspaceSearch.ResultTabs.SelectedIndex = 1;
-        ShowDocument(WorkspaceSearchTab);
+        EditReview.SetResult(rename, "语义重命名 shared_value → shared_counter");
+        EditReview.Files.SelectedItem = EditReview.Files.Items.Cast<WorkspaceChangeRow>().Single(r => r.Path == "src/main.c");
+        EditReview.ResultTabs.SelectedIndex = 1;
+        ShowDocument(EditReviewTab);
         await Dispatcher.InvokeAsync(() =>
         {
         }, DispatcherPriority.Render);
         Render(this, Path.Combine(directory, "semantic-rename.png"));
-        await ApplyWorkspaceChangesAsync(CancellationToken.None);
+        await ApplyWorkspaceChangesAsync(CancellationToken.None, review: true);
+        Check(EditReview.Undo.IsEnabled && !WorkspaceSearch.Undo.IsVisible && WorkspaceSearch.SelectedChanges.Count == 0 &&
+            WorkspaceSearch.Status.Text != EditReview.Status.Text, "review owns its undo and invalidates stale sidebar matches");
         Check(FindEditor("src/other.c")!.Buffer.Text.Contains("int shared_value = 7; return shared_value;", StringComparison.Ordinal), "UI semantic rename preserves local shadow");
         await UndoWorkspaceChangesAsync();
         ShowDocument(FindEditor("src/main.c")!.Tab);

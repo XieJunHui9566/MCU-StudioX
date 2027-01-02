@@ -46,6 +46,7 @@ internal static class SourceStyleChecks
         {
             "<Root><Child Value=\"line1&#xA;line2&#xD;line3\"/></Root>",
             "<Root><Text xml:space=\"preserve\"> A <Run/> B </Text></Root>",
+            "<Root><Text xml:space=\"preserve\"><Run Text=\"A\"/><Run Text=\"B\"/></Text></Root>",
             "<Root xmlns:x=\"urn:test\"><Text>Hello <x:Run/> World</Text><![CDATA[ keep <xml> ]]></Root>",
             "<?xml version=\"1.0\" encoding=\"utf-8\"?><Root><Child/></Root>"
         })
@@ -74,7 +75,7 @@ internal static class SourceStyleChecks
         {
             Require(true, "SDK whitespace rejects executable token changes");
         }
-        Console.WriteLine("PASS 20 source formatter boundary checks.");
+        Console.WriteLine("PASS 21 source formatter boundary checks.");
     }
 
     private static void Require(bool condition, string description)

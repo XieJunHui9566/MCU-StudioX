@@ -217,6 +217,18 @@ var original = await File.ReadAllTextAsync(source);
 var configPath = Path.Combine(ordinary, Mx251Profile.ConfigurationFile);
 var originalConfig = await File.ReadAllTextAsync(configPath);
 var receiptPath = Path.Combine(ordinary, ".build/studiox-build-receipt.json");
+if (OperatingSystem.IsWindows())
+{
+    // 旧 JSON 入口会复制源码到 latest。让真正的预处理器访问工程外的同级文件，验证子进程也被限制。
+    var externalHeader = Path.Combine(root, "mx251-outside.h");
+    await File.WriteAllTextAsync(externalHeader, "#error MX251_EXTERNAL_HEADER_READ\n");
+    var include = Path.GetRelativePath(Path.Combine(ordinary, ".build/mx251/latest/src"), externalHeader).Replace('\\', '/');
+    await File.WriteAllTextAsync(source, $"#include \"{include}\"\n" + original);
+    var denied = await builder.BuildAsync(ordinary);
+    Require(!denied.Success && denied.Log.Contains("mx251-outside.h") && !denied.Log.Contains("MX251_EXTERNAL_HEADER_READ")
+        && !File.Exists(receiptPath) && !File.Exists(Path.Combine(ordinary, ".build/firmware.hex")),
+        "legacy-json-preprocessor-rejects-external-header");
+}
 await File.WriteAllTextAsync(source, original + "\n#error MX251_EXPECTED_TEST_FAILURE\n");
 var failed = await builder.BuildAsync(ordinary);
 Require(!failed.Success && failed.Log.Contains("MX251_EXPECTED_TEST_FAILURE") && !File.Exists(receiptPath), "compile-failure-original-diagnostic-and-no-stale-receipt");

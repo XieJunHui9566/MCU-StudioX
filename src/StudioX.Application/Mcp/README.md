@@ -7,6 +7,7 @@
 | 工具组 | 负责内容 | 状态所有者 |
 | --- | --- | --- |
 | `WorkspaceMcpTools` | 工程信息、源码列表、搜索、读取、局部补丁和新建 | 单次文件操作 |
+| `GraphicalProjectMcpTools` | 图形工程资源、再生成影响、用户源码预览与应用 | 只读已保存配置，应用需 FileWrite，整组检查点撤销需 CheckpointRestore |
 | `HardwareContextMcpTools` | [已保存的硬件配置、引脚、估算及证据时效](../../../docs/HARDWARE_CONTEXT.md) | 绑定工程，只读，不探测设备 |
 | `BuildMcpTools` | 已授权编译、[编译与 RTL 验证](../../../docs/MCP_PROJECT_VERIFY.md)、读取原始日志 | 构建服务与会话操作跟踪器 |
 | `CheckpointMcpTools` | 列出与恢复直接写入的磁盘文件 | 单会话有界存储，恢复独立授权，整组校验 |

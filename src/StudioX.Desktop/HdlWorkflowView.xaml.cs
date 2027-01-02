@@ -9,6 +9,16 @@ using StudioX.Engine.Hdl;
 public partial class HdlWorkflowView : UserControl
 {
     private bool loading;
+    private sealed record TimingChoice(Ag32TimingOptimization Mode, string Label, string Description)
+    {
+        public string Hint => Description + " 保留原时序约束。";
+    }
+    private static readonly TimingChoice[] TimingChoices =
+    [
+        new(Ag32TimingOptimization.Fast, "快速", "时序检查通过后停止优化。"),
+        new(Ag32TimingOptimization.Balanced, "均衡", "时序余量较小时继续优化。"),
+        new(Ag32TimingOptimization.HighPerformance, "高性能", "额外比较多套布局，编译时间更长。")
+    ];
     private static readonly (string Label, long Nanoseconds)[] TimeUnits =
         [("ns", 1), ("µs", 1000), ("ms", 1_000_000), ("s", 1_000_000_000)];
     public bool BuildDirty
@@ -31,8 +41,12 @@ public partial class HdlWorkflowView : UserControl
     public HdlWorkflowView()
     {
         InitializeComponent();
+        loading = true;
+        TimingOptimization.ItemsSource = TimingChoices;
+        TimingOptimization.SelectedValue = Ag32TimingOptimization.Balanced;
         DurationUnit.ItemsSource = TimeUnits.Select(unit => unit.Label).ToArray();
         DurationUnit.SelectedIndex = 0;
+        loading = false;
     }
     public void Load(Ag32NativeBuildSettings build, HdlSimulationSettings simulation)
     {
@@ -41,6 +55,7 @@ public partial class HdlWorkflowView : UserControl
         BuildIncludes.Text = string.Join('\n', build.IncludeDirectories);
         BuildDefines.Text = string.Join('\n', build.Defines);
         SdcFiles.Text = string.Join('\n', build.SdcFiles);
+        TimingOptimization.SelectedValue = build.TimingOptimization;
         SimulationSources.Text = string.Join('\n', simulation.Sources);
         SimulationIncludes.Text = string.Join('\n', simulation.IncludeDirectories);
         SimulationDefines.Text = string.Join('\n', simulation.Defines);
@@ -55,7 +70,11 @@ public partial class HdlWorkflowView : UserControl
         TimeIssue.Visibility = Visibility.Collapsed;
         loading = false;
     }
-    public Ag32NativeBuildSettings ReadBuild() => new(1, Lines(BuildSources), Lines(BuildIncludes), Lines(BuildDefines), Lines(SdcFiles));
+    public Ag32NativeBuildSettings ReadBuild() => new(1, Lines(BuildSources), Lines(BuildIncludes), Lines(BuildDefines), Lines(SdcFiles))
+    {
+        TimingOptimization = TimingOptimization.SelectedValue is Ag32TimingOptimization mode
+            ? mode : throw new InvalidOperationException("请选择时序优化模式。")
+    };
     internal void LoadDuration(long nanoseconds)
     {
         var index = Math.Max(0, Array.FindLastIndex(TimeUnits, unit => nanoseconds >= unit.Nanoseconds));
@@ -158,7 +177,7 @@ public partial class HdlWorkflowView : UserControl
         return $"{cause} 在 {actual} 结束仿真（设置上限 {limit}）";
     }
     private static string[] Lines(TextBox box) => box.Text.Split(['\r', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-    private void BuildChanged(object sender, TextChangedEventArgs e)
+    private void BuildChanged(object sender, RoutedEventArgs e)
     {
         if (!loading)
         {

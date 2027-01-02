@@ -11,7 +11,11 @@ public sealed class ProcessJob : IDisposable
     private readonly SafeFileHandle handle;
     internal SafeFileHandle Handle => handle;
 
-    public ProcessJob()
+    public ProcessJob() : this(isolatedTool: false)
+    {
+    }
+
+    internal ProcessJob(bool isolatedTool)
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -22,7 +26,14 @@ public sealed class ProcessJob : IDisposable
         {
             throw new Win32Exception(Marshal.GetLastWin32Error());
         }
-        var limits = new ExtendedLimits { Basic = new BasicLimits { Flags = 0x2000 } };
+        const uint killOnClose = 0x2000, activeProcessLimit = 0x8;
+        var limits = new ExtendedLimits { Basic = new BasicLimits { Flags = killOnClose } };
+        if (isolatedTool)
+        {
+            // 限制失控派生，不限制线程数或累计编译单元数。为并行 Ninja 及编译器的多级子进程留足空间。
+            limits.Basic.Flags |= activeProcessLimit;
+            limits.Basic.ActiveProcesses = (uint)Math.Max(256, Environment.ProcessorCount * 8);
+        }
         if (!SetInformationJobObject(handle, 9, ref limits, (uint)Marshal.SizeOf<ExtendedLimits>()))
         {
             var error = Marshal.GetLastWin32Error();

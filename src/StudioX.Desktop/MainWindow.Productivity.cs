@@ -58,10 +58,16 @@ public partial class MainWindow
         Add(HelpRootMenu, "故障处理指南…", "", () => true, () => ShowHelpAsync("troubleshooting"));
         Add(HelpRootMenu, "工程健康检查…", "", () => !projectActionsBusy, () => ShowProjectHealthAsync());
         Add(HelpRootMenu, "导出故障资料…", "", () => !projectActionsBusy, ExportSupportReportAsync);
+        Add(HelpRootMenu, "检查 IDE 更新…", "", () => !closing && !closed, ShowIdeUpdatesAsync);
         InputBindings.Add(new KeyBinding(new PluginUiCommand(ShowContextHelpAsync, () => true), new KeyGesture(Key.F1)));
         workbenchCommands.Add(new("在工程中查找", "Ctrl+Shift+F", () => projectDirectory is not null, () =>
         {
             ShowWorkspaceSearch(false);
+            return Task.CompletedTask;
+        }));
+        workbenchCommands.Add(new("插件管理", "Ctrl+Shift+X", () => !closing && !closed, () =>
+        {
+            ShowPluginCatalog();
             return Task.CompletedTask;
         }));
         workbenchCommands.Add(new("保存全部文件", "Ctrl+Shift+S", () => projectDirectory is not null, () => RunAsync(t => SaveAllSourcesAsync(RequireProject(), t))));
@@ -132,9 +138,9 @@ public partial class MainWindow
             return;
         }
         workspaceEditProject = project;
-        WorkspaceSearch.SetResult(changes, title + " · 审阅后应用，可撤销", true);
-        WorkspaceSearch.ResultTabs.SelectedIndex = 1;
-        ShowDocument(WorkspaceSearchTab);
+        EditReview.SetResult(changes, title + " · 审阅后应用，可撤销");
+        EditReview.ResultTabs.SelectedIndex = 1;
+        ShowDocument(EditReviewTab);
     }
     private async Task ShowQuickOpenAsync(bool symbols)
     {
@@ -180,6 +186,8 @@ public partial class MainWindow
         }
         await RunAsync(token => picker.Selected?.Value is CodeLocation location ? JumpToCodeAsync(location, token) : OpenSourceAsync((string)picker.Selected!.Value, token));
     }
+    private async void CommandPalette_Click(object sender, RoutedEventArgs e) => await ShowPaletteAsync();
+
     private async Task ShowPaletteAsync()
     {
         var commands = workbenchCommands.Where(c => c.Title != "命令面板…").ToList();
@@ -226,7 +234,7 @@ public partial class MainWindow
                 return Task.CompletedTask;
             }));
         }
-        foreach (var menu in MainCommandMenu.Items.OfType<MenuItem>())
+        foreach (var menu in MainMenuItems.Items.OfType<MenuItem>())
         {
             Gather(menu, "");
         }
@@ -236,7 +244,7 @@ public partial class MainWindow
             {
                 foreach (var command in plugin.Contribution.Commands)
                 {
-                    commands.Add(new("插件 · " + command.Title, command.Shortcut ?? plugin.Id, () => CanRunPlugin(plugin.Id), () => InvokePluginCommandAsync(plugin.Id, command.Id, CapturePluginCommandContext(plugin.Id))));
+                    commands.Add(new("插件 · " + command.Title, PluginShortcutHint(plugin.Id, command) ?? plugin.Id, () => CanRunPlugin(plugin.Id), () => InvokePluginCommandAsync(plugin.Id, command.Id, CapturePluginCommandContext(plugin.Id))));
                 }
             }
         }

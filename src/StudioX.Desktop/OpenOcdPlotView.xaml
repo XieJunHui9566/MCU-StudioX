@@ -29,7 +29,7 @@
       <StackPanel
         Margin="0,0,0,8">
         <TextBlock
-          Text="OpenOCD 变量绘图"
+          Text="OpenOCD 绘图"
           FontSize="20"
           FontWeight="SemiBold" />
         <TextBlock

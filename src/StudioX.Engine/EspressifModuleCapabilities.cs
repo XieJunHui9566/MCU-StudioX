@@ -8,7 +8,7 @@ public sealed record EspressifModuleCapabilities(string Target, int[] FlashSizes
 {
     internal static EspressifModuleCapabilities ForTarget(string target)
     {
-        if (target is not ("esp32" or "esp32s3" or "esp32p4" or "esp32c3" or "esp32c5" or "esp32c6" or "esp8266"))
+        if (target is not ("esp32" or "esp32s3" or "esp32p4" or "esp32c3" or "esp32c5" or "esp32c6"))
         {
             throw new StudioXException("ESP_MODULE_TARGET", "内置 SDK 未支持此模块目标。");
         }
@@ -23,7 +23,7 @@ public sealed record EspressifModuleCapabilities(string Target, int[] FlashSizes
         };
         return new(target, new[] { 1, 2, 4, 8, 16, 32, 64, 128 }.Where(size => size <= maximumFlashMb).ToArray(),
             target == "esp32s3" ? ["qio", "qout", "dio", "dout", "opi"] : ["qio", "qout", "dio", "dout"],
-            target is "esp32" or "esp32c3" or "esp8266" ? [20, 26, 40, 80] :
+            target is "esp32" or "esp32c3" ? [20, 26, 40, 80] :
             [20, 40, 80],
             target switch
             {

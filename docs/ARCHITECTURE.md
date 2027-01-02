@@ -51,7 +51,7 @@ Engine 生成分层 CMake：根 `CMakeLists.txt` 交给用户维护，`device/CM
 
 ## 设备与实用工具
 
-工程版本管理：WorkbenchService 向 ProjectService 注入内置 Git 初始化服务，在新工程 staging 内创建独立仓库后再发布到目标目录；失败不留下半成品工程。Git 位于 `runtime/git`，与芯片包、编译器工具锁分离。ProjectTerminalService 管理每工程一个持久 CMD 会话，Foundation 的 Windows ConPTY 提供标准控制台交互与 Job 进程树回收，Application 的 ConsoleScreen 解释 VT 显示，Desktop 仅负责输入、着色、滚动和入口。后台持续排空输出，有界历史与版本缓存避免无限内存增长。见 [Git 与工程终端](GIT-TERMINAL.md)。
+工程版本管理由 WorkbenchService 提供共用的 ProjectGitService。新建与打开独立工程默认自动初始化本地仓库，可在「工具 → Git 与协作」关闭。已有仓库和父仓库保持原样。再生成恢复点保存在本机用户目录，记录分支和提交，恢复时重新核对版本和文件内容。Git 位于 `runtime/git`，与芯片包、编译器工具锁分离。ProjectTerminalService 管理每工程一个持久 CMD 会话，Foundation 的 Windows ConPTY 提供标准控制台交互与 Job 进程树回收，Application 的 ConsoleScreen 解释 VT 显示，Desktop 仅负责输入、着色、滚动和入口。后台持续排空输出，有界历史与版本缓存避免无限内存增长。见 [Git 与工程终端](GIT-TERMINAL.md)。
 
 编辑工作区的代码提示由 Application/CodeIntelligence 管理内置 clangd 子进程、编译分析参数、工程源码索引、所有打开文档的同步和请求取消；Desktop 传递内存快照与位置，呈现补全、参数、悬停与声明/定义导航。Application 校验跳转目标，只读开放内置标准头文件；Desktop 维护标签和文本锚点导航历史。工程数据与语言缓存分离，不依赖 VS Code、Node 或全局 PATH。已配置的普通器件 CMake、Keil 移植和 CubeMX 工程使用真实编译数据库；ESP 工程使用原生数据库与对应分析兼容配置，SDCC 保留专门的通用 C 分析。诊断与条件编译灰化共享当前工程和文档快照。
 

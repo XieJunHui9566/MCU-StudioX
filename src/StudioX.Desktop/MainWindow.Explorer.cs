@@ -11,6 +11,11 @@ using StudioX.Foundation;
 
 public partial class MainWindow
 {
+    private enum ExplorerCreation
+    {
+        File, Markdown, Folder
+    }
+
     private ContextMenu? explorerMenu;
     private ProjectEntry? explorerMenuEntry;
     private bool explorerMouseContext;
@@ -44,8 +49,9 @@ public partial class MainWindow
             await ImportAg32ConfigurationAsync(root, await Ag32ConfigurationFile.ReadAsync(path, token), token);
         });
         menu.Items.Add(new Separator());
-        var file = Add("新建文件…", "", (entry, token) => CreateExplorerEntryAsync(entry, false, token));
-        var folder = Add("新建文件夹…", "", (entry, token) => CreateExplorerEntryAsync(entry, true, token));
+        var file = Add("新建文件…", "", (entry, token) => CreateExplorerEntryAsync(entry, ExplorerCreation.File, token));
+        var markdown = Add("新建 Markdown 文档…", "", (entry, token) => CreateExplorerEntryAsync(entry, ExplorerCreation.Markdown, token));
+        var folder = Add("新建文件夹…", "", (entry, token) => CreateExplorerEntryAsync(entry, ExplorerCreation.Folder, token));
         menu.Items.Add(new Separator());
         var copy = Add("复制", "Ctrl+C", (entry, _) =>
         {
@@ -95,7 +101,7 @@ public partial class MainWindow
                 return;
             }
             var target = DestinationFolder(entry);
-            file.IsEnabled = folder.IsEnabled = !services.Debugger.IsActive && ProjectFileService.CanCreateIn(target);
+            file.IsEnabled = markdown.IsEnabled = folder.IsEnabled = !services.Debugger.IsActive && ProjectFileService.CanCreateIn(target);
             rename.IsEnabled = !services.Debugger.IsActive && ProjectFileService.CanRenameEntry(entry.RelativePath);
             copy.IsEnabled = entry.RelativePath.Length > 0;
             try
@@ -185,18 +191,27 @@ public partial class MainWindow
         Clipboard.SetFileDropList(paths);
         Status.Text = "已复制磁盘文件：" + entry.Name;
     }
-    private async Task CreateExplorerEntryAsync(ProjectEntry entry, bool directory, CancellationToken token)
+    private static string MarkdownEntryName(string name) => CodeLanguage.IsMarkdown(name) ? name : name + ".md";
+
+    private async Task CreateExplorerEntryAsync(ProjectEntry entry, ExplorerCreation kind, CancellationToken token)
     {
         EnsureNoActiveDebug();
         var parent = DestinationFolder(entry);
         var logicFolder = currentProjectManifest?.Logic is not null && (parent.Equals("logic", StringComparison.OrdinalIgnoreCase) || parent.StartsWith("logic/", StringComparison.OrdinalIgnoreCase));
-        var suggestedName = directory ? "新建文件夹" : logicFolder ? "user_module.v" : "untitled.c";
-        var dialog = new EntryNameWindow(directory ? "新建文件夹" : "新建文件", "位置：" + (parent.Length == 0 ? "工程根目录" : parent), suggestedName, directory) { Owner = this };
+        var (title, suggestedName) = kind switch
+        {
+            ExplorerCreation.Folder => ("新建文件夹", "新建文件夹"),
+            ExplorerCreation.Markdown => ("新建 Markdown 文档", "新文档.md"),
+            _ => ("新建文件", logicFolder ? "user_module.v" : "untitled.c")
+        };
+        var directory = kind == ExplorerCreation.Folder;
+        var dialog = new EntryNameWindow(title, "位置：" + (parent.Length == 0 ? "工程根目录" : parent), suggestedName, directory) { Owner = this };
         if (dialog.ShowDialog() != true)
         {
             return;
         }
-        await CreateExplorerEntryCoreAsync(parent, dialog.EntryName, directory, token);
+        var name = kind == ExplorerCreation.Markdown ? MarkdownEntryName(dialog.EntryName) : dialog.EntryName;
+        await CreateExplorerEntryCoreAsync(parent, name, directory, token);
     }
     private async Task CreateExplorerEntryCoreAsync(string parent, string name, bool directory, CancellationToken token)
     {
@@ -213,7 +228,8 @@ public partial class MainWindow
         }
         var sourceFile = Path.GetExtension(path).ToLowerInvariant() is ".c" or ".cpp" or ".cc" or ".cxx" or ".s" or ".asm";
         var logicFile = !directory && currentProjectManifest?.Logic is not null && Path.GetExtension(path).ToLowerInvariant() is ".v" or ".sv" or ".ve";
-        Status.Text = "已新建 " + path + (sourceFile ? " · 工程与构建 → 源码登记与编译列表可预览加入编译" : logicFile ? " · 逻辑文件需加入厂商逻辑工程" : "");
+        Status.Text = "已新建 " + path + (sourceFile ? graphicalRoot != null
+            ? " · 请核对厂商源码列表或工程的用户源码登记设置" : " · 工程与构建 → 源码登记与编译列表可预览加入编译" : logicFile ? " · 逻辑文件需加入厂商逻辑工程" : "");
     }
     private async Task PasteExplorerEntriesAsync(ProjectEntry entry, CancellationToken token)
     {
@@ -230,8 +246,9 @@ public partial class MainWindow
         {
             pastedNode.IsSelected = true;
         }
-        Status.Text = $"已粘贴 {paths.Count} 项 · 同名文件保留为副本；可在源码登记与编译列表核对 C/C++ 源码" +
-            (currentProjectManifest?.Logic is not null ? "，逻辑源文件需加入厂商逻辑工程" : "");
+        Status.Text = $"已粘贴 {paths.Count} 项 · 同名文件保留为副本" +
+            (paths.All(CodeLanguage.IsMarkdown) ? "" : "；可在源码登记与编译列表核对 C/C++ 源码" +
+                (currentProjectManifest?.Logic is not null ? "，逻辑源文件需加入厂商逻辑工程" : ""));
     }
     private async Task RenameExplorerEntryAsync(ProjectEntry entry, CancellationToken token)
     {
@@ -269,7 +286,9 @@ public partial class MainWindow
         {
             node.IsSelected = true;
         }
-        Status.Text = "已重命名为 " + renamed + " · 可在源码登记与编译列表预览更新路径；#include 需另行核对";
+        Status.Text = "已重命名为 " + renamed +
+            (!entry.IsDirectory && CodeLanguage.IsMarkdown(previous) && CodeLanguage.IsMarkdown(renamed)
+                ? "" : " · 可在源码登记与编译列表预览更新路径；#include 需另行核对");
     }
     private void RefreshActiveEditorMetadata()
     {
@@ -290,6 +309,7 @@ public partial class MainWindow
         StatusLanguage.Text = IsMicroPythonProject && language == "Python" ? "MicroPython" : language;
         StatusEncoding.Text = encoding;
         ApplyDocumentLanguage();
+        BindMarkdown();
     }
     private async Task RefreshExplorerLanguageAsync(CancellationToken token)
     {

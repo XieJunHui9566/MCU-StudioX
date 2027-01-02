@@ -8,6 +8,8 @@ using StudioX.Application;
 public partial class MainWindow
 {
     private double savedProjectWidth = 230;
+    private double savedSearchWidth = 316;
+    private double savedPluginCatalogWidth = 326;
     private double savedBottomHeight = 150;
     private Task recentPruneTask = Task.CompletedTask;
     private bool recentInitialized;
@@ -54,11 +56,26 @@ public partial class MainWindow
     private void SerialPlot_Click(object sender, RoutedEventArgs e) => ShowDocument(SerialPlotTab);
     private void OpenOcdPlot_Click(object sender, RoutedEventArgs e) => ShowDocument(OpenOcdPlotTab);
     private void Serial_Click(object sender, RoutedEventArgs e) => ShowDocument(SerialTab);
-    private void Extensions_Click(object sender, RoutedEventArgs e) => ShowDocument(ExtensionsTab);
+    private void Extensions_Click(object sender, RoutedEventArgs e)
+    {
+        if (ReferenceEquals(sender, ExtensionsRailButton) && PluginCatalog.IsVisible)
+        {
+            HideProjectPanel();
+        }
+        else
+        {
+            ShowPluginCatalog();
+        }
+    }
+    private void ShowPluginCatalog()
+    {
+        SelectLeftTool(PluginCatalog);
+        PluginCatalog.FocusSearch();
+    }
     private void ShowBuildLog_Click(object sender, RoutedEventArgs e) => ShowBottom(0);
     private async void ProjectTerminal_Click(object sender, RoutedEventArgs e)
     {
-        ShowBottom(3, 310);
+        ShowBottom(3);
         await ProjectTerminal.EnsureStartedAsync();
     }
     private async void ProjectTerminalTab_GotFocus(object sender, RoutedEventArgs e)
@@ -90,18 +107,68 @@ public partial class MainWindow
     }
     private void ToggleProject_Click(object sender, RoutedEventArgs e)
     {
-        if (ProjectPanel.Visibility == Visibility.Visible)
+        if (ProjectPage.IsVisible)
         {
-            savedProjectWidth = Math.Max(180, ProjectColumn.Width.Value);
-            ProjectColumn.Width = new GridLength(0);
-            ProjectSplitterColumn.Width = new GridLength(0);
-            ProjectPanel.Visibility = Visibility.Collapsed;
+            HideProjectPanel();
         }
         else
         {
-            ProjectColumn.Width = new GridLength(savedProjectWidth);
-            ProjectSplitterColumn.Width = new GridLength(4);
-            ProjectPanel.Visibility = Visibility.Visible;
+            ShowLeftPanel(search: false);
+            LeftToolTabs.SelectedIndex = 0;
+        }
+    }
+    private void SearchRail_Click(object sender, RoutedEventArgs e)
+    {
+        if (WorkspaceSearch.IsVisible)
+        {
+            HideProjectPanel();
+        }
+        else
+        {
+            ShowWorkspaceSearch(WorkspaceSearch.IsReplacing, useSelection: false);
+        }
+    }
+    private void HideProjectPanel_Click(object sender, RoutedEventArgs e) => HideProjectPanel();
+    private void RememberLeftWidth()
+    {
+        if (ProjectPanel.Visibility != Visibility.Visible)
+        {
+            return;
+        }
+        if (WorkspaceSearch.Visibility == Visibility.Visible)
+        {
+            savedSearchWidth = ProjectColumn.Width.Value;
+        }
+        else if (PluginCatalog.Visibility == Visibility.Visible)
+        {
+            savedPluginCatalogWidth = ProjectColumn.Width.Value;
+        }
+        else
+        {
+            savedProjectWidth = ProjectColumn.Width.Value;
+        }
+    }
+    private void ShowLeftPanel(bool search) => SelectLeftTool(search ? WorkspaceSearch : LeftToolTabs);
+    private void SelectLeftTool(FrameworkElement panel)
+    {
+        RememberLeftWidth();
+        LeftToolTabs.Visibility = panel == LeftToolTabs ? Visibility.Visible : Visibility.Collapsed;
+        WorkspaceSearch.Visibility = panel == WorkspaceSearch ? Visibility.Visible : Visibility.Collapsed;
+        PluginCatalog.Visibility = panel == PluginCatalog ? Visibility.Visible : Visibility.Collapsed;
+        ProjectColumn.Width = new GridLength(panel == WorkspaceSearch ? savedSearchWidth :
+            panel == PluginCatalog ? savedPluginCatalogWidth : savedProjectWidth);
+        ProjectSplitterColumn.Width = new GridLength(4);
+        ProjectPanel.Visibility = Visibility.Visible;
+    }
+    private void HideProjectPanel()
+    {
+        RememberLeftWidth();
+        ProjectColumn.Width = new GridLength(0);
+        ProjectSplitterColumn.Width = new GridLength(0);
+        ProjectPanel.Visibility = Visibility.Collapsed;
+        if (CanFindSource)
+        {
+            FocusDocument();
         }
     }
     private async Task RefreshRecentAsync(CancellationToken token)
@@ -143,7 +210,7 @@ public partial class MainWindow
     }
     private async void RecentProject_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is not Button { Tag: string directory })
+        if (sender is not FrameworkElement { Tag: string directory })
         {
             return;
         }
@@ -155,7 +222,7 @@ public partial class MainWindow
             }
             try
             {
-                await OpenProjectAsync(directory, token);
+                await OpenSelectedProjectAsync(directory, token);
             }
             catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
             {
@@ -207,8 +274,19 @@ public partial class MainWindow
             }
             return;
         }
+        if (Keyboard.Modifiers == ModifierKeys.Alt && OpenMainMenu(e.Key == Key.System ? e.SystemKey : e.Key))
+        {
+            e.Handled = true;
+            return;
+        }
         if (HandleDebugKey(e))
         {
+            return;
+        }
+        if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.X)
+        {
+            ShowPluginCatalog();
+            e.Handled = true;
             return;
         }
         if (CanFindSource && Keyboard.Modifiers == ModifierKeys.Control && e.Key is Key.F or Key.H)

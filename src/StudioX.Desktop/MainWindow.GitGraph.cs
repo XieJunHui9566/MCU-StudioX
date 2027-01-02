@@ -8,8 +8,80 @@ public partial class MainWindow
 {
     private async void GitGraph_Click(object sender, RoutedEventArgs e)
     {
+        var fromSnapshots = GitSnapshotsHost.Visibility == Visibility.Visible;
+        CloseGitSnapshots();
         ShowDocument(GitGraphTab);
-        await GitGraph.EnsureLoadedAsync();
+        if (fromSnapshots)
+        {
+            await GitGraph.RefreshAsync();
+        }
+        else
+        {
+            await GitGraph.EnsureLoadedAsync();
+        }
+    }
+
+    private void ShowAutoGit(bool enabled)
+    {
+        AutoGitMenu.IsChecked = enabled;
+        // 工作台的菜单模板自绘，不显示系统的勾选标记。
+        AutoGitMenu.InputGestureText = enabled ? "已开启" : "已关闭";
+    }
+
+    private async Task LoadAutoGitAsync(CancellationToken token)
+    {
+        try
+        {
+            ShowAutoGit(await services.ProjectGit.IsEnabledAsync(token));
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            ShowAutoGit(false);
+            Log("读取自动初始化 Git 设置失败，未开启自动建仓。" + error);
+        }
+    }
+
+    private async void AutoGit_Click(object sender, RoutedEventArgs e)
+    {
+        var enabled = AutoGitMenu.IsChecked;
+        AutoGitMenu.IsEnabled = false;
+        try
+        {
+            await services.ProjectGit.SetEnabledAsync(enabled);
+            ShowAutoGit(enabled);
+            Status.Text = enabled ? "下次打开或新建独立工程时自动初始化 Git。" : "已关闭自动初始化 Git，已有仓库保持不变。";
+        }
+        catch (Exception error)
+        {
+            ShowAutoGit(!enabled);
+            Log(error.ToString());
+            Status.Text = "无法保存自动初始化 Git 设置。" + error.Message;
+        }
+        finally
+        {
+            AutoGitMenu.IsEnabled = true;
+        }
+    }
+
+    private async Task InitializeProjectGitAsync(string directory, CancellationToken token)
+    {
+        try
+        {
+            if (!await services.ProjectGit.EnsureInitializedAsync(directory, token))
+            {
+                return;
+            }
+            Log("已在工程目录初始化本地 Git 仓库。可以在「工具 → Git 与协作」关闭自动初始化。");
+            if (GitGraphTab.IsSelected && GitGraph.RepositoryDirectory == directory)
+
+            {
+                await GitGraph.RefreshAsync();
+            }
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            Log("自动初始化本地 Git 仓库失败，工程仍可使用。" + error);
+        }
     }
 
     private async Task<bool> PrepareGitStageAsync(CancellationToken token)
@@ -100,17 +172,8 @@ public partial class MainWindow
                 return;
             }
             SetProjectDetailsMode(project);
-            WindowProjectTitle.Text = project.Name;
-            Title = project.Name + " — MCU StudioX";
+            UpdateProjectLabels(project);
             await PopulateProjectTreeAsync(project.Name, token: token);
-            BuildConfiguration.Text = project.Kind == ProjectKind.Zephyr
-                ? project.Name + " · Zephyr"
-                : project.Name + " · " + (project.CubeMx?.ConfigurePreset ?? project.CubeMx?.BuildType ?? "Debug");
-            DeviceLabel.Text = project.Kind == ProjectKind.Zephyr && project.Zephyr?.FormatVersion != 2
-                ? "板级目标 / " + project.Zephyr!.BoardTarget : "器件 / " + project.DeviceId;
-            ToolsetLabel.Text = project.Kind == ProjectKind.Zephyr
-                ? "Zephyr " + project.Zephyr!.ZephyrVersion + " · " + project.DeviceId
-                : $"开发环境组件 / {project.ToolsetId} {project.ToolsetVersion}";
             await services.Debugger.OpenProjectAsync(directory, token);
             if (!IsCurrentProject())
             {

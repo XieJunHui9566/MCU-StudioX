@@ -3,6 +3,10 @@ namespace StudioX.Engine;
 public sealed record CubeMxInspection(string Directory, string Name, string Device, string IocFile,
     string ToolchainFile, IReadOnlyList<string> ConfigurePresets)
 {
+    public bool PresetsPending
+    {
+        get; internal init;
+    }
     public bool? KeepUserCode
     {
         get; init;

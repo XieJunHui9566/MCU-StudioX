@@ -98,6 +98,12 @@ public sealed class Ag32PinPlanService(ToolsetCatalog tools)
         => Task.Run(() => ApplyCoreAsync(Path.GetFullPath(root), snapshot.SourceSha256, snapshot, pins.ToArray(), clocks,
             analog, uarts.ToArray(), token, buses.ToArray(), timers.ToArray(), peripherals), token);
 
+    public static void ValidateInterconnect(Ag32PinPlanSnapshot snapshot, Ag32InterconnectLink[] links)
+    {
+        var plan = snapshot.Interconnect ?? throw new StudioXException("AG32_INTERCONNECT", "请先读取自定义逻辑工程。");
+        Ag32InterconnectGenerator.Validate(snapshot, plan, links, plan.Ips);
+    }
+
     public static Ag32InterconnectPreview PreviewInterconnect(Ag32PinPlanSnapshot snapshot, Ag32InterconnectLink[] links)
         => Ag32InterconnectGenerator.Preview(snapshot, links);
 
@@ -417,14 +423,7 @@ public sealed class Ag32PinPlanService(ToolsetCatalog tools)
             var converterSource = Ag32CustomPinPorts.ConverterSource(source, aliases);
             await File.WriteAllBytesAsync(PathBoundary.Resolve(staging, "pins.ve"), converterSource, token);
             var macroArguments = context.Logic is null ? await Ag32PeripheralSupport.PrepareLogicAsync(staging, source, token) : ["-s", "-m", "user_logic.v"];
-            var converter = await new ProcessRunner().RunAsync(new(context.Tools.Tool("python"),
-                ["-I", "-B", "-X", "utf8", context.Tools.Tool("converter"), "-d", snapshot.TargetDevice,
-                    .. macroArguments, "-c", "pins.hx", "pins.ve", "pins.vx", "-x", "pins.vex"], staging,
-                TimeSpan.FromMinutes(2), ToolsetEnvironment.Create(context.Tools),
-                RemoveEnvironment: ToolsetEnvironment.AmbientVariables.Append("ALTA_HOME").ToArray())
-            {
-                WriteDirectories = [staging]
-            }, token);
+            var converter = await Ag32VeConverter.RunAsync(context.Tools, snapshot.TargetDevice, staging, token, macroArguments);
             var diagnostics = converter.StandardOutput + converter.StandardError;
             await File.WriteAllTextAsync(PathBoundary.Resolve(staging, "converter.log"), diagnostics, token);
             if (!converter.Success || converter.OutputTruncated || diagnostics.Contains("is ignored because no IP macro is specified", StringComparison.Ordinal))

@@ -34,7 +34,7 @@ public partial class MainWindow
         });
         buildAssemblyLayout.Children.Add(editors);
         var splitter = new GridSplitter { HorizontalAlignment = HorizontalAlignment.Stretch, ResizeDirection = GridResizeDirection.Columns, ResizeBehavior = GridResizeBehavior.PreviousAndNext };
-        splitter.SetResourceReference(BackgroundProperty, "Border");
+        splitter.SetResourceReference(StyleProperty, "PaneSplitter");
         Grid.SetColumn(splitter, 1);
         buildAssemblyLayout.Children.Add(splitter);
         Grid.SetColumn(buildAssembly, 2);

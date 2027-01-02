@@ -96,6 +96,7 @@ public partial class Ag32PinPlanningView : UserControl
             PlannerStatus.Text = snapshot.Diagnostics.Length == 0
                 ? ""
                 : string.Join("\n", snapshot.Diagnostics);
+            RefreshClockPresentation();
             UpdateDiagram();
             if (diagramPinCount != snapshot.Pins.Length)
             {
@@ -105,23 +106,33 @@ public partial class Ag32PinPlanningView : UserControl
                 ResetDiagramPosition();
                 diagramPinCount = snapshot.Pins.Length;
             }
-            SetBusy(busy);
         }
         finally
         {
             loading = false;
         }
-        RefreshClockPresentation();
     }
 
     public void SetBusy(bool value)
     {
+        if (busy == value)
+        {
+            return;
+        }
         busy = value;
         if (value)
         {
             ClosePinMenu();
         }
-        var editable = !value && Snapshot?.CanEdit == true;
+        if (Snapshot is not null)
+        {
+            RefreshPresentation();
+        }
+    }
+
+    private void RefreshPresentation()
+    {
+        var editable = !busy && Snapshot?.CanEdit == true;
         InterruptRows.IsEnabled = editable;
         VerilogPinPicker.IsEnabled = editable && VerilogBitPicker.SelectedItem is not null;
         HseClock.IsEnabled = SysClock.IsEnabled = BusClock.IsEnabled = editable;
@@ -131,15 +142,21 @@ public partial class Ag32PinPlanningView : UserControl
         PinPull.IsEnabled = PinDirection.IsEnabled;
         PinOutputType.IsEnabled = PinDirection.IsEnabled && assignments.FirstOrDefault(item => item.PinNumber == selectedPin)?.Direction != "INPUT";
         PinExtraFields.IsEnabled = PinDirection.IsEnabled;
-        PackageDiagram.IsEnabled = !value;
+        PackageDiagram.IsEnabled = !busy;
         var uartError = UpdateUartPresentation();
         var busError = UpdateBusPresentation();
         var timerError = UpdateTimerPresentation();
         var systemError = UpdateSystemPresentation(editable);
         if (UsesCustomLogic)
-
         {
-            systemError = Ag32PinPlanService.CustomLogicConflict(GetAnalog(), setupDraft) ?? systemError;
+            try
+            {
+                systemError = Ag32PinPlanService.CustomLogicConflict(GetAnalog(), setupDraft) ?? systemError;
+            }
+            catch (StudioXException error)
+            {
+                systemError = error.Message;
+            }
         }
         if (conflicts.Length == 0)
         {
@@ -149,7 +166,7 @@ public partial class Ag32PinPlanningView : UserControl
             ConflictStatus.Visibility = global is null || (systemError is null && shownInline) ? Visibility.Collapsed : Visibility.Visible;
         }
         SavePlanButton.IsEnabled = editable && conflicts.Length == 0 && clockError is null && uartError is null && busError is null && timerError is null && systemError is null;
-        ReloadPlanButton.IsEnabled = !value;
+        ReloadPlanButton.IsEnabled = !busy;
         RecommendedClocks.IsEnabled = editable && RecommendedClocks.Items.Count != 0;
         ApplyRecommendedClockButton.IsEnabled = editable && conflicts.Length == 0 && uartError is null && busError is null && timerError is null && systemError is null && RecommendedClocks.SelectedItem is Ag32ClockRecommendation;
         UpdateTimingPresentation();
@@ -247,10 +264,7 @@ public partial class Ag32PinPlanningView : UserControl
         }
         var anchor = PackageDiagram.Children.OfType<Button>().Single(button => Equals(button.Tag, number));
         var menuGeneration = pinMenuGeneration;
-        var menuFunctions = snapshot.Functions.Length <= 350 ? snapshot.Functions : snapshot.Functions.Where(function =>
-            !function.IsVerilog || function.Name == VerilogBitPicker.SelectedValue as string ||
-            assignments.Any(item => item.PinNumber == number && item.Function == function.Name)).ToArray();
-        var menu = new Ag32PinFunctionMenu(anchor, pin, menuFunctions, assignments, snapshot.CanEdit,
+        var menu = new Ag32PinFunctionMenu(anchor, pin, snapshot.Functions, assignments, snapshot.CanEdit,
             function =>
             {
                 if (menuGeneration == pinMenuGeneration)
@@ -311,8 +325,7 @@ public partial class Ag32PinPlanningView : UserControl
         }
         selectedPin = pin.Number;
         SelectInspectorForPin(function?.Name);
-        MarkChanged();
-        UpdateDiagram();
+        MarkChanged(diagram: true);
     }
 
     private void UpdateDiagram()
@@ -359,16 +372,17 @@ public partial class Ag32PinPlanningView : UserControl
         RefreshBusPins();
         RefreshTimerPins();
         RefreshVerilogPins();
+        var byPin = assignments.ToLookup(item => item.PinNumber);
         PackageDiagram.SetPins(Snapshot.Pins.Select(pin => new Ag32PackagePinVisual(pin.Number, pin.CanAssign,
             UsbPad(pin.Number) ?? analogPins.GetValueOrDefault(pin.Number) ??
-            string.Join(", ", assignments.Where(item => item.PinNumber == pin.Number).Select(item => item.Name is { } name ? name + " · " + Ag32PinFunctionLabels.Compact(item.Function) : Ag32PinFunctionLabels.Compact(item.Function))),
+            string.Join(", ", byPin[pin.Number].Select(item => item.Name is { } name ? name + " · " + Ag32PinFunctionLabels.Compact(item.Function) : Ag32PinFunctionLabels.Compact(item.Function))),
             ConflictForPin(pin.Number))
         {
             FixedPin = pin.FixedPin,
             AlternateFunction = pin.AlternateFunction
         }).ToArray(),
             selectedPin);
-        SetBusy(busy);
+        RefreshPresentation();
         UpdatePinDetails();
     }
 
@@ -378,7 +392,7 @@ public partial class Ag32PinPlanningView : UserControl
         return messages.Length == 0 ? null : string.Join("\n", messages);
     }
 
-    private void MarkChanged()
+    private void MarkChanged(bool diagram = false, bool clocks = false)
     {
         if (!loading)
         {
@@ -386,7 +400,19 @@ public partial class Ag32PinPlanningView : UserControl
             uartResult = null;
             PlannerStatus.Text = "有未保存的更改。";
             VexButton.IsEnabled = SdcButton.IsEnabled = false;
-            RefreshClockPresentation();
+            // 一次修改只校验一次外设。纯引脚或串口编辑无需重建时钟推荐列表。
+            if (clocks)
+            {
+                RefreshClockPresentation();
+            }
+            if (diagram)
+            {
+                UpdateDiagram();
+            }
+            else
+            {
+                RefreshPresentation();
+            }
         }
     }
 
@@ -468,7 +494,7 @@ public partial class Ag32PinPlanningView : UserControl
     private void PinFilter_Changed(object sender, TextChangedEventArgs e) =>
         System.Windows.Data.CollectionViewSource.GetDefaultView(assignments).Refresh();
 
-    private void Clock_Changed(object sender, TextChangedEventArgs e) => MarkChanged();
+    private void Clock_Changed(object sender, TextChangedEventArgs e) => MarkChanged(clocks: true);
     private void PinName_Changed(object sender, TextChangedEventArgs e) => ChangePinDetails();
     private void PinDirection_Changed(object sender, SelectionChangedEventArgs e) => ChangePinDetails();
     private void PinSlew_Changed(object sender, RoutedEventArgs e) => ChangePinDetails();
@@ -499,8 +525,7 @@ public partial class Ag32PinPlanningView : UserControl
         assignments[assignments.IndexOf(old)] = updated;
         AssignmentsGrid.SelectedItem = updated;
         loading = false;
-        MarkChanged();
-        UpdateDiagram();
+        MarkChanged(diagram: true);
     }
     private void Save_Click(object sender, RoutedEventArgs e)
     {

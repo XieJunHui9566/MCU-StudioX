@@ -51,38 +51,27 @@ public sealed class ZephyrBuildService(string userDataDirectory)
             }
         }
 
+        var workspace = new ZephyrBuildWorkspace(userDataDirectory, root);
+        using var lease = ToolUsageLease.Acquire(workspace.Owner, maintenance: true);
         Invalidate(root);
         var published = PathBoundary.Resolve(root, ".build/zephyr");
         Directory.CreateDirectory(published);
         var logPath = Path.Combine(published, "build.log");
         var log = new StringBuilder();
         // Windows 版 binutils 仍有传统路径长度约束；缩短目录并优先使用原生短路径。
-        var cache = Path.Combine(userDataDirectory, "zephyr", "r", Guid.NewGuid().ToString("N")[..16]);
-        if (Directory.Exists(cache) || File.Exists(cache))
-        {
-            throw new StudioXException("ZEPHYR_CACHE_EXISTS", "构建临时目录已存在，请重新编译。");
-        }
-        var source = Path.Combine(cache, "src");
-        var build = Path.Combine(cache, "build");
-        Directory.CreateDirectory(source);
+        var cache = workspace.DirectoryPath;
+        var source = workspace.Source;
+        var build = workspace.Build;
         try
         {
-            var stamp = await ZephyrSourceSnapshot.HashAsync(root, token);
-            foreach (var relative in ZephyrSourceSnapshot.Files(root, token))
-            {
-                token.ThrowIfCancellationRequested();
-                var destination = PathBoundary.Resolve(source, relative);
-                Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-                File.Copy(PathBoundary.Resolve(root, relative), destination);
-            }
-            if (stamp != await ZephyrSourceSnapshot.HashAsync(source, token) || stamp != await ZephyrSourceSnapshot.HashAsync(root, token))
-            {
-                throw new StudioXException("ZEPHYR_SOURCE_CHANGED", "准备构建快照期间工程发生变化，请重新编译。");
-            }
+            using var session = new CMakeBuildSession(userDataDirectory, cache, build, tools);
+            var inputs = await ZephyrSourceSnapshot.CaptureAsync(root, token);
+            var stamp = inputs.Stamp;
+            var reuse = await workspace.PrepareAsync(inputs, project, tools, session.Ninja, token);
             var nativeSource = ZephyrNativePath.Resolve(source);
-            Directory.CreateDirectory(build);
             var nativeBuild = ZephyrNativePath.Resolve(build);
-            var compatibility = await ZephyrCmakeCompatibility.WriteAsync(cache, token);
+            var compatibility = reuse ? ZephyrNativePath.Resolve(PathBoundary.Resolve(cache, "studiox-paths.cmake"))
+                : await ZephyrCmakeCompatibility.WriteAsync(cache, token);
             string Display(string value) => value.Replace(nativeSource, root.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase)
                 .Replace(source.Replace('\\', '/'), root.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase)
                 .Replace(source, root, StringComparison.OrdinalIgnoreCase);
@@ -94,6 +83,33 @@ public sealed class ZephyrBuildService(string userDataDirectory)
             environment["ZEPHYR_TOOLCHAIN_VARIANT"] = "zephyr";
             environment["PYTHONHOME"] = pythonHome;
             environment["PYTHONPATH"] = zephyr + "/scripts";
+            if (OperatingSystem.IsWindows())
+            {
+                // Kconfig 在正式写入前会先向 os.devnull 试写，触发全部符号的诊断。
+                // 容器不能打开 Windows 全局 NUL。只将这一进程的预写重定向到临时构建区。
+                // 已核验无链接的 SDK 源码使用同一绝对短路径记录依赖，避免 Python 为数千个
+                // Kconfig 输入反复向上解析容器不可读的安装目录。其余路径和严格解析保持原样。
+                var helper = Directory.CreateDirectory(Path.Combine(cache, "python-compat")).FullName;
+                if (!reuse)
+                {
+                    await File.WriteAllTextAsync(Path.Combine(helper, "sitecustomize.py"), """
+                    import os, sys
+                    if (os.path.basename(sys.argv[0]) == "kconfig.py" and
+                            "KCONFIG_BINARY_DIR" in os.environ and "srctree" in os.environ):
+                        os.devnull = os.path.join(os.environ["KCONFIG_BINARY_DIR"], "studiox-discard.config")
+                        _tree = os.path.normcase(os.path.abspath(os.environ["srctree"])) + os.sep
+                        _resolve = os.path.realpath
+                        def _sdk_path(path, *, strict=False):
+                            if not strict and isinstance(path, str):
+                                absolute = os.path.abspath(path)
+                                if os.path.normcase(absolute).startswith(_tree):
+                                    return absolute
+                            return _resolve(path, strict=strict)
+                        os.path.realpath = _sdk_path
+                    """ + "\n", token);
+                }
+                environment["PYTHONPATH"] = ZephyrNativePath.Resolve(helper) + ";" + environment["PYTHONPATH"];
+            }
             var removed = ToolsetEnvironment.AmbientVariables.Concat(new[] { "BOARD", "BOARD_ROOT", "CONF_FILE", "EXTRA_CONF_FILE", "DTC_OVERLAY_FILE",
                 "EXTRA_DTC_OVERLAY_FILE", "ZEPHYR_MODULES", "ZEPHYR_EXTRA_MODULES", "ZEPHYR_BASE", "ZEPHYR_SDK_INSTALL_DIR",
                 "ZEPHYR_TOOLCHAIN_VARIANT", "WEST_CONFIG_LOCAL", "SOC_ROOT", "ARCH_ROOT", "DTS_ROOT", "TOOLCHAIN_ROOT", "SHIELD", "SNIPPET" }).ToArray();
@@ -107,7 +123,7 @@ public sealed class ZephyrBuildService(string userDataDirectory)
                     }
                     output?.Report(Display(text));
                 });
-                var result = await new ProcessRunner().RunAsync(new(tools.Tool("cmake"), arguments, source, TimeSpan.FromMinutes(10),
+                var result = await session.RunAsync(new(tools.Tool("cmake"), arguments, source, TimeSpan.FromMinutes(10),
                     environment, RemoveEnvironment: removed, Output: capture, StreamCompleteOutput: true)
                 {
                     WriteDirectories = [build]
@@ -115,7 +131,14 @@ public sealed class ZephyrBuildService(string userDataDirectory)
                 return result;
             }
             output?.Report($"Zephyr {settings.ZephyrVersion} · {project.DeviceId} · 自定义板 {settings.BoardTarget}");
-            var result = await RunAsync([.. ToolsetEnvironment.CMakeRegistryOptions, "-S", nativeSource, "-B", nativeBuild, "-G", "Ninja", "-DBOARD=" + settings.BoardTarget,
+            var incremental = reuse && !configureOnly;
+            if (incremental)
+            {
+                const string notice = "Zephyr 已校验上次构建图，使用 Ninja 增量编译。";
+                log.AppendLine(notice);
+                output?.Report(notice);
+            }
+            var result = incremental ? null : await RunAsync([.. ToolsetEnvironment.CMakeRegistryOptions, "-S", nativeSource, "-B", nativeBuild, "-G", "Ninja", "-DBOARD=" + settings.BoardTarget,
                 "-DZEPHYR_BASE=" + zephyr, "-DZephyr_DIR=" + zephyr + "/share/zephyr-package/cmake",
                 "-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF", "-DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF",
                 "-DZEPHYR_MODULES=" + string.Join(';', modules), "-DZEPHYR_SDK_INSTALL_DIR=" + sdk,
@@ -123,10 +146,11 @@ public sealed class ZephyrBuildService(string userDataDirectory)
                 "-DPYTHON_EXECUTABLE=" + pythonHome + "/python.exe", "-DCMAKE_MAKE_PROGRAM=" + ZephyrNativePath.Resolve(tools.Tool("ninja")),
                 "-DCMAKE_PROJECT_Zephyr-Kernel_INCLUDE=" + compatibility,
                 "-DUSER_CACHE_DIR=" + nativeBuild + "/cache", "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"]);
-            if (result.Success && !configureOnly)
+            if (result is null || result.Success && !configureOnly)
             {
-                result = await RunAsync(["--build", nativeBuild, "--parallel", Math.Min(Environment.ProcessorCount, 8).ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+                result = await RunAsync(["--build", nativeBuild, "--parallel", BuildParallelism.CompileJobsArgument]);
             }
+            session.Dispose();
             if (await ProjectService.ReadAsync(root, token) != project || stamp != await ZephyrSourceSnapshot.HashAsync(root, token))
             {
                 throw new StudioXException("ZEPHYR_SOURCE_CHANGED", "构建期间工程或板级配置发生变化，未发布构建产物，请重新编译。");
@@ -135,6 +159,7 @@ public sealed class ZephyrBuildService(string userDataDirectory)
             (string Source, string ElfSha256)? evidence = null;
             if (result.Success)
             {
+                var tree = await workspace.FingerprintAsync(token);
                 await ZephyrAnalysisExporter.ExportAsync(root, source, build, token);
                 foreach (var name in new[] { "zephyr.dts", ".config", "zephyr.elf", "zephyr.bin", "zephyr.hex", "zephyr.map" })
                 {
@@ -161,6 +186,13 @@ public sealed class ZephyrBuildService(string userDataDirectory)
                     await using var input = File.OpenRead(elf);
                     evidence = (stamp, Convert.ToHexString(await SHA256.HashDataAsync(input, token)));
                 }
+                if (await ProjectService.ReadAsync(root, token) != project ||
+                    stamp != await ZephyrSourceSnapshot.HashAsync(root, token) || stamp != await ZephyrSourceSnapshot.HashAsync(source, token))
+
+                {
+                    throw new StudioXException("ZEPHYR_SOURCE_CHANGED", "发布期间 Zephyr 工程或快照发生变化，请重新编译。");
+                }
+                await workspace.CommitAsync(tree, token);
             }
             var mappedLog = Display(log.ToString());
             return new(result.Success, mappedLog, artifacts, logPath, result.ExitCode, result.TimedOut)
@@ -177,11 +209,6 @@ public sealed class ZephyrBuildService(string userDataDirectory)
         finally
         {
             await File.WriteAllTextAsync(logPath, log.ToString(), CancellationToken.None);
-            // 缓存目录由本次调用创建，删除前不使用来自工程的路径。
-            if (Directory.Exists(cache))
-            {
-                Directory.Delete(cache, true);
-            }
         }
     }
 

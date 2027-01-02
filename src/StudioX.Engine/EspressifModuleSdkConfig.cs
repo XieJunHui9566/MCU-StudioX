@@ -181,6 +181,14 @@ internal static class EspressifModuleSdkConfig
     {
         var settings = module.Settings;
         using var description = JsonDocument.Parse(await File.ReadAllTextAsync(PathBoundary.Resolve(root, ".build/project_description.json"), token));
+        // 迁移过来的固件即使源码未变，也不能使用另一工程的 SDK 描述通过下载预检。
+        if (description.RootElement.TryGetProperty("project_path", out var projectPath) &&
+            (projectPath.ValueKind != JsonValueKind.String || !Path.IsPathFullyQualified(projectPath.GetString()!) ||
+             !EspressifPathIdentity.AreEqual(projectPath.GetString()!, root)))
+
+        {
+            throw Invalid("SDK 描述属于其他工程目录，请在当前目录重新编译。");
+        }
         if (!description.RootElement.TryGetProperty("config_file", out var field) || field.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(field.GetString()))
         {
             throw Invalid("原生 SDK 没有报告实际配置文件。");

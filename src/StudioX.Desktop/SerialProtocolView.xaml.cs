@@ -17,6 +17,19 @@ public partial class SerialProtocolView : UserControl
     public SerialProtocolView()
     {
         InitializeComponent();
+        foreach (FrameworkElement section in ProtocolBody.Children)
+        {
+            if (section != FrameScroll)
+            {
+                section.SizeChanged += (_, _) =>
+                            {
+                                // 工具栏可换行，帧列表和详情始终保留可读区域，滚动由外层串口页承担。
+                                var tools = ProtocolBody.Children.Cast<FrameworkElement>()
+                                    .Where(c => c != FrameScroll).Sum(c => c.DesiredSize.Height);
+                                MinHeight = Math.Ceiling(tools + 180 + ProtocolBody.Margin.Top);
+                            };
+            }
+        }
         DecoderPicker.ItemsSource = new[] { new Choice<SerialProtocol>(SerialProtocol.None, "关闭解析"), new(SerialProtocol.ModbusRtu, "Modbus RTU"), new(SerialProtocol.JavaScript, "自定义 JavaScript") };
         DecoderPicker.SelectedIndex = 0;
         RolePicker.ItemsSource = new[] { new Choice<ModbusRole>(ModbusRole.PcMaster, "电脑为主站 · TX 请求"), new(ModbusRole.PcSlave, "电脑为从站 · RX 请求"), new(ModbusRole.Monitor, "被动监听 · 推断方向") };

@@ -133,7 +133,6 @@ public partial class Ag32PinPlanningView
                 AssignmentsGrid.SelectedItem = assignments.FirstOrDefault(item => item.PinNumber == number);
             }
         }
-        MarkChanged();
-        UpdateDiagram();
+        MarkChanged(diagram: true, clocks: true);
     }
 }

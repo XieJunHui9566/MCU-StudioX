@@ -11,7 +11,7 @@ using StudioX.Foundation;
 internal sealed class HdlWorkflowMcpTools(McpSessionContext context) : StudioXMcpToolProvider(context)
 {
     [McpServerTool(Name = "ag32_logic_workflow_settings")]
-    [Description("读取 AG32 自定义逻辑构建与 RTL 仿真配置。可提供 build_json 或 simulation_json 保存完整配置（需要 FileWrite 授权）。源码、包含目录和 SDC 均为工程相对路径。project_build 会联合编译 MCU 与 FPGA；配置保存本身不构建或下载。")]
+    [Description("读取 AG32 自定义逻辑构建与 RTL 仿真配置。可提供 build_json 或 simulation_json 保存完整配置（需要 FileWrite 授权）。源码、包含目录和 SDC 均为工程相对路径。构建配置的 timingOptimization 支持 Fast、Balanced（默认）、HighPerformance。project_build 会联合编译 MCU 与 FPGA。配置保存本身不构建或下载。")]
     public async Task<string> SettingsAsync(string? build_json = null, string? simulation_json = null, CancellationToken cancellationToken = default)
     {
         var manifest = await Ag32NativeBuildService.RequireSettingsProjectAsync(Project, cancellationToken);

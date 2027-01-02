@@ -18,6 +18,12 @@ Console.CancelKeyPress += (_, e) =>
 };
 try
 {
+    // 只有用户目录中的独立副本可以接管重启更新。该副本不能再占用待更新安装的读锁。
+    if (args is ["--studiox-update-worker"])
+    {
+        return StudioX.Application.Updates.RestartWorker.Run();
+    }
+    using var activity = InstallationActivity.EnterApplication();
     switch (args)
     {
         case ["help"] or ["--help"] or ["-h"]:
@@ -123,6 +129,46 @@ try
             Console.WriteLine(report.Log);
             Print(report.Artifacts);
             return report.Success ? 0 : 1;
+        case ["inspect-project", var source, var toolsets]:
+            var inspector = new ProjectDirectoryInspector(new CubeMxImportService(new ToolsetCatalog(toolsets)));
+            Print(await inspector.InspectAsync(source, token: cancel.Token));
+            break;
+        case ["import-vendor", var source, var toolsets]:
+            var opened = await new ProjectDirectoryInspector(new CubeMxImportService(new ToolsetCatalog(toolsets)))
+                .InspectAsync(source, token: cancel.Token);
+            if (opened.Existing?.Vendor?.StandaloneCMake == true)
+            {
+                await VendorProjectService.CheckAsync(opened.Directory, opened.Existing, cancel.Token);
+                Print(opened.Existing);
+                break;
+            }
+            if (opened.Mdk is { } mdkTargets)
+            {
+                if (mdkTargets is not [var selected])
+
+                {
+                    throw new StudioXException("MDK_TARGET", "存在多个 MDK 目标，请在 IDE 的「打开工程」中选择。");
+                }
+                var converted = await LegacyMdkService.PreviewAsync(opened.Directory, selected, cancel.Token);
+                if (opened.Existing is { } current && (current.DeviceId != converted.DeviceId ||
+                    current.Vendor?.ConfigurationFile != selected.File || current.Vendor.TargetName != selected.Name))
+
+                {
+                    throw new StudioXException("MDK_CHANGED", "已保存的 MDK 目标发生变化，请在 IDE 的「打开工程」中核对后更新。");
+                }
+                Print(await VendorProjectService.ImportAsync(opened.Directory, converted, opened.Existing, cancel.Token));
+                break;
+            }
+            var vendor = opened.Vendor ?? throw new StudioXException("VENDOR_IMPORT", "仅支持未导入的厂商图形工程。");
+            var preview = await VendorProjectService.PreviewAsync(opened.Directory, vendor, cancel.Token);
+            if (opened.Existing is { } saved && (saved.DeviceId != preview.DeviceId ||
+                saved.Vendor?.ConfigurationFile != preview.Vendor!.ConfigurationFile || saved.Vendor?.TargetName != preview.Vendor.TargetName))
+
+            {
+                throw new StudioXException("VENDOR_CHANGED", "原厂工程目标发生变化，请在 IDE 的「打开工程」中核对后更新。");
+            }
+            Print(await VendorProjectService.ImportAsync(opened.Directory, preview, opened.Existing, cancel.Token));
+            break;
         case ["inspect-cubemx", var source, var toolsets]:
             Print(await new CubeMxImportService(new ToolsetCatalog(toolsets)).InspectAsync(source, cancel.Token));
             break;
@@ -202,6 +248,8 @@ static void ShowHelp() => Console.WriteLine("""
       mcp <absolute-project> [runtime-directory [absolute-data-directory]] [--allow=Build,FileWrite,...]
       build <project> <toolsets-root>
       inspect-tool-archive <archive.mcutoolchain|archive.studioxtools> <new-receipt.json>
+      inspect-project <source> <toolsets-root>
+      import-vendor <source> <toolsets-root>
       inspect-cubemx <source> <toolsets-root>
       import-cubemx <source> <toolsets-root> <preset|->
       decode <host.exe> <plugin.json> <text>

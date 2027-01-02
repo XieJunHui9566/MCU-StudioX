@@ -25,6 +25,8 @@
       Path="src/StudioX.PortableDesktop/StudioX.PortableDesktop.csproj" />
     <Project
       Path="src/StudioX.Cli/StudioX.Cli.csproj" />
+    <Project
+      Path="src/StudioX.Updater/StudioX.Updater.csproj" />
   </Folder>
   <Folder
     Name="/examples/">
@@ -41,6 +43,10 @@
   </Folder>
   <Folder
     Name="/tools/">
+    <Project
+      Path="tools/StudioX.UpdaterValidation/StudioX.UpdaterValidation.csproj" />
+    <Project
+      Path="tools/StudioX.OnlineUpdateValidation/StudioX.OnlineUpdateValidation.csproj" />
     <Project
       Path="tools/StudioX.ArduinoValidation/StudioX.ArduinoValidation.csproj" />
     <Project
@@ -93,6 +99,14 @@
   </Folder>
   <Folder
     Name="/workflow-validation/">
+    <Project
+      Path="tools/StudioX.GraphicalHardwareValidation/StudioX.GraphicalHardwareValidation.csproj" />
+    <Project
+      Path="tools/StudioX.GraphicalSnapshotValidation/StudioX.GraphicalSnapshotValidation.csproj" />
+    <Project
+      Path="tools/StudioX.GraphicalSourcesValidation/StudioX.GraphicalSourcesValidation.csproj" />
+    <Project
+      Path="tools/StudioX.GraphicalMcpValidation/StudioX.GraphicalMcpValidation.csproj" />
     <Project
       Path="tools/StudioX.Mon51Validation/StudioX.Mon51Validation.csproj" />
     <Project

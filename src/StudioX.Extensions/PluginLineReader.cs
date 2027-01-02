@@ -25,6 +25,7 @@ public sealed class PluginLineReader
 
     public static PluginLineReader ForDecoder(TextReader input) => new(input, 100000, Protocol.Decoder);
     public static PluginLineReader ForScript(TextReader input) => new(input, SerialScriptContract.MaxLine, Protocol.Script);
+    public static PluginLineReader ForScript(Stream input) => ForScript(new PluginPipeReader(input));
     internal static PluginLineReader ForExtension(TextReader input) => new(input, MaximumMessageLength, Protocol.Extension);
 
     /// <summary>返回的缓冲区仅在下一次读取前有效。调用方在读取下一行之前完成 JSON 反序列化。</summary>

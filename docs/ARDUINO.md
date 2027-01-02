@@ -17,7 +17,7 @@ Arduino 在统一新建页作为“起始模板”选择，底层使用独立工
 
 AVR 容量、16 MHz 时钟和 variant 来自 Arduino AVR Boards 1.8.8 的 `boards.txt`。ESP32 板型来自固定 Arduino ESP32 3.3.8 的 `boards.txt`，明确锁定 `FlashSize=4M`、适用型号的 `PSRAM=disabled` 和 `EraseFlash=none`，其余菜单使用该固定官方配置的默认值。通用开发板配置需要与实际模块的 Flash、PSRAM、USB 和接线核对，IDE 不自动识别。
 
-本轮不开放 ESP32-P4、UNO R4、Nano Every、ESP8266、STM32 或 RP2350 的 Arduino 模板。软件编译通过不代表实板上传、复位、串口及传感器验收，没有沿用其他 MCU 的硬件操作授权。
+本轮不开放 ESP32-P4、UNO R4、Nano Every、STM32 或 RP2350 的 Arduino 模板。软件编译通过不代表实板上传、复位、串口及传感器验收，没有沿用其他 MCU 的硬件操作授权。
 
 ## 使用入口
 

@@ -48,6 +48,10 @@ public partial class MainWindow : Window
         ProjectTerminal.Attach(services.Terminal);
         GitGraph.Attach(services.GitGraph);
         GitGraph.LogDiagnostic = Log;
+        // 协作页可以单独打开其他仓库，工程名旁只显示所属仓库已读到的分支。
+        GitGraph.BranchChanged += branch => HeaderBranch.Text =
+            !string.IsNullOrEmpty(branch) && GitGraph.RepositoryDirectory is { } repository && GitGraphAffectsOpenProject(repository)
+                ? branch : "Git";
         GitGraph.ExecuteOperationAsync = RunAsync;
         GitGraph.MutationStateChanged = active => CancelButton.IsEnabled = !active && operationCancellation is not null;
         GitGraph.BeforeStageAsync = PrepareGitStageAsync;
@@ -169,6 +173,7 @@ public partial class MainWindow : Window
         }
         await RunAsync(async token =>
         {
+            await LoadAutoGitAsync(token);
             await RestoreWorkspaceAsync(token);
             PluginPicker.ItemsSource = services.PluginManifests.ToArray();
             await PluginManager.RefreshAsync(token);
@@ -217,15 +222,15 @@ public partial class MainWindow : Window
         Plot.InvalidateVisual();
         SerialPlotView.RefreshTheme();
         OpenOcdPlotPanel.RefreshTheme();
-        foreach (var panel in pluginPanels.Values)
-        {
-            panel.Renderer.RefreshTheme();
-        }
     }
     private async Task RefreshPacksAsync(CancellationToken token, bool preserveSelection = false)
     {
         // 浏览只校验目录元数据；完整 SDK 校验留在导入、覆盖清理与创建工程前。
         var catalog = await services.Packs.ListCatalogAsync(token);
+        if (!preserveSelection)
+        {
+            requestedIdfVersion = null;
+        }
         // 目录重建后暂停使用上一轮的收藏选项，避免指向刚被移除的包。
         mcuFavoritesLoaded = false;
         UpdateMcuFavoriteControls();
@@ -476,6 +481,8 @@ public partial class MainWindow : Window
                         ? "Zephyr 工程暂未接入板级下载与调试。"
                         : config is null
                         ? $"{device.Id} · 可编译，IDE 暂无下载配置。请使用厂商工具烧录。"
+                        : config.RequiresBoardBinding
+                        ? string.Join("、", config.OpenOcd.Probes.Select(p => p.DisplayName)) + " · 请在下载设置中按实物选择完整料号并绑定芯片。"
                         : "下载 · " + string.Join("、", config.OpenOcd.Probes.Select(p => p.DisplayName)) +
                             (StudioX.Engine.Debugging.DebugTargetProfile.Find(device) is null ? " · 暂无在线调试" : "");
                 }
@@ -591,7 +598,8 @@ public partial class MainWindow : Window
             return;
         }
         var idfSelection = IdfVersionPicker.SelectedItem as StudioX.Application.Tools.EspressifProjectVersionChoice;
-        if (!isArduino && !isZephyr && device.Espressif?.Framework == "esp-idf" && idfSelection?.CanCreate != true)
+        if (!isArduino && !isZephyr && device.Espressif?.Framework == "esp-idf" &&
+            (idfSelection?.CanCreate != true || !idfSelection.Matches(pack, device.Id, template.Id)))
         {
             Status.Text = "请选择可创建的 ESP-IDF 开发环境组件版本。";
             return;
@@ -634,15 +642,6 @@ public partial class MainWindow : Window
                 await OpenSourceAsync(logic.VerilogFile, token);
             }
         });
-    }
-    private async void OpenProject_Click(object sender, RoutedEventArgs e)
-    {
-        var dialog = new OpenFolderDialog { Title = "选择 StudioX 工程或 CubeMX CMake 工程目录" };
-        if (dialog.ShowDialog(this) == true)
-        {
-            await RunAsync(token => File.Exists(Path.Combine(dialog.FolderName, ".studiox/project.json"))
-            ? OpenProjectAsync(dialog.FolderName, token) : ImportCubeMxAsync(dialog.FolderName, token));
-        }
     }
     private async void Save_Click(object sender, RoutedEventArgs e)
     {
@@ -714,7 +713,7 @@ public partial class MainWindow : Window
         var report = await BuildWithSummaryAsync(directory, token);
         guideBuild = report;
         RefreshFirstProjectGuide();
-        if (report.Success && (await ProjectService.ReadAsync(directory, token)).Kind == ProjectKind.CubeMx)
+        if (report.Success && (await ProjectService.ReadAsync(directory, token)).Kind is ProjectKind.CubeMx or ProjectKind.Vendor)
         {
             await RefreshExplorerLanguageAsync(token);
         }
@@ -815,6 +814,14 @@ public partial class MainWindow : Window
     protected override async void OnClosing(CancelEventArgs e)
     {
         base.OnClosing(e);
+        if (e.Cancel)
+        {
+            if (ideRestartOnExit)
+            {
+                CancelIdeRestart();
+            }
+            return;
+        }
         if (closed)
         {
             return;
@@ -824,10 +831,17 @@ public partial class MainWindow : Window
         {
             return;
         }
+        var restartAfterClose = ideRestartRequested;
+        ideRestartRequested = false;
         closing = true;
+        ideUpdateCancellation?.Cancel();
         // 图形配置草稿属于插件会话；用户取消关闭前不能先取消其宿主。
         if (!await ConfirmAg32DraftAsync("退出 IDE") || !await ConfirmPluginConfigurationDraftsAsync(null))
         {
+            if (restartAfterClose)
+            {
+                CancelIdeRestart();
+            }
             closing = false;
             return;
         }
@@ -841,6 +855,7 @@ public partial class MainWindow : Window
         CancelOutline();
         CancelFreeRtosRead();
         CancelProjectTreeLoading();
+        workspaceSearchCancellation?.Cancel();
         CancelBuildMemoryRefresh();
         CloseCodeAssistance();
         if (!GitGraph.IsMutating)
@@ -850,7 +865,9 @@ public partial class MainWindow : Window
         var documentAccepted = false;
         try
         {
+            await ideUpdateTask;
             await pendingOperation;
+            await workspaceSearchTask;
             await StopProjectSynchronizationAsync();
             await buildMemoryRefreshTask;
             await StopPackSyncAsync();
@@ -875,6 +892,10 @@ public partial class MainWindow : Window
             await StopLiveDiagnosticsAsync();
             if (!await ConfirmDocumentsAsync(retainEditorDrafts: editorPersistenceEnabled))
             {
+                if (restartAfterClose)
+                {
+                    CancelIdeRestart();
+                }
                 closing = false;
                 IsEnabled = true;
                 if (projectDirectory is { } directory)
@@ -913,10 +934,20 @@ public partial class MainWindow : Window
             BackgroundVideo.Close();
             await StopSimulationAsync();
             await services.DisposeAsync();
+            ideRestartOnExit = restartAfterClose;
         }
         catch (Exception ex)
         {
             Log("关闭清理：" + ex);
+            if (restartAfterClose)
+            {
+                CancelIdeRestart();
+                if (documentAccepted)
+                {
+                    MessageBox.Show(this, $"退出清理失败，未启动更新。请重新打开 MCU StudioX 后再试。\n\n{ex.Message}",
+                        "IDE 更新", MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+            }
             if (!documentAccepted)
             {
                 closing = false;

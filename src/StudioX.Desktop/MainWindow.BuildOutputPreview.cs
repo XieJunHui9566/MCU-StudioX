@@ -246,8 +246,8 @@ public partial class MainWindow
             "standalone configuration failure retains its original CMake diagnostic and cannot show success");
         if (manifest.ToolsetId == "arm.gnu")
         {
-            var pack = await services.Packs.ImportAsync(Path.Combine(Directory.GetParent(services.RuntimeDirectory)!.FullName,
-                "device-packs/AGM/studiox.preview.ag32vf303-0.1.6.mcupack"));
+            var agm = Path.Combine(Directory.GetParent(services.RuntimeDirectory)!.FullName, "device-packs/AGM");
+            var pack = await services.Packs.ImportAsync(Directory.EnumerateFiles(agm, "studiox.preview.ag32vf303-*.mcupack").Single());
             var logic = Path.Combine(directory, "logic-fixture");
             await services.Projects.CreateAsync(pack, "AG32VF303CCT6", "freertos-mcu", "output_logic", logic, enableAg32Logic: true);
             await File.WriteAllTextAsync(Path.Combine(logic, "logic/user_logic.v"), "module output_logic(input wire data, output wire value); assign value=data; endmodule\n");

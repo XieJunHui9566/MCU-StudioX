@@ -15,13 +15,14 @@ public sealed class Mx251DownloadDeviceWindow : Window
     {
         Title = "选择 USB 下载器";
         Width = 620;
+        MaxHeight = Math.Max(320, SystemParameters.WorkArea.Height - 64);
         SizeToContent = SizeToContent.Height;
         ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         SetResourceReference(StyleProperty, typeof(Window));
         SetResourceReference(BackgroundProperty, "ChromeSurface");
         SetResourceReference(ForegroundProperty, "Text");
-        var body = new StackPanel { Margin = new(20) };
+        var body = new StackPanel { Margin = new(0, 0, 8, 0) };
         body.Children.Add(new TextBlock { Text = choice.Message, TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 0, 12) });
         var picker = new ComboBox
         {
@@ -49,7 +50,10 @@ public sealed class Mx251DownloadDeviceWindow : Window
         };
         row.Children.Add(download);
         row.Children.Add(cancel);
-        body.Children.Add(row);
-        Content = body;
+        var layout = new DockPanel { Margin = new(20) };
+        DockPanel.SetDock(row, Dock.Bottom);
+        layout.Children.Add(row);
+        layout.Children.Add(new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        Content = layout;
     }
 }

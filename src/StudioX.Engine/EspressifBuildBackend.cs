@@ -5,18 +5,17 @@ using StudioX.Engine.Debugging;
 using StudioX.Foundation;
 
 /// <summary>使用 SDK 的原生构建入口，保留应用、引导程序和分区表之间的关系。</summary>
-internal sealed class EspressifBuildBackend(string? dataDirectory = null)
+internal sealed class EspressifBuildBackend(string dataDirectory)
 {
     internal async Task<BuildReport> ExecuteAsync(string root, ProjectManifest project, ResolvedToolset tools,
         ProjectBuildSettings settings, bool configureOnly, IProgress<string>? progress, IProgress<string>? output,
-        CancellationToken token)
+        CancellationToken token, EspressifBuildReuse? previous = null)
     {
         // IDF 会在源码树生成 sdkconfig、组件锁和依赖。在 Windows 始终使用私有快照，只回传既有白名单中的文件。
-        if (OperatingSystem.IsWindows())
+        if (EspressifWorkspacePath.UsesPrivateBuild(project))
         {
-            return await EspressifProjectWorkspace.ExecuteAsync(dataDirectory ?? Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MCUStudioX"), root, project, tools, settings, configureOnly,
-                progress, output, token, ExecuteCoreAsync);
+            return await EspressifProjectWorkspace.ExecuteAsync(dataDirectory, root, project, tools, settings, configureOnly,
+                progress, output, token, ExecuteCoreAsync, previous);
         }
         return await ExecuteCoreAsync(root, project, tools, settings, configureOnly, progress, output, token);
     }
@@ -45,16 +44,35 @@ internal sealed class EspressifBuildBackend(string? dataDirectory = null)
             log.AppendLine($"{sdk.Framework} {sdk.SdkVersion} · target={sdk.Target}");
             log.AppendLine("工程编译参数：" + settings.SummaryFor(project));
             var module = await EspressifModuleConfiguration.ReadAsync(root, token);
-            var identity = new CacheIdentity(root, tools.RootDirectory, tools.Fingerprint, sdk, settings, module.Settings, EspressifNativeTools.RevisionFor(sdk));
             var moduleBase = await EspressifModuleSdkConfig.PrepareAsync(root, module, token);
             if (moduleBase is not null)
             {
                 log.AppendLine("模块配置保留原生选项：" + Path.GetRelativePath(root, moduleBase));
             }
             var environment = await EspressifBuildEnvironment.CreateAsync(root, tools, sdk, token);
+            // 组件中的固定基址程序仍需要原生进程树。为 IDF 前端和随附的 Python 子脚本
+            // 增设离线检查，入口文件放在独立的宿主目录，不能由低完整性构建进程改写。
+            using var policy = OperatingSystem.IsWindows() ? new ToolWorkspace() : null;
+            if (policy is not null)
+            {
+                await EspressifScriptPolicy.PrepareAsync(policy, root, tools.RootDirectory, environment, token);
+                log.AppendLine("ESP 隔离范围：工程自定义构建命令由无网络能力的 AppContainer 执行。配置脚本和 SDK 内部命令仍在低完整性环境中运行，请只构建可信工程。");
+            }
+            var protectedCompiler = OperatingSystem.IsWindows() && EspressifCompilerSandbox.Supports(tools, sdk);
+            using var guard = OperatingSystem.IsWindows() ? BuildNinja.OpenEspGuard(dataDirectory) : null;
+            var launcher = guard is null ? null : EspressifNativePath.ForExecutable(guard.Name);
+            if (guard is not null && !protectedCompiler)
+
+            {
+                log.AppendLine("当前原厂 GCC、汇编器及链接器不支持分阶段隔离，仍使用低完整性令牌。");
+            }
             var nativeRoot = EspressifNativePath.ForProject(root);
             var nativeBuild = EspressifNativePath.ForProject(build);
             var python = EspressifNativePath.ForExecutable(tools.Tool("python"));
+            // 重新安装到同一长路径时 8.3 别名仍可能变化，旧 CMake 与 Ninja 文件会继续引用已失效的目录。
+            var identity = new CacheIdentity(root, tools.RootDirectory, tools.Fingerprint, sdk, settings, module.Settings,
+                EspressifNativeTools.RevisionFor(protectedCompiler ? launcher : null), string.Join('\n', nativeRoot, nativeBuild, python,
+                    environment["IDF_PATH"], environment["PATH"]) + (launcher is null ? "" : "\n" + launcher));
             var frontend = PathBoundary.Resolve(environment["IDF_PATH"], "tools/idf.py");
             var configure = new List<string> { frontend, "-C", nativeRoot, "-B", nativeBuild, "-G", "Ninja", "-D", "IDF_TARGET=" + sdk.Target,
                 "-D", "CMAKE_EXPORT_COMPILE_COMMANDS=ON", "-D", "CMAKE_MAKE_PROGRAM=" + CmakePath(EspressifNativePath.For(tools.Tool("ninja"))),
@@ -63,7 +81,23 @@ internal sealed class EspressifBuildBackend(string? dataDirectory = null)
             {
                 configure.AddRange(["-D", option[2..]]);
             }
-            configure.AddRange(await EspressifNativeTools.PrepareAsync(build, tools, sdk, token));
+            if (policy is not null)
+
+            {
+                configure.AddRange(["-D", "FETCHCONTENT_FULLY_DISCONNECTED=ON", "-D", "FETCHCONTENT_UPDATES_DISCONNECTED=ON"]);
+            }
+            if (launcher is not null)
+            {
+                environment["STUDIOX_ESP_GUARD"] = launcher;
+                var custom = PathBoundary.Resolve(build, "studiox-custom.cmake");
+                await using var commands = typeof(EspressifBuildBackend).Assembly.GetManifestResourceStream("StudioX.Engine.EspCommands")
+                    ?? throw new StudioXException("ESPRESSIF_POLICY", "缺少自定义命令隔离脚本。");
+                using var content = new MemoryStream();
+                await commands.CopyToAsync(content, token);
+                await EspressifNativeTools.WriteHookAsync(custom, content.ToArray(), token);
+                configure.AddRange(["-D", "CMAKE_PROJECT_INCLUDE_BEFORE=" + CmakePath(EspressifNativePath.ForProject(custom))]);
+            }
+            configure.AddRange(await EspressifNativeTools.PrepareAsync(build, tools, sdk, token, protectedCompiler ? launcher : null));
             if (module.Settings.HasOverrides)
             {
                 configure.AddRange(["-D", "SDKCONFIG=" + CmakePath(Path.Combine(nativeBuild, "studiox-module-sdkconfig"))]);
@@ -90,10 +124,10 @@ internal sealed class EspressifBuildBackend(string? dataDirectory = null)
                     "  set(sdkconfig \"${CMAKE_BINARY_DIR}/studiox-module-sdkconfig\")\n" +
                     (psram ? "  list(APPEND components esp_psram)\n  list(REMOVE_DUPLICATES components)\n" : "") + "endif()\n" +
                     (settings.HasOverrides ? "include(\"${CMAKE_CURRENT_LIST_DIR}/studiox-compiler-options.cmake\")\n" : "");
-                await File.WriteAllTextAsync(hook, script, token);
+                await EspressifNativeTools.WriteHookAsync(hook, Encoding.UTF8.GetBytes(script), token);
                 configure.AddRange(["-D", "CMAKE_PROJECT_INCLUDE=" + CmakePath(EspressifNativePath.ForProject(hook))]);
             }
-            if (!File.Exists(cachePath) || await JsonStore.ReadAsync<CacheIdentity>(cachePath, token) != identity)
+            if (!await CanReuseCacheAsync(build, cachePath, identity, log, token))
             {
                 progress?.Report("构建环境已变化，重建原生 CMake 缓存…");
                 log.AppendLine("构建环境已变化，重建原生 CMake 缓存；保留源码与 sdkconfig。");
@@ -108,10 +142,19 @@ internal sealed class EspressifBuildBackend(string? dataDirectory = null)
             {
                 File.Delete(cachePath);
             }
-            await CMakeFileApi.QueryAsync(build, token);
+            await CMakeFileApi.QueryAsync(build, token, trackInputs: OperatingSystem.IsWindows() && !configureOnly);
+            using var scope = OperatingSystem.IsWindows() && guard is not null
+                ? protectedCompiler
+                    ? await EspressifCompilerSandbox.PrepareAsync(guard.Name, root, build, tools, sdk, policy!, environment, log, token)
+                    : new WindowsBuildSandbox(guard.Name, guard.Name, root, build, [tools.RootDirectory], [], token,
+                        nativeCompiler: false, customCommands: true)
+                : null;
+            var compilerScope = protectedCompiler ? scope : null;
+            await using var broker = OperatingSystem.IsWindows() && scope is not null
+                ? new EspressifCommandBroker(scope, guard!.Name, build, environment, token) : null;
             configure.Add("reconfigure");
             progress?.Report("配置 " + sdk.Framework);
-            var configured = await RunAsync(python, configure, "配置 IDF", nativeRoot, environment, log, logGate, streamed, token);
+            var configured = await RunAsync(python, configure, "配置 IDF", nativeRoot, environment, log, logGate, streamed, compilerScope, token);
             if (!configured.Success)
             {
                 return Report(configured, []);
@@ -126,10 +169,24 @@ internal sealed class EspressifBuildBackend(string? dataDirectory = null)
             {
                 return Report(configured, []);
             }
+            if (OperatingSystem.IsWindows())
+            {
+                scope?.GrantConfiguredInputs(token);
+            }
             var sourceStamp = await DebugSourceStamp.ComputeAsync(root, token);
             progress?.Report("编译 " + sdk.Target + " 固件");
             var compiled = await RunAsync(python, [frontend, "-C", nativeRoot, "-B", nativeBuild, "build"], "编译 IDF",
-                nativeRoot, environment, log, logGate, streamed, token);
+                nativeRoot, environment, log, logGate, streamed, compilerScope, token);
+            if (!compiled.Success && EspressifXtensaBinding.Create(tools, sdk) is not null &&
+                IsCompilerCrash(compiled) && sourceStamp == await DebugSourceStamp.ComputeAsync(root, token))
+            {
+                // 仅原生 GCC 在编译单个对象时内部崩溃才允许续建一次。固定命令，不执行日志里的文本，
+                // 不重置 sdkconfig 或切换优化等级。首次报错及续建结果全部保留，之后照常验证依赖与镜像。
+                const string recovery = "Xtensa GCC 内部崩溃，保留原始诊断并用同一构建图串行续建一次。";
+                progress?.Report(recovery);
+                compiled = await RunAsync(tools.Tool("ninja"), ["-C", nativeBuild, "-j", "1", "all"], recovery,
+                    nativeRoot, environment, log, logGate, streamed, compilerScope, token);
+            }
             if (!compiled.Success)
             {
                 return Report(compiled, []);
@@ -184,24 +241,115 @@ internal sealed class EspressifBuildBackend(string? dataDirectory = null)
         }
     }
 
-    private static async Task<ProcessResult> RunAsync(string python, IReadOnlyList<string> arguments, string phase,
+    internal static bool IsCompilerCrash(ProcessResult result)
+    {
+        if (result.Success || result.TimedOut || result.OutputTruncated)
+        {
+            return false;
+        }
+        var failed = false;
+        var crashed = false;
+        var stopped = false;
+        foreach (var line in (result.StandardOutput + "\n" + result.StandardError).AsSpan().EnumerateLines())
+        {
+            if (line.StartsWith("FAILED: ", StringComparison.Ordinal))
+            {
+                if (failed || !line.TrimEnd().EndsWith(".obj", StringComparison.Ordinal))
+                {
+                    return false;
+                }
+                failed = true;
+            }
+            if (line.Contains(": internal compiler error: Segmentation fault", StringComparison.Ordinal))
+            {
+                if (!failed || crashed)
+                {
+                    return false;
+                }
+                crashed = true;
+            }
+            else if (line.Contains(": error:", StringComparison.Ordinal) || line.Contains(": fatal error:", StringComparison.Ordinal))
+
+            {
+                return false;
+            }
+            if (line.StartsWith("ninja: build stopped: subcommand failed.", StringComparison.Ordinal))
+            {
+                stopped = true;
+            }
+        }
+        return failed && crashed && stopped;
+    }
+
+    private static async Task<ProcessResult> RunAsync(string executable, IReadOnlyList<string> arguments, string phase,
         string root, Dictionary<string, string> environment, StringBuilder log, object logGate,
-        IProgress<string> output, CancellationToken token)
+        IProgress<string> output, WindowsBuildSandbox? compilerScope, CancellationToken token)
     {
         lock (logGate)
         {
             log.AppendLine("[" + phase + "]");
         }
-        var result = await new ProcessRunner().RunAsync(new(python, arguments, root, TimeSpan.FromMinutes(20),
+        if (OperatingSystem.IsWindows() && arguments.Count > 0 && Path.GetFileName(arguments[0]) == "idf.py")
+
+        {
+            arguments = EspressifScriptPolicy.Frontend(arguments);
+        }
+        var result = await new ProcessRunner().RunAsync(new(executable, arguments, root, TimeSpan.FromMinutes(20),
             environment, RemoveEnvironment: ToolsetEnvironment.AmbientVariables, Output: output)
         {
-            WriteDirectories = [root]
+            WriteDirectories = [root],
+            CompilerScope = compilerScope
         }, token);
         lock (logGate)
         {
             log.AppendLine($"[{phase}] exit={result.ExitCode}, timeout={result.TimedOut}, truncated={result.OutputTruncated}");
         }
         return result;
+    }
+
+    private static async Task<bool> CanReuseCacheAsync(string build, string marker, CacheIdentity expected,
+        StringBuilder log, CancellationToken token)
+    {
+        if (!File.Exists(marker) || !File.Exists(PathBoundary.Resolve(build, "build.ninja")))
+        {
+            return false;
+        }
+        var cache = PathBoundary.Resolve(build, "CMakeCache.txt");
+        if (!File.Exists(cache))
+        {
+            return false;
+        }
+        try
+        {
+            if (await JsonStore.ReadBoundedAsync<CacheIdentity>(marker, 128 * 1024, "ESPRESSIF_CACHE", token) != expected)
+
+            {
+                return false;
+            }
+        }
+        catch (Exception error) when (error is System.Text.Json.JsonException or
+            StudioXException { Code: "ESPRESSIF_CACHE" or "JSON_EMPTY" })
+        {
+            // 只重建可丢弃的原生缓存，用户配置和开发环境锁仍严格校验。
+            log.AppendLine("IDF 缓存记录不完整，重新配置。" + error.Message);
+            return false;
+        }
+        return await HasCMakeHomeAsync(cache, expected.ProjectDirectory, EspressifNativePath.ForProject(expected.ProjectDirectory), token);
+    }
+
+    internal static async Task<bool> HasCMakeHomeAsync(string cache, string expected, string alternate, CancellationToken token)
+    {
+        const string key = "CMAKE_HOME_DIRECTORY:INTERNAL=";
+        await foreach (var line in File.ReadLinesAsync(cache, token))
+        {
+            if (!line.StartsWith(key, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            var home = line[key.Length..].Replace('/', Path.DirectorySeparatorChar);
+            return home.Equals(expected, HostPlatform.PathComparison) || home.Equals(alternate, HostPlatform.PathComparison);
+        }
+        return false;
     }
 
     private static void ClearCMakeCache(string build, CancellationToken token)
@@ -327,7 +475,8 @@ internal sealed class EspressifBuildBackend(string? dataDirectory = null)
     }
 
     private sealed record CacheIdentity(string ProjectDirectory, string ToolsetDirectory, string Fingerprint,
-        EspressifProjectSettings Sdk, ProjectBuildSettings BuildSettings, EspressifModuleSettings ModuleSettings, int NativeToolsRevision);
+        EspressifProjectSettings Sdk, ProjectBuildSettings BuildSettings, EspressifModuleSettings ModuleSettings,
+        int NativeToolsRevision, string NativePaths);
     private sealed class ToolOutput(Action<string> report) : IProgress<string>
     {
         public void Report(string value) => report(value);

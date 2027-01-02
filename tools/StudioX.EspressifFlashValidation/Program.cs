@@ -51,15 +51,13 @@ JsonObject LayoutJson(string target) => new()
     ["flash_settings"] = new JsonObject { ["flash_mode"] = "dio", ["flash_size"] = "4MB", ["flash_freq"] = "40m" },
     ["flash_files"] = new JsonObject { ["0x1000"] = "bootloader/bootloader.bin", ["0x10000"] = "app.bin" },
     ["app"] = new JsonObject { ["offset"] = "0x10000", ["file"] = "app.bin", ["encrypted"] = false },
-    ["extra_esptool_args"] = target == "esp8266"
-        ? new JsonObject { ["before"] = "default_reset", ["after"] = "hard_reset" }
-        : new JsonObject { ["chip"] = target, ["stub"] = true, ["before"] = "default_reset", ["after"] = "hard_reset" }
+    ["extra_esptool_args"] = new JsonObject { ["chip"] = target, ["stub"] = true, ["before"] = "default_reset", ["after"] = "hard_reset" }
 };
 async Task WriteLayout(JsonObject json) => await File.WriteAllTextAsync(Path.Combine(fixture, ".build", "flasher_args.json"), json.ToJsonString());
 Task<EspressifFlashLayout> ReadLayout(string target = "esp32c3", ulong capacity = 0) =>
     EspressifFlashLayoutReader.ParseAsync(fixture, ".build/flasher_args.json", target, capacity);
 
-foreach (var target in new[] { "esp32", "esp32p4", "esp32s3", "esp32c3", "esp32c5", "esp32c6", "esp8266" })
+foreach (var target in new[] { "esp32", "esp32p4", "esp32s3", "esp32c3", "esp32c5", "esp32c6" })
 {
     await WriteLayout(LayoutJson(target));
     var parsed = await ReadLayout(target);
@@ -118,8 +116,8 @@ async Task RejectMutation(Action<JsonObject> mutation, string label)
     }, label);
 }
 await RejectMutation(json => json["extra_esptool_args"]!["chip"] = "esp32c6", "target mismatch rejected");
-await RejectMutation(json => ((JsonObject)json["extra_esptool_args"]!).Remove("chip"), "non-8266 missing chip rejected");
-await RejectMutation(json => ((JsonObject)json["extra_esptool_args"]!).Remove("stub"), "non-8266 missing stub rejected");
+await RejectMutation(json => ((JsonObject)json["extra_esptool_args"]!).Remove("chip"), "missing chip rejected");
+await RejectMutation(json => ((JsonObject)json["extra_esptool_args"]!).Remove("stub"), "missing stub rejected");
 await RejectMutation(json => json["flash_files"]!["0x10000"] = "../../other.bin", "parent escape rejected");
 await RejectMutation(json => json["flash_files"]!["0x10000"] = "C:/other.bin", "absolute image path rejected");
 await RejectMutation(json => json["flash_files"]!["0x10000"] = "bootloader/bootloader.bin", "duplicate image path rejected");

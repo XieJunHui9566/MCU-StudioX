@@ -59,7 +59,7 @@ public partial class MainWindow
             Height = new(0)
         });
         editorGroups.Children.Add(WorkspaceTabs);
-        editorDivider.SetResourceReference(BackgroundProperty, "Border");
+        editorDivider.SetResourceReference(StyleProperty, "PaneSplitter");
         editorDivider.Visibility = Visibility.Collapsed;
         editorDivider.DragCompleted += (_, _) => SaveEditorRatio();
         editorDivider.KeyUp += (_, _) => SaveEditorRatio();
@@ -86,6 +86,7 @@ public partial class MainWindow
             var offset = position is null ? session.CaretOffset : session.Buffer.GetOffset(position.Value.Location);
             e.Handled = true;
             ShowDocument(session.Tab);
+            ShowMarkdownSourceForNavigation();
             SourceEditor.CaretOffset = Math.Clamp(offset, 0, session.Buffer.TextLength);
             SourceEditor.Focus();
         };
@@ -362,7 +363,7 @@ public partial class MainWindow
     private WorkbenchLayout CaptureWorkbenchLayout()
     {
         return new(WindowState == WindowState.Normal ? ActualWidth : RestoreBounds.Width, WindowState == WindowState.Normal ? ActualHeight : RestoreBounds.Height,
-            WindowState == WindowState.Maximized, ProjectPanel.Visibility == Visibility.Visible ? ProjectColumn.Width.Value : savedProjectWidth,
+            WindowState == WindowState.Maximized, LeftToolTabs.IsVisible ? ProjectColumn.Width.Value : savedProjectWidth,
             BottomPanel.Visibility == Visibility.Visible ? BottomRow.Height.Value : savedBottomHeight, splitRatio,
             ProjectPanel.Visibility == Visibility.Visible, BottomPanel.Visibility == Visibility.Visible, outlinePreferred);
     }

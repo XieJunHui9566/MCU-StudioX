@@ -66,9 +66,9 @@ public partial class MainWindow
                         label + ": toolbar/menu follow exact target capability without disabling build or ISP");
                     Check(debugMargin!.Visibility == (supported ? Visibility.Visible : Visibility.Collapsed) &&
                         CanEditBreakpoints == supported && debugMargin.CanEdit == supported &&
-                        DebugSourceBreakpointMenu.IsEnabled == supported && DebugSourceEnableMenu.IsEnabled == supported &&
+                        DebugSourceBreakpointMenu.IsEnabled == supported && !DebugSourceEnableMenu.IsEnabled &&
                         DebugSourceSettingsMenu.IsEnabled == supported,
-                        label + ": source breakpoint gutter and actions follow the same capability");
+                        label + ": source actions follow the target capability and Ctrl+F9 needs an existing breakpoint");
                     if (supported)
                     {
                         if (device == "STC89C52RC")

@@ -6,6 +6,16 @@ using StudioX.Engine;
 using StudioX.Engine.Arduino;
 using StudioX.Foundation;
 
+if (args is ["--compile-smoke", var compileEvidence, var compileRuntime, var label, .. var boards])
+{
+    await ArduinoBuildChecks.RunAsync(Path.GetFullPath(compileEvidence), Path.GetFullPath(compileRuntime), label, boards);
+    return;
+}
+if (args is ["--offline-policy", var offlineEvidence, var offlineRuntime])
+{
+    await ArduinoOfflineChecks.RunAsync(Path.GetFullPath(offlineEvidence), Path.GetFullPath(offlineRuntime));
+    return;
+}
 if (args is ["--uploader-fixture", var fixturePort, var fixtureHex, var fixtureMode])
 {
     // 仅隔离工具组件的上传 recipe 调用此替身；不访问串口，仍通过真实 CLI 执行完整上传路径。

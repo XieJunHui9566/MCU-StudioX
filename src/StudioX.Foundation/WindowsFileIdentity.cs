@@ -51,9 +51,25 @@ public sealed record WindowsFileIdentity(string Value)
     internal static void RequireSingleLink(string path)
     {
         using var handle = CreateFile(NativePath(path), 0x80, 7, 0, 3, 0x02200000, 0);
-        if (handle.IsInvalid || !GetStandardInformation(handle, 1, out var info, (uint)Marshal.SizeOf<FileStandardInfo>()))
+        RequireSingleLink(handle, path);
+    }
+
+    /// <summary>取回隔离工具产物时，使用同一个只读句柄检查并读取文件，避免二次按路径打开。</summary>
+    public static void RequireSingleLink(SafeFileHandle handle, string path)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            throw new PlatformNotSupportedException();
+        }
+        // 通过同一个内核句柄一次获取文件类型和链接数，避免按路径再次解析。
+        if (handle.IsInvalid || !GetFileInformationByHandle(handle, out var info))
+
         {
             throw new Win32Exception(Marshal.GetLastPInvokeError(), "无法确认输出文件的链接数：" + path);
+        }
+        if ((info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) != 0)
+        {
+            throw new StudioXException("PATH_LINK", "工具产物必须是普通文件：" + path);
         }
         if (info.NumberOfLinks != 1)
         {
@@ -62,16 +78,16 @@ public sealed record WindowsFileIdentity(string Value)
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct FileStandardInfo
+    private struct ByHandleFileInformation
     {
-        public long AllocationSize, EndOfFile;
-        public uint NumberOfLinks;
-        public byte DeletePending, Directory;
+        public FileAttributes Attributes;
+        public System.Runtime.InteropServices.ComTypes.FILETIME Creation, LastAccess, LastWrite;
+        public uint Volume, SizeHigh, SizeLow, NumberOfLinks, IndexHigh, IndexLow;
     }
 
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    [DllImport("kernel32.dll", EntryPoint = "GetFileInformationByHandleEx", SetLastError = true)]
-    private static extern bool GetStandardInformation(SafeFileHandle handle, int informationClass, out FileStandardInfo info, uint size);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetFileInformationByHandle(SafeFileHandle handle, out ByHandleFileInformation info);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct FileIdInfo

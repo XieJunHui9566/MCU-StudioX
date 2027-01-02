@@ -4,11 +4,25 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using StudioX.Engine.Debugging;
 public partial class DebugToolsView : UserControl
 {
     private bool mon51Mode;
     private bool picMode;
+
+    internal void FitAddressColumns(double detailSize)
+    {
+        // WPF 在字号变化后可能沿用 DataGrid 的旧自动列宽。按实际调试字体为完整地址和四字节指令留宽。
+        var typeface = new Typeface(Instructions.FontFamily, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+        var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        double WidthOf(string text) => Math.Ceiling(new FormattedText(text, CultureInfo.InvariantCulture,
+            FlowDirection.LeftToRight, typeface, detailSize, Brushes.Black, dpi).Width) + 18;
+        var address = WidthOf("0xFFFFFFFF");
+        Frames.Columns[3].MinWidth = Math.Max(100, address);
+        Instructions.Columns[1].MinWidth = Math.Max(105, address);
+        Instructions.Columns[2].MinWidth = Math.Max(115, WidthOf("ff ff ff ff"));
+    }
     public void ConfigurePic(bool enabled)
     {
         if (picMode == enabled)
@@ -19,6 +33,10 @@ public partial class DebugToolsView : UserControl
         MemoryAddress.Text = enabled ? "0x20" : "0x20000000";
         MemoryHint.Text = enabled ? "PIC 文件寄存器为字节地址；程序反汇编使用程序字地址。" : "内存只读 · 每次读取 64 字节";
         WritePicMemory.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+        if (enabled && RtosTab.IsSelected)
+        {
+            ShowWatches();
+        }
         RtosTab.Visibility = enabled ? Visibility.Collapsed : Visibility.Visible;
         Frames.ToolTip = enabled ? "调用栈和局部变量取自 MDB；可用性受器件硬件栈和 XC8 调试信息限制。" : null;
     }
@@ -36,7 +54,25 @@ public partial class DebugToolsView : UserControl
     public DebugToolsView()
     {
         InitializeComponent();
+        Watches.SelectionChanged += (_, _) => RemoveWatch.IsEnabled = Watches.SelectedItem is DebugVariable;
+        Breakpoints.SelectionChanged += (_, _) =>
+        {
+            var selected = Breakpoints.SelectedItem as BreakpointRow;
+            BreakpointActions.IsEnabled = selected is not null;
+            EnableBreakpoint.Content = selected?.Enabled == true ? "禁用" : "启用";
+        };
+        Frames.SelectionChanged += (_, _) => UpdateDisassemblyControls();
         RtosView.ReadRequested += RequestFreeRtos;
+    }
+
+    private void DetailHeaders_ScrollChanged(object sender, ScrollChangedEventArgs e)
+    {
+        // 切换字号或拖动分隔条不会触发页签选择事件；仅在布局变化时跟随，允许用户自由横向滚动。
+        if ((e.ViewportWidthChange != 0 || e.ExtentWidthChange != 0) &&
+            DetailTabs.SelectedItem is TabItem { IsVisible: true } selected)
+        {
+            selected.BringIntoView();
+        }
     }
     public event Action<int>? FrameSelected;
     public event Action<string, bool>? WatchChanged;
@@ -50,7 +86,10 @@ public partial class DebugToolsView : UserControl
         Frames.ItemsSource = snapshot.Frames;
         Frames.SelectedItem = snapshot.Frames.FirstOrDefault(f => f.Level == snapshot.SelectedFrame);
         Locals.ItemsSource = snapshot.Locals;
+        var selectedWatch = (Watches.SelectedItem as DebugVariable)?.Name;
         Watches.ItemsSource = expressions.Select(w => snapshot.Watches.FirstOrDefault(v => v.Name == w) ?? new DebugVariable(w, "暂停后读取")).ToArray();
+        Watches.SelectedItem = Watches.Items.Cast<DebugVariable>().FirstOrDefault(w => w.Name == selectedWatch);
+        WatchActions.IsEnabled = !mon51Mode || state == DebugState.Stopped;
         Locals.Opacity = Watches.Opacity = Frames.Opacity = state == DebugState.Running ? .55 : 1;
         var selected = (Breakpoints.SelectedItem as BreakpointRow)?.Id;
         var rows = points.Select(b => new BreakpointRow(b.Id, b.BoundLocation?.File ?? b.File, b.BoundLocation?.Line ?? b.Line, b.Enabled,
@@ -60,8 +99,8 @@ public partial class DebugToolsView : UserControl
             (b.LogMessage is null ? "" : "\n日志：" + b.LogMessage) + "\n" + b.Message, $"{b.File}:{b.Line}")).ToArray();
         Breakpoints.ItemsSource = rows;
         Breakpoints.SelectedItem = rows.FirstOrDefault(b => b.Id == selected);
-        EnableBreakpoint.IsEnabled = DeleteBreakpoint.IsEnabled = state is DebugState.Disconnected or DebugState.Stopped or DebugState.Faulted;
-        EditBreakpoint.IsEnabled = EnableBreakpoint.IsEnabled;
+        EditBreakpoint.IsEnabled = EnableBreakpoint.IsEnabled = DeleteBreakpoint.IsEnabled =
+            state is DebugState.Disconnected or DebugState.Stopped or DebugState.Faulted;
         Frames.IsEnabled = ReadMemory.IsEnabled = state == DebugState.Stopped;
         WritePicMemory.IsEnabled = picMode && state == DebugState.Stopped;
         if (state != DebugState.Stopped)
@@ -113,18 +152,37 @@ public partial class DebugToolsView : UserControl
             BreakpointSettings?.Invoke(b.Id);
         }
     }
-    private void Frame_DoubleClick(object sender, MouseButtonEventArgs e)
+    private void DebugRow_DoubleClick(object sender, MouseButtonEventArgs e)
     {
-        if (Frames.SelectedItem is DebugFrame frame)
+        if (e.ChangedButton == MouseButton.Left)
         {
-            FrameSelected?.Invoke(frame.Level);
+            e.Handled = ActivateDebugRow((DataGrid)sender, e.OriginalSource);
         }
     }
-    private void Breakpoint_DoubleClick(object sender, MouseButtonEventArgs e)
+    private void DebugRow_KeyDown(object sender, KeyEventArgs e)
     {
-        if (Breakpoints.SelectedItem is BreakpointRow b)
+        if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None)
         {
-            Navigate?.Invoke(new(b.File, b.Line));
+            e.Handled = ActivateDebugRow((DataGrid)sender, e.OriginalSource);
+        }
+    }
+    private bool ActivateDebugRow(DataGrid grid, object source)
+    {
+        // 表头、滚动条及下方空白处的双击不能误操作上一次选中的行。
+        if (source is not DependencyObject element || ItemsControl.ContainerFromElement(grid, element) is not DataGridRow row)
+        {
+            return false;
+        }
+        switch (row.Item)
+        {
+            case DebugFrame frame:
+                FrameSelected?.Invoke(frame.Level);
+                return true;
+            case BreakpointRow point:
+                Navigate?.Invoke(new(point.File, point.Line));
+                return true;
+            default:
+                return false;
         }
     }
     private void AddWatch_Click(object sender, RoutedEventArgs e) => WatchChanged?.Invoke(WatchExpression.Text.Trim(), false);

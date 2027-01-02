@@ -11,11 +11,18 @@ public partial class MainWindow
     private string? ag32MappingDetailsProject;
     private string? ag32MappingDetails;
     private bool ag32MappingSourceMissing;
+    private CancellationTokenSource? ag32TabRefresh;
 
     private void RefreshAg32LogicUi(ProjectManifest? project, bool busy = false)
     {
         var supported = project is not null && Ag32DeviceCatalog.Find(project.DeviceId)?.CanMap == true;
+        if (!supported || busy)
+        {
+            ag32TabRefresh?.Cancel();
+        }
         var custom = project?.Logic is not null;
+        VerilogSynthesisButton.Visibility = VerilogSynthesisMenu.Visibility =
+            supported && custom ? Visibility.Visible : Visibility.Collapsed;
         HdlSchematic.SetBusy(busy);
         HdlWorkflow.SetBusy(busy);
         if (!supported || !custom)
@@ -63,13 +70,27 @@ public partial class MainWindow
         {
             return;
         }
+        // 连续切回引脚页时仅保留最后一次读取。保存、重载等显式操作不共用此令牌。
+        ag32TabRefresh?.Cancel();
+        using var refresh = new CancellationTokenSource();
+        ag32TabRefresh = refresh;
         try
         {
-            await RefreshAg32PinMappingStatusAsync(CancellationToken.None);
+            await RefreshAg32PinMappingStatusAsync(refresh.Token);
+        }
+        catch (OperationCanceledException) when (refresh.IsCancellationRequested)
+        {
         }
         catch (Exception error)
         {
             Log("AG32 映射页状态读取失败：" + error);
+        }
+        finally
+        {
+            if (ag32TabRefresh == refresh)
+            {
+                ag32TabRefresh = null;
+            }
         }
     }
 
@@ -86,7 +107,8 @@ public partial class MainWindow
     private async Task RefreshAg32PinMappingStatusAsync(CancellationToken token)
     {
         var root = RequireProject();
-        var project = await ProjectService.ReadAsync(root, token);
+        var project = await Task.Run(() => ProjectService.ReadAsync(root, token), token);
+        token.ThrowIfCancellationRequested();
         if (projectDirectory != root)
         {
             return;
@@ -107,7 +129,9 @@ public partial class MainWindow
             }
             return;
         }
-        var status = await services.Ag32PinMapping.InspectAsync(root, token);
+        // 已构建工程会核验映射凭据、路由和时序文件，不能让这些同步解析回到调度线程。
+        var status = await Task.Run(() => services.Ag32PinMapping.InspectAsync(root, token), token);
+        token.ThrowIfCancellationRequested();
         if (projectDirectory == root)
         {
             var details = $"源文件：{status.SourcePath}\n映射镜像：{status.ImagePath}\n构建凭据："
@@ -208,7 +232,7 @@ public partial class MainWindow
         {
             var report = await RunBuildOutputOperationAsync("引脚映射编译",
                 (progress, output) => services.Ag32PinMapping.BuildAsync(root, progress, token, output),
-                result => result.Success, result => result.Success ? "映射编译成功；尚未下载到芯片。" : "映射编译失败，请查看原始诊断。", token);
+                result => result.Success, result => result.Success ? "映射编译成功；尚未下载到芯片。" : "映射编译失败，请查看原始诊断。", token, compiling: true);
             Log("映射构建日志：" + report.LogPath);
             Status.Text = report.Success ? "映射编译成功；尚未下载到芯片。" : "映射编译失败，请查看原始诊断。";
         }

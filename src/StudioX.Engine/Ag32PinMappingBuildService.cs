@@ -63,7 +63,7 @@ public sealed partial class Ag32PinMappingBuildService(ToolsetCatalog catalog, s
             throw new StudioXException("AG32_MAPPING_BUSY", "本工程的引脚映射正在构建。");
         }
         var log = new StringBuilder();
-        string? privateRun = null;
+        Ag32SupraSession? privateRun = null;
         try
         {
             Directory.CreateDirectory(build);
@@ -91,15 +91,8 @@ public sealed partial class Ag32PinMappingBuildService(ToolsetCatalog catalog, s
             var converterSource = source is [0xef, 0xbb, 0xbf, ..] ? source[3..] : source;
             await File.WriteAllBytesAsync(PathBoundary.Resolve(build, "pins.ve"), converterSource, token);
             var macroArguments = await Ag32PeripheralSupport.PrepareLogicAsync(build, source, token);
-            var environment = ToolsetEnvironment.Create(tools);
-            var removeEnvironment = ToolsetEnvironment.AmbientVariables.Append("ALTA_HOME").ToArray();
             progress?.Report("转换 VE 引脚与时钟配置…");
-            var converter = await new ProcessRunner().RunAsync(new(tools.Tool("python"), ["-I", "-B", "-X", "utf8", tools.Tool("converter"),
-                "-d", settings.TargetDevice, .. macroArguments, "-c", "pins.hx", "pins.ve", "pins.vx", "-x", "pins.vex"], build,
-                TimeSpan.FromMinutes(2), environment, RemoveEnvironment: removeEnvironment, Output: output)
-            {
-                WriteDirectories = [build]
-            }, token);
+            var converter = await Ag32VeConverter.RunAsync(tools, settings.TargetDevice, build, token, macroArguments, output);
             AppendResult(log, "厂商 VE 转换", converter);
             if (!converter.Success)
             {
@@ -118,10 +111,8 @@ public sealed partial class Ag32PinMappingBuildService(ToolsetCatalog catalog, s
             await Ag32PinMappingClockVerification.CreateSdcAsync(build, token, basicMapping: true);
             await Ag32GpioElectrical.CreateAsync(build, source, token);
             privateRun = await PreparePrivateRuntimeAsync(tools, token);
-            // Supra 将 ALTA_HOME 写入 Tcl source 表达式，Windows 反斜杠会变成转义字符。
-            environment["ALTA_HOME"] = privateRun.Replace((char)92, '/');
             progress?.Report("编译 AG32 独立映射镜像（Supra）…");
-            var supra = await new ProcessRunner().RunAsync(new(tools.Tool("supra"), ["-L", "logic_log.txt",
+            var supra = await privateRun.RunAsync(new(tools.Tool("supra"), ["-L", "logic_log.txt",
                 "-X", "set LOGIC_TYPE VX", "-X", "set LOGIC_DB logic_db", "-X", "set LOGIC_DEVICE " + settings.TargetDevice,
                 "-X", "set LOGIC_DESIGN pins", "-X", "set LOGIC_TOPPIN false", "-X", "set LOGIC_DIR .",
                 "-X", "set LOGIC_VX pins.vx", "-X", "set VEX_FILE pins.vex", "-X", "set LOGIC_BIN pins.bin",
@@ -130,10 +121,7 @@ public sealed partial class Ag32PinMappingBuildService(ToolsetCatalog catalog, s
                 "-X", "set DESIGN_ASF {}", "-X", "set DESIGN_PRE {}", "-X", "set DESIGN_POST {}",
                 "-X", "set IP_SDC studiox-clocks.sdc", "-X", "set LOGIC_COMPRESS false",
                 "-F", PathBoundary.Resolve(tools.ResourceDirectory("platform"), "gen_logic.tcl")],
-                build, TimeSpan.FromMinutes(5), environment, RemoveEnvironment: removeEnvironment, Output: output)
-            {
-                WriteDirectories = [build, privateRun]
-            }, token);
+                build, TimeSpan.FromMinutes(5), Output: output), token, macro: macroArguments.Length == 0 ? null : macroArguments[1]);
             AppendResult(log, "厂商 Supra 编译", supra);
             if (!supra.Success)
             {
@@ -194,10 +182,7 @@ public sealed partial class Ag32PinMappingBuildService(ToolsetCatalog catalog, s
         {
             try
             {
-                if (privateRun is not null)
-                {
-                    RemovePrivateRuntime(privateRun);
-                }
+                privateRun?.Dispose();
             }
             finally
             {

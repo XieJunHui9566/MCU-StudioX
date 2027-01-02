@@ -1,5 +1,11 @@
 using StudioX.EspressifValidation;
 
+if (args is ["--creation", var createRuntime, var installedPacks, var creationOutput])
+{
+    await EspressifCreationChecks.RunAsync(Path.GetFullPath(createRuntime), Path.GetFullPath(installedPacks), Path.GetFullPath(creationOutput));
+    return 0;
+}
+
 if (args is ["--portability-finish", var movedFixture, var movedEvidence])
 {
     await PortabilityChecks.FinishAsync(Path.GetFullPath(movedFixture), Path.GetFullPath(movedEvidence));

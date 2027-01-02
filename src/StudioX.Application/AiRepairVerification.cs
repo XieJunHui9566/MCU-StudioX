@@ -19,7 +19,7 @@ internal sealed class AiRepairVerification
 
     private static bool IsRepair(string name) => name is
         "editor_apply_plan" or "project_patch_file" or "project_edit_file" or "project_create_file" or
-        "ag32_interconnect_apply" or "ag32_pin_plan_apply" or "ag32_logic_workflow_settings";
+        "ag32_interconnect_apply" or "ag32_pin_plan_apply" or "ag32_logic_workflow_settings" or "graphical_sources_apply";
 
     // 返回值非空时同批后续工具必须留到模型取得失败结果并重新决策后，避免批准一半仍继续执行。
     internal string? Observe(string name, string arguments, StudioXMcpToolResult response, int receiptIndex)

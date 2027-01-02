@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
 using StudioX.Application;
 using StudioX.Application.Health;
 using StudioX.Application.Tools;
@@ -5,6 +7,12 @@ using StudioX.Engine;
 using StudioX.Foundation;
 using StudioX.Packages;
 
+if (args is ["--incremental", var runtime, var packRoot, var outputRoot])
+{
+    await CheckIncrementalAsync(runtime, packRoot, Path.GetFullPath(outputRoot));
+    Console.WriteLine("PASS Zephyr incremental validation complete; no hardware accessed");
+    return;
+}
 if (args is ["--completion", var completionInstallation, var completionProject, var completionData])
 {
     await CheckCompletionAsync(completionInstallation, completionProject, completionData);
@@ -42,7 +50,8 @@ if (args is ["--installed-smoke", var installed, var packArchive, var newProject
 
 if (args.Length < 3)
 {
-    throw new ArgumentException("Usage: StudioX.ZephyrValidation <pack-dir> <toolsets-dir> <new-fixture-dir> [--all-builds]");
+    throw new ArgumentException("Usage: StudioX.ZephyrValidation <pack-dir> <toolsets-dir> <new-fixture-dir> [--all-builds]\n" +
+        "       StudioX.ZephyrValidation --incremental <runtime> <installed-packs-root> <new-fixture-dir>");
 }
 var packDirectory = Path.GetFullPath(args[0]);
 var toolsets = new ToolsetCatalog(args[1]);
@@ -147,6 +156,135 @@ static void Check(bool condition, string message)
     if (!condition)
     {
         throw new InvalidOperationException(message);
+    }
+}
+
+static async Task CheckIncrementalAsync(string runtime, string packRoot, string output)
+{
+    Check(!Path.Exists(output), "Incremental fixture must be a new directory: " + output);
+    var packs = await new PackRepository(packRoot).ListCatalogVersionsAsync("studiox.stm32f407");
+    var pack = packs.Single(p => p.Manifest.Version == "0.1.3");
+    var root = Path.Combine(output, "中文 工程");
+    var project = await new ZephyrProjectService().CreateFromPackAsync(pack, "STM32F407ZG", "zephyr_app", root);
+    var data = Path.Combine(output, "data");
+    var builds = new BuildService(new ToolsetCatalog(Path.Combine(runtime, "toolsets"), data), userDataDirectory: data);
+    var published = Path.Combine(root, ".build/zephyr");
+    var database = Path.Combine(root, ".build/compile_commands.json");
+    var timings = Path.Combine(output, "timings.tsv");
+    await File.WriteAllTextAsync(timings, "stage\tmilliseconds\tsuccess\tconfigured\tobjects\tapp_main\tkernel\telf_sha256\n");
+
+    var first = await BuildAsync("01-first", initial: true);
+    var warm = await BuildAsync("02-unchanged", unchanged: true);
+    Check(first == warm, "Unchanged rebuild produced a different ELF");
+
+    var main = Path.Combine(root, "src/main.c");
+    var original = await File.ReadAllTextAsync(main);
+    Check(original.Contains("K_MSEC(1000)", StringComparison.Ordinal), "Expected the template sleep interval");
+    await File.WriteAllTextAsync(main, original.Replace("K_MSEC(1000)", "K_MSEC(2000)", StringComparison.Ordinal));
+    Check(await BuildAsync("03-source", appOnly: true) != warm, "Source edit did not change the ELF");
+
+    var header = Path.Combine(root, "src/delay.h");
+    var withHeader = "#include \"delay.h\"\n" + original.Replace("K_MSEC(1000)", "K_MSEC(APP_DELAY)", StringComparison.Ordinal);
+    await File.WriteAllTextAsync(header, "#define APP_DELAY 3000\n");
+    await File.WriteAllTextAsync(main, withHeader);
+    var beforeHeader = await BuildAsync("04-add-header");
+    // 上游同步器可能保留时间戳。保持字节数和时间戳不变，验证私有源码副本仍按内容更新。
+    var previous = new FileInfo(header);
+    var size = previous.Length;
+    var modified = previous.LastWriteTimeUtc;
+    await File.WriteAllTextAsync(header, "#define APP_DELAY 4000\n");
+    File.SetLastWriteTimeUtc(header, modified);
+    previous.Refresh();
+    Check(previous.Length == size && previous.LastWriteTimeUtc == modified, "Header test did not preserve metadata");
+    Check(await BuildAsync("05-header", appOnly: true) != beforeHeader, "Header edit did not change the ELF");
+
+    var config = Path.Combine(root, "prj.conf");
+    var settings = await File.ReadAllTextAsync(config);
+    const string oldStack = "CONFIG_MAIN_STACK_SIZE=1024", newStack = "CONFIG_MAIN_STACK_SIZE=1536";
+    Check(settings.Contains(oldStack, StringComparison.Ordinal), "Unexpected template main stack size");
+    await File.WriteAllTextAsync(config, settings.Replace(oldStack, newStack, StringComparison.Ordinal));
+    await BuildAsync("06-config");
+    Check(File.ReadLines(Path.Combine(published, ".config")).Contains(newStack), "Updated Kconfig value was not published");
+
+    await File.AppendAllTextAsync(main, "\n#error expected_incremental_failure\n");
+    try
+    {
+        await BuildAsync("07-error", expectError: true);
+    }
+    finally
+    {
+        await File.WriteAllTextAsync(main, withHeader);
+    }
+    await BuildAsync("08-recovery");
+    Check(File.ReadLines(Path.Combine(published, ".config")).Contains(newStack), "Recovery lost Kconfig changes");
+    var plan = await builds.PreviewConfigurationResetAsync(root);
+    Check(plan.Entries.Count == 1 && plan.Entries[0].RelativePath == ".build/zephyr/.studiox-cache",
+        "Zephyr reset must only move the pairing marker");
+    var backup = await builds.ResetConfigurationCacheAsync(plan);
+    Check(File.Exists(Path.Combine(backup, "zephyr/.studiox-cache")) &&
+        File.Exists(Path.Combine(published, "zephyr.elf")) && (await builds.PreviewConfigurationResetAsync(root)).Entries.Count == 0,
+        "Zephyr reset failed to preserve firmware or back up the marker");
+
+    async Task<string> BuildAsync(string stage, bool initial = false, bool unchanged = false, bool appOnly = false, bool expectError = false)
+    {
+        Console.WriteLine("BUILD " + stage);
+        var log = Path.Combine(output, stage + ".log");
+        var timer = Stopwatch.StartNew();
+        BuildReport result;
+        try
+        {
+            result = await builds.BuildAsync(root);
+        }
+        catch (Exception error)
+        {
+            timer.Stop();
+            var raw = Path.Combine(published, "build.log");
+            if (File.Exists(raw))
+            {
+                File.Copy(raw, log);
+            }
+            await File.AppendAllTextAsync(log, Environment.NewLine + error);
+            await File.AppendAllTextAsync(timings, $"{stage}\t{timer.ElapsedMilliseconds}\texception\n");
+            throw;
+        }
+        timer.Stop();
+        File.Copy(result.LogPath!, log);
+        var objects = result.Log.Replace('\\', '/').Split('\n').Where(line =>
+            line.Contains("Building ", StringComparison.Ordinal) && line.Contains(" object ", StringComparison.Ordinal)).ToArray();
+        var app = objects.Count(line => line.Contains("/app.dir/src/main.c.", StringComparison.Ordinal));
+        var kernel = objects.Count(line => line.Contains("zephyr/kernel/", StringComparison.Ordinal));
+        var configured = result.Log.Contains("Configuring done", StringComparison.Ordinal);
+        var elf = Path.Combine(published, "zephyr.elf");
+        var digest = File.Exists(elf) ? Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(elf))) : "";
+        var row = $"{stage}\t{timer.ElapsedMilliseconds}\t{result.Success}\t{configured}\t{objects.Length}\t{app}\t{kernel}\t{digest}";
+        await File.AppendAllTextAsync(timings, row + "\n");
+        Console.WriteLine(row);
+        if (expectError)
+        {
+            Check(!result.Success && !result.TimedOut && result.Log.Contains("expected_incremental_failure", StringComparison.Ordinal),
+                "Expected compiler diagnostic missing: " + log);
+            Check(!File.Exists(database) && !Directory.EnumerateFiles(published).Any(path =>
+                Path.GetExtension(path) is ".elf" or ".bin" or ".hex" or ".map"), "Failure left stale outputs");
+        }
+        else
+        {
+            Check(result.Success, "Build failed: " + log);
+            await builds.RequireCurrentArtifactsAsync(root, project, result);
+            Check(File.Exists(database) && File.Exists(Path.Combine(published, "zephyr.dts")), "Missing analysis or DTS output");
+            if (initial)
+            {
+                Check(configured && app == 1 && kernel > 0, "Expected a full first build: " + log);
+            }
+            if (unchanged)
+            {
+                Check(!configured && objects.Length == 0, "Unchanged project reconfigured or recompiled: " + log);
+            }
+            if (appOnly)
+            {
+                Check(app == 1 && kernel == 0, "Expected only the application to change: " + log);
+            }
+        }
+        return digest;
     }
 }
 

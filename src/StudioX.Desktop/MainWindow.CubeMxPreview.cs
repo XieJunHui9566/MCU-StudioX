@@ -10,7 +10,10 @@ public partial class MainWindow
     /// <summary>仅传入导入验证工具生成的隔离工程；不接触原项目和硬件。</summary>
     public async Task RenderCubeMxPreviewAsync(string directory, string fixture)
     {
-        var inspection = await services.CubeMx.InspectAsync(fixture);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var plan = await new ProjectDirectoryInspector(services.CubeMx).InspectForDialogAsync(fixture, review: true);
+        var inspection = plan.CubeMx ?? throw new InvalidOperationException("Missing CubeMX inspection.");
+        var identified = clock.ElapsedMilliseconds;
         var previous = await ProjectService.ReadAsync(fixture);
         foreach (var theme in new[] { ThemeService.Dark, ThemeService.Light })
         {
@@ -22,6 +25,27 @@ public partial class MainWindow
             await Dispatcher.InvokeAsync(() =>
             {
             }, DispatcherPriority.Render);
+            if (inspection.PresetsPending)
+            {
+                if (dialog.ApplyButton.IsEnabled || dialog.Configuration.IsEnabled)
+
+                {
+                    throw new InvalidOperationException("Pending preset confirmation enabled.");
+                }
+                var displayed = clock.ElapsedMilliseconds;
+                Render(dialog, Path.Combine(directory, "pending-" + theme.Id + ".png"));
+                var ready = await dialog.LoadPresetsAsync(inspection, refreshing ? previous : null, services.CubeMx, CancellationToken.None);
+                if (!dialog.ApplyButton.IsEnabled || !dialog.Configuration.IsEnabled || ready.PresetsPending)
+
+                {
+                    throw new InvalidOperationException("CMake presets did not become available.");
+                }
+                if (!refreshing)
+                {
+                    await File.WriteAllTextAsync(Path.Combine(directory, "presets.txt"),
+                                        $"identified={identified}ms displayed={displayed}ms loaded={clock.ElapsedMilliseconds}ms");
+                }
+            }
             if (dialog.ConfigurePreset != (refreshing ? previous.CubeMx!.ConfigurePreset : "Debug") ||
                 refreshing && !dialog.Title.Contains("更新", StringComparison.Ordinal))
             {
@@ -37,7 +61,7 @@ public partial class MainWindow
         {
         }, DispatcherPriority.Render);
         Render(this, Path.Combine(directory, "welcome.png"));
-        if (OpenCubeMxButton.Visibility != Visibility.Collapsed)
+        if (OpenConfigurationButton.Visibility != Visibility.Collapsed)
 
         {
             throw new InvalidOperationException("CubeMX button visible without a project.");
@@ -47,14 +71,14 @@ public partial class MainWindow
         {
             throw new InvalidOperationException("Imported project did not open correctly: " + Status.Text);
         }
-        if (!OpenCubeMxButton.IsVisible || !OpenCubeMxButton.IsEnabled ||
-            OpenCubeMxButton.ToolTip is not string tip || !tip.Contains(inspection.IocFile, StringComparison.Ordinal))
+        if (!OpenConfigurationButton.IsVisible || !OpenConfigurationButton.IsEnabled ||
+            OpenConfigurationButton.ToolTip is not string tip || !tip.Contains(inspection.IocFile, StringComparison.Ordinal))
 
         {
             throw new InvalidOperationException("CubeMX launch button is missing or bound to the wrong file.");
         }
         UpdateProjectActions(true);
-        if (OpenCubeMxButton.IsEnabled)
+        if (OpenConfigurationButton.IsEnabled)
         {
             throw new InvalidOperationException("CubeMX launch enabled while busy.");
         }
@@ -115,17 +139,17 @@ public partial class MainWindow
         Width = MinWidth;
         await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
         Render(this, Path.Combine(directory, "cubemx-toolbar-minimum.png"));
-        if (!OpenCubeMxButton.IsVisible || !OpenCubeMxButton.IsEnabled ||
+        if (!OpenConfigurationButton.IsVisible || !OpenConfigurationButton.IsEnabled ||
             CancelButton.TranslatePoint(new Point(), MainToolbar).Y > 10)
 
         {
             throw new InvalidOperationException("CubeMX toolbar overflow.");
         }
         await CloseProjectAsync(CancellationToken.None);
-        if (ProjectTree.Items.Count != 0 || services.Intelligence.IsReady || OpenCubeMxButton.Visibility != Visibility.Collapsed)
+        if (ProjectTree.Items.Count != 0 || services.Intelligence.IsReady || OpenConfigurationButton.Visibility != Visibility.Collapsed)
         {
             throw new InvalidOperationException("Import workspace did not close.");
         }
-        await File.WriteAllTextAsync(Path.Combine(directory, "result.txt"), "PASS: import dialog in both themes, welcome entry, CubeMX toolbar target, busy/close and large-font layout, imported Core/Src tree and main tab, CMake editing/target completion, desktop build summary, declaration jump/back, close cleanup.\n");
+        await File.WriteAllTextAsync(Path.Combine(directory, "result.txt"), "PASS: deferred preset confirmation, import dialog in both themes, welcome entry, CubeMX toolbar target, busy/close and large-font layout, imported Core/Src tree and main tab, CMake editing/target completion, desktop build summary, declaration jump/back, close cleanup.\n");
     }
 }

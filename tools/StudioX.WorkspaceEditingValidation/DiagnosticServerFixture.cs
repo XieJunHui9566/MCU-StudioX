@@ -5,12 +5,13 @@ using StudioX.Application.CodeIntelligence;
 /// <summary>仅用于协议故障验收的子进程，不声称模拟 C/C++ 语义。</summary>
 internal static class DiagnosticServerFixture
 {
-    public static async Task RunAsync()
+    public static async Task RunAsync(string signals)
     {
         var input = Console.OpenStandardInput();
         var output = Console.OpenStandardOutput();
         var documents = new Dictionary<string, (int Version, string Text)>();
-        await File.WriteAllTextAsync(".fixture-pid", Environment.ProcessId.ToString());
+        // 与真实 clangd 相同，进程仅可写授权的索引缓存，不能向工程目录写测试标记。
+        await File.WriteAllTextAsync(Path.Combine(signals, ".fixture-pid"), Environment.ProcessId.ToString());
         async Task Send(object message)
         {
             var body = JsonSerializer.SerializeToUtf8Bytes(message, new JsonSerializerOptions(JsonSerializerDefaults.Web));
@@ -127,7 +128,7 @@ internal static class DiagnosticServerFixture
             }
             if (method == "initialize" && File.Exists(".fixture-init-delay"))
             {
-                await File.WriteAllTextAsync(".fixture-initializing", "ready");
+                await File.WriteAllTextAsync(Path.Combine(signals, ".fixture-initializing"), "ready");
                 await Task.Delay(500);
             }
             if (method == "textDocument/didOpen" || method == "textDocument/didChange")
@@ -147,7 +148,7 @@ internal static class DiagnosticServerFixture
                 var uri = parameters.GetProperty("textDocument").GetProperty("uri").GetString()!;
                 if (documents[uri].Text.Contains("FAKE_DELAY", StringComparison.Ordinal))
                 {
-                    await File.WriteAllTextAsync(".fixture-waiting", "ready");
+                    await File.WriteAllTextAsync(Path.Combine(signals, ".fixture-waiting"), "ready");
                     await Task.Delay(500);
                     await Publish(uri);
                 }

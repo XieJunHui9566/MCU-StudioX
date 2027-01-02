@@ -63,6 +63,17 @@ internal sealed partial class HardwareContextMcpTools(McpSessionContext context)
                 buildType = Id(project.CubeMx?.BuildType)
             }
         };
+        if (GraphicalProjectAdapter.For(project) is { } adapter)
+
+        {
+            result["graphical"] = new
+            {
+                adapter.Generator,
+                resources = "graphical_resources",
+                changes = "graphical_changes",
+                sources = GraphicalSources.Supports(project) ? "graphical_sources_preview" : null
+            };
+        }
         async Task<bool> Section(string key, string source, Func<Task<object>> read)
         {
             token.ThrowIfCancellationRequested();
@@ -100,6 +111,7 @@ internal sealed partial class HardwareContextMcpTools(McpSessionContext context)
         var deviceSource = project.Kind switch
         {
             ProjectKind.CubeMx => ".ioc + StudioX STM32 catalog",
+            ProjectKind.Vendor => project.Vendor!.StandaloneCMake ? "ARM CMake / CMakeLists.txt" : project.Vendor.Generator + " / " + project.Vendor.ConfigurationFile,
             ProjectKind.Arduino => "ArduinoBoard",
             ProjectKind.Zephyr when project.Zephyr?.FormatVersion == 2 => ".studiox/zephyr-device.json",
             ProjectKind.Pack or ProjectKind.Pic => "device/manifest.json",
@@ -112,6 +124,34 @@ internal sealed partial class HardwareContextMcpTools(McpSessionContext context)
             if (cube != null)
             {
                 return (await cube.ConfigureAwait(false)).Device;
+            }
+            if (project.Kind == ProjectKind.Vendor)
+            {
+                var memory = await VendorProjectService.ReadMemoryAsync(Project, project, token).ConfigureAwait(false);
+                var capabilities = ProjectCapabilities.For(project);
+                var load = new
+                {
+                    origin = $"0x{memory.FlashOrigin:X8}",
+                    bytes = memory.FlashBytes
+                };
+                var sram = VendorProjectService.IsSramLoad(project.DeviceId, memory.FlashOrigin, memory.FlashBytes);
+                return new
+                {
+                    status = "declared",
+                    architecture = "arm",
+                    deviceId = Id(project.DeviceId),
+                    target = project.Vendor?.TargetName,
+                    mdkDevice = project.Vendor?.MdkDevice,
+                    download = capabilities.Download,
+                    debug = capabilities.Debug,
+                    flash = sram ? null : load,
+                    sramLoad = sram ? load : null,
+                    ram = new
+                    {
+                        origin = $"0x{memory.RamOrigin:X8}",
+                        bytes = memory.RamBytes
+                    }
+                };
             }
             if (project.Arduino is { } arduino)
             {

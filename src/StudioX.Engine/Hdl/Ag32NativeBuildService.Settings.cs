@@ -42,6 +42,11 @@ public sealed partial class Ag32NativeBuildService
 
     public static void ValidateSettings(string root, Ag32NativeBuildSettings settings)
     {
+        if (!Enum.IsDefined(settings.TimingOptimization))
+
+        {
+            throw new StudioXException("AG32_LOGIC_SETTINGS", "时序优化模式无效，请选择快速、均衡或高性能。");
+        }
         if (settings.FormatVersion != 1 || settings.SdcFiles is null || settings.Sources is null ||
             settings.IncludeDirectories is null || settings.Defines is null)
         {
@@ -117,7 +122,6 @@ public sealed partial class Ag32NativeBuildService
             throw new StudioXException("AG32_LOGIC_STALE", "自定义逻辑尚未成功联合构建，请先编译。");
         }
         var receipt = await JsonStore.ReadAsync<Ag32NativeBuildReceipt>(path, token);
-        var mappingSettings = project.PinMapping!;
         var logicSettings = project.Logic!;
         var veSource = await File.ReadAllBytesAsync(PathBoundary.Resolve(root, logicSettings.PinMapFile), token);
         var ipDesign = Ag32SoftIpDesign.Read(veSource);
@@ -131,8 +135,7 @@ public sealed partial class Ag32NativeBuildService
                 storeMhz = new Ag32PinPlanDocument(veSource).Clocks.BusMhz;
             }
         }
-        var mapping = await catalog.ResolveAsync(mappingSettings.ToolsetId, mappingSettings.ToolsetVersion, mappingSettings.CompilerId, token);
-        var native = await catalog.ResolveAsync(logicSettings.ToolsetId, logicSettings.ToolsetVersion, logicSettings.CompilerId, token);
+        var (mapping, native) = await ResolveToolsAsync(project, token);
         if (receipt.FormatVersion != 1 || receipt.Inputs is null || receipt.Artifacts is null || receipt.Settings is null ||
             receipt.MappingTools != mapping.Fingerprint || receipt.NativeTools != native.Fingerprint ||
             !receipt.Inputs.ContainsKey(ToolLockPath) ||

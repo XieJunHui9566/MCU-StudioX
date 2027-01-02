@@ -28,13 +28,13 @@ public partial class MainWindow
         CommandBindings.Add(new CommandBinding(SourceCommands.Replace, (_, _) => ShowFindReplace(true),
             (_, e) =>
             {
-                e.CanExecute = CanEditSource;
+                e.CanExecute = CanFindSource && !SourceEditor.IsReadOnly;
                 e.Handled = true;
             }));
         CommandBindings.Add(new CommandBinding(SourceCommands.ReplaceAll, (_, _) => ShowFindReplace(true),
             (_, e) =>
             {
-                e.CanExecute = CanEditSource;
+                e.CanExecute = CanFindSource && !SourceEditor.IsReadOnly;
                 e.Handled = true;
             }));
         SourceEditor.DocumentChanged += (_, _) => RefreshFindStatus();
@@ -48,6 +48,7 @@ public partial class MainWindow
         {
             return;
         }
+        ShowMarkdownSourceForNavigation();
         CloseCodeAssistance();
         FindPanel.Visibility = Visibility.Visible;
         ReplaceRow.Visibility = replace ? Visibility.Visible : Visibility.Collapsed;
@@ -235,6 +236,7 @@ public partial class MainWindow
 
     private void SelectMatch(TextSearchMatch match)
     {
+        ShowMarkdownSourceForNavigation();
         SourceEditor.Select(match.Start, match.Length);
         var location = SourceEditor.Document.GetLocation(match.Start);
         SourceEditor.ScrollTo(location.Line, location.Column);

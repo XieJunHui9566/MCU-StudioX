@@ -41,13 +41,7 @@ internal sealed class Ag32SystemGenerationService(ToolsetCatalog catalog)
         var run = workspace.TemporaryDirectory;
         await File.WriteAllBytesAsync(Path.Combine(run, "pins.ve"), source is [0xef, 0xbb, 0xbf, ..] ? source[3..] : source, token);
         var macroArguments = await Ag32PeripheralSupport.PrepareLogicAsync(run, source, token);
-        var result = await new ProcessRunner().RunAsync(new(tools.Tool("python"),
-            ["-I", "-B", "-X", "utf8", tools.Tool("converter"), "-d", settings.TargetDevice, .. macroArguments, "-c", "pins.hx", "pins.ve", "pins.vx", "-x", "pins.vex"],
-            run, TimeSpan.FromMinutes(2), ToolsetEnvironment.Create(tools),
-            RemoveEnvironment: ToolsetEnvironment.AmbientVariables.Append("ALTA_HOME").ToArray())
-        {
-            WriteDirectories = [run]
-        }, token);
+        var result = await Ag32VeConverter.RunAsync(tools, settings.TargetDevice, run, token, macroArguments);
         await Ag32SystemSupport.ReplaceAsync(logPath, System.Text.Encoding.UTF8.GetBytes(result.StandardOutput + result.StandardError), token);
         if (!result.Success || result.OutputTruncated)
         {

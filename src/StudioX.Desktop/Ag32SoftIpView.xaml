@@ -16,6 +16,9 @@
         Property="IsReadOnly"
         Value="True" />
       <Setter
+        Property="IsUndoEnabled"
+        Value="False" />
+      <Setter
         Property="FontFamily"
         Value="Consolas, Microsoft YaHei UI" />
       <Setter
@@ -39,6 +42,7 @@
     Margin="14,10">
     <DockPanel
       x:Name="Design"
+      SizeChanged="Workspace_Changed"
       AllowDrop="True"
       PreviewDragOver="Package_DragOver"
       PreviewDrop="Package_Drop">
@@ -54,7 +58,8 @@
         <WrapPanel
           x:Name="Actions"
           DockPanel.Dock="Right"
-          VerticalAlignment="Center">
+          VerticalAlignment="Center"
+          HorizontalAlignment="Right">
           <Button
             x:Name="Undo"
             Content="撤销"
@@ -74,6 +79,7 @@
         <TextBox
           x:Name="Message"
           IsReadOnly="True"
+          IsUndoEnabled="False"
           TextWrapping="Wrap"
           VerticalScrollBarVisibility="Auto"
           MaxHeight="78"
@@ -111,6 +117,29 @@
               ToolTipService.ShowOnDisabled="True"
               ToolTip="示例需要空白画布和空闲的 AHB 总线。" />
             <Button
+              x:Name="ShowPackageTools"
+              Content="管理 IP"
+              Click="ToggleTools_Click"
+              Margin="0,0,8,6"
+              ToolTip="制作、导入、检查 IP 包或管理版本" />
+            <Button
+              x:Name="IpGuide"
+              Content="图文指南"
+              Command="ApplicationCommands.Help"
+              Margin="0,0,0,6"
+              ToolTip="在帮助中心查看接线、C 调用和自检示例 (F1)" />
+            <Button
+              x:Name="ExplainAi"
+              Content="AI 解释接口"
+              Margin="8,0,0,6"
+              ToolTip="按已应用的 IP 寄存器表和连线起草提问，获取接口说明与 C 示例。发送前可编辑。" />
+          </WrapPanel>
+          <WrapPanel
+            x:Name="PackageActions"
+            Visibility="Collapsed"
+            DockPanel.Dock="Top"
+            Margin="0,0,0,6">
+            <Button
               x:Name="MakeIp"
               Content="制作 IP"
               Click="CreateIp_Click"
@@ -134,17 +163,6 @@
               Click="ImportPackage_Click"
               Margin="0,0,12,6"
               ToolTip="在隔离目录中仿真可信的格式 3 开放包，检查默认值和参数边界。不会添加模块或修改工程。" />
-            <Button
-              x:Name="IpGuide"
-              Content="图文指南"
-              Command="ApplicationCommands.Help"
-              Margin="0,0,0,6"
-              ToolTip="在帮助中心查看接线、C 调用和自检示例 (F1)" />
-            <Button
-              x:Name="ExplainAi"
-              Content="AI 解释接口"
-              Margin="8,0,0,6"
-              ToolTip="按已应用的 IP 寄存器表和连线起草提问，获取接口说明与 C 示例。发送前可编辑。" />
           </WrapPanel>
           <WrapPanel
             x:Name="Palette"
@@ -265,10 +283,38 @@
               Margin="0,0,0,6"
               ToolTip="同一根 DQ 自动搜索多颗 DS18B20，逐颗检测供电并测温。寄生供电需启用外部强上拉开关。" />
           </WrapPanel>
+          <StackPanel
+            x:Name="FirstIp"
+            DockPanel.Dock="Top"
+            Margin="4,4,4,10">
+            <TextBlock
+              Text="第一次接线？从按键示例开始"
+              FontSize="{DynamicResource WorkbenchHeadingSize}"
+              FontWeight="SemiBold"
+              TextWrapping="Wrap" />
+            <TextBlock
+              Margin="0,6,0,8"
+              Text="MCU 模拟按键  →  同步与消抖  →  捕获边沿  →  MCU 读取状态寄存器"
+              TextWrapping="Wrap" />
+            <WrapPanel>
+              <Button
+                x:Name="TryButton"
+                Content="载入按键示例"
+                Style="{StaticResource PrimaryButton}"
+                Click="Example_Click"
+                Margin="0,0,10,4" />
+              <TextBlock
+                VerticalAlignment="Center"
+                Foreground="{DynamicResource Muted}"
+                TextWrapping="Wrap"
+                Text="仅添加到草稿，可撤销。也可以点「添加模块」从零开始。" />
+            </WrapPanel>
+          </StackPanel>
           <Grid
             x:Name="Editor">
             <Grid.RowDefinitions>
               <RowDefinition
+                x:Name="GraphRow"
                 Height="4*"
                 MinHeight="146" />
               <RowDefinition
@@ -277,11 +323,13 @@
                 Height="2*"
                 MinHeight="92" />
             </Grid.RowDefinitions>
-            <Grid>
+            <Grid
+              x:Name="Workspace">
               <Grid.ColumnDefinitions>
                 <ColumnDefinition
                   Width="*" />
                 <ColumnDefinition
+                  x:Name="InspectorColumn"
                   Width="348" />
               </Grid.ColumnDefinitions>
               <DockPanel
@@ -319,7 +367,7 @@
                   </Grid>
                 </StackPanel>
                 <TextBlock
-                  Text="将模块拖到另一行的输入，或选中模块后在右侧接线。"
+                  Text="选中模块设置参数。将输出拖到另一行的输入，或点输入端选择来源。"
                   Foreground="{DynamicResource Muted}"
                   TextWrapping="Wrap"
                   DockPanel.Dock="Top"
@@ -634,6 +682,7 @@
               </ScrollViewer>
             </Grid>
             <GridSplitter
+              x:Name="GraphSplitter"
               Grid.Row="1"
               Height="6"
               HorizontalAlignment="Stretch"

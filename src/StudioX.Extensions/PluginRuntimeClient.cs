@@ -26,7 +26,7 @@ public sealed class PluginRuntimeClient : IAsyncDisposable
         Func<PluginRuntimeEvent, CancellationToken, Task> onEvent)
     {
         this.process = process;
-        connection = new PluginProtocolConnection(process.StandardOutput, process.StandardInput, async (method, payload, token) =>
+        connection = new PluginProtocolConnection(process.StandardOutput.BaseStream, process.StandardInput, async (method, payload, token) =>
         {
             if (method != "hostCall" || !hostCallsAllowed || inHostCall.Value)
             {

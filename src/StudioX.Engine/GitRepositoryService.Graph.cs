@@ -413,14 +413,23 @@ public sealed partial class GitRepositoryService
             environment["GCM_TRACE_SECRETS"] = "0";
         }
         var request = new ProcessRequest(Executable, allArgs, root, timeout, environment);
-        if (githubCredentialUrl is null && args is ["rev-parse" or "log" or "for-each-ref" or "status" or "rev-list" or
-            "show" or "diff" or "diff-tree" or "ls-files" or "merge-base" or "symbolic-ref", ..])
+        if (githubCredentialUrl is null && args is
+            ["rev-parse" or "log" or "for-each-ref" or "status" or "rev-list" or "show" or "diff" or "diff-tree" or
+             "ls-files" or "merge-base" or "symbolic-ref" or "check-ref-format" or "show-ref", ..] or
+            ["remote"] or ["remote", "get-url", ..] or ["config", "--local" or "--bool", "--get", ..])
         {
             // 状态查询不应顺带刷新用户仓库的索引。写操作和显式凭据交互单独保留。
             environment["GIT_OPTIONAL_LOCKS"] = "0";
             request = request with
             {
                 WriteDirectories = []
+            };
+        }
+        else
+        {
+            request = request with
+            {
+                RequiresUserAccess = true
             };
         }
         return await graphRunner.RunAsync(request, token);

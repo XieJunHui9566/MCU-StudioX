@@ -9,34 +9,76 @@ public static class CubeMxSourceProtection
         document.RelativePath.StartsWith("Core/", StringComparison.OrdinalIgnoreCase) &&
         document.Text.Contains("/* USER CODE BEGIN ", StringComparison.Ordinal);
 
-    public static string? Warning(SourceDocument document)
+    public static string? Warning(SourceDocument document) => FindRisk(document)?.Warning;
+
+    public static CubeMxSourceRisk? FindRisk(SourceDocument document)
     {
         if (!document.RelativePath.Equals(MainPath, StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }
         var lineNumber = 0;
-        var gap = false;
+        var marker = 0;
         var firstLine = 0;
+        var lastLine = 0;
+        var count = 0;
+        var preceding = 0;
+        var missing = false;
+        var inBlock = false;
         foreach (var line in document.Text.AsSpan().EnumerateLines())
         {
             lineNumber++;
             var trimmed = line.Trim();
             if (trimmed.SequenceEqual("/* USER CODE END WHILE */"))
             {
-                gap = true;
+                if (marker != 0)
+                {
+                    MissingMarker();
+                }
+                marker = lineNumber;
+                preceding = count;
+                inBlock = false;
             }
-            else if (gap && trimmed.SequenceEqual("/* USER CODE BEGIN 3 */"))
+            else if (marker != 0 && trimmed.SequenceEqual("/* USER CODE BEGIN 3 */"))
             {
-                return firstLine == 0 ? null
-                    : $"{MainPath} 第 {firstLine} 行起有内容位于 END WHILE 与 BEGIN 3 之间，CubeMX 重新生成时可能删除。请将自己的循环代码放在 USER CODE BEGIN 3 之后、循环右花括号之前。";
+                marker = 0;
             }
-            else if (gap && firstLine == 0 && !trimmed.IsEmpty)
+            else if (marker != 0)
             {
-                firstLine = lineNumber;
+                // 只把连续的非空代码行作为一处。缺失结束标记时不能把其余整个文件都选中。
+                if (!trimmed.IsEmpty)
+                {
+                    if (!inBlock)
+                    {
+                        count++;
+                    }
+                    if (count == 1)
+                    {
+                        if (firstLine == 0)
+                        {
+                            firstLine = lineNumber;
+                        }
+                        lastLine = lineNumber;
+                    }
+                }
+                inBlock = !trimmed.IsEmpty;
             }
         }
-        return gap ? $"{MainPath} 缺少与主循环对应的 USER CODE BEGIN 3 标记，重新生成前请备份并核对。" : null;
+        if (marker != 0)
+        {
+            MissingMarker();
+        }
+        return count == 0 ? null : new(document.RelativePath, document.DiskHash, firstLine, lastLine, count, missing);
+
+        void MissingMarker()
+        {
+            count = preceding + 1;
+            if (preceding == 0)
+            {
+                missing = true;
+                firstLine = lastLine = marker;
+            }
+        }
     }
 
     public static async Task<string?> CaptureAsync(LocalHistoryService history, string directory, SourceDocument source,

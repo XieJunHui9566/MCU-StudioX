@@ -48,9 +48,9 @@ Desktop 项目自动将以上资源复制到构建和发布输出；缺少 clang
 
 ## Espressif 共享组件
 
-ESP32 目标共享 `runtime/toolsets/espressif.idf/5.5.4/`，ESP8266 使用 `runtime/toolsets/espressif.esp8266-rtos/3.4.0/`。各目录包含 `toolset.json`、`SOURCE.json`、`sdk/`、`python/`、`idf-tools/`、`cmake/`、`ninja/`、`git/`，以及匹配的 `xtensa/`、`riscv/` 或 `gcc/` 编译器；旧 SDK 另含 `mconf/`。SDK 不进入每个用户工程，工具入口与资源均使用受校验的相对路径。
+ESP32 目标共享 `runtime/toolsets/espressif.idf/5.5.4/`。该目录包含 `toolset.json`、`SOURCE.json`、`sdk/`、`python/`、`idf-tools/`、`cmake/`、`ninja/`、`git/`，以及匹配的 `xtensa/` 和 `riscv/` 编译器。SDK 不进入每个用户工程，工具入口与资源均使用受校验的相对路径。
 
-开发输出通过硬链接复用 `artifacts/tool-runtime` 的只读组件；完整发布保留原生运行布局。七个器件包位于 `device-packs/Espressif/`，由总 `index.json` 记录包及来源证据的 SHA-256。`tools/Publish.ps1` 发布前验证两套 SDK 的完整文件清单、哈希、版本与必需工具，以及七个包的路径、身份和来源哈希；缺失资源不会自动下载。准备命令见 [Espressif SDK 资源](../docs/ESPRESSIF_RUNTIME.md)。
+开发输出通过硬链接复用 `artifacts/tool-runtime` 的只读组件；完整发布保留原生运行布局。六个 ESP32 系列器件包位于 `device-packs/Espressif/`，由总 `index.json` 记录包及来源证据的 SHA-256。`tools/Publish.ps1` 发布前验证 ESP-IDF 的完整文件清单、哈希、版本与必需工具，以及六个包的路径、身份和来源哈希；缺失资源不会自动下载。准备命令见 [Espressif SDK 资源](../docs/ESPRESSIF_RUNTIME.md)。
 
 ESP 代码提示使用原生 SDK 编译数据库。Xtensa 的语言分析采用通用 32 位 C/C++ 解析，仅提供编辑辅助；目标 ABI 以 SDK 实编为准。未配置工程首先提供通用提示，并说明需要配置或编译生成 SDK 头文件与宏。SDK 与编译器的原始许可证和来源见 [Espressif 组件声明](../licenses/Espressif-NOTICE.md)。
 

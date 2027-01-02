@@ -65,6 +65,11 @@ public sealed partial class PackRepository
                     throw new StudioXException("PACK_BUNDLE_INDEX", "发行版器件包索引中的路径、哈希或身份无效或重复。");
                 }
                 _ = PathBoundary.Resolve(bundledRoot, entry.File);
+                if (EspressifPackProfile.IsRetiredPack(entry.Id))
+                {
+                    skipped++;
+                    continue;
+                }
                 validEntries.Add(entry);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

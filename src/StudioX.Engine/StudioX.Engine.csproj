@@ -1,10 +1,15 @@
 <Project
   Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <EmbeddedResource
+      Include="BuildTools/Ninja/ninja-*.exe;BuildTools/Ninja/COPYING;BuildTools/Ninja/NOTICE.txt"
+      LogicalName="StudioX.Engine.Ninja.%(Filename)%(Extension)" />
     <InternalsVisibleTo
       Include="StudioX.Ag32MappingValidation" />
     <InternalsVisibleTo
       Include="StudioX.CubeMxValidation" />
+    <InternalsVisibleTo
+      Include="StudioX.EspressifBuildValidation" />
     <PackageReference
       Include="SharpCompress" />
     <PackageReference
@@ -14,10 +19,25 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource
+      Include="Resources/MdkFreeRtos/port.c;Resources/MdkFreeRtos/portmacro.h;Resources/MdkFreeRtos/LICENSE.md"
+      LogicalName="StudioX.Engine.MdkFreeRtos.%(Filename)%(Extension)" />
+    <EmbeddedResource
       Include="Resources/studiox-coredump.py" />
+    <EmbeddedResource
+      Include="Resources/esp-offline.py"
+      LogicalName="StudioX.Engine.EspOffline" />
+    <EmbeddedResource
+      Include="BuildTools/Esp/gcc-guard.exe"
+      LogicalName="StudioX.Engine.EspGuard" />
+    <EmbeddedResource
+      Include="BuildTools/Esp/custom.cmake"
+      LogicalName="StudioX.Engine.EspCommands" />
     <EmbeddedResource
       Include="Resources/Mx251/*"
       LogicalName="StudioX.Engine.Mx251.%(Filename)%(Extension)" />
+    <EmbeddedResource
+      Include="Resources/MdkCmsis/cmsis_gcc.h;Resources/MdkCmsis/CMSIS-LICENSE.txt"
+      LogicalName="StudioX.Engine.MdkCmsis.%(Filename)%(Extension)" />
     <EmbeddedResource
       Include="Resources/Pic/*"
       LogicalName="StudioX.Engine.Pic.%(Filename)%(Extension)" />
@@ -25,6 +45,24 @@
       Include="Resources/Ag32/StudioX_System.h" />
     <EmbeddedResource
       Include="Resources/Ag32/StudioX_System.c" />
+    <EmbeddedResource
+      Include="Resources/Ag32/Increment.v"
+      LogicalName="StudioX.Ag32.Increment.v" />
+    <EmbeddedResource
+      Include="Resources/Ag32/Counter.tcl"
+      LogicalName="StudioX.Ag32.Counter.tcl" />
+    <EmbeddedResource
+      Include="Resources/Ag32/CounterNormalize.v"
+      LogicalName="StudioX.Ag32.CounterNormalize.v" />
+    <EmbeddedResource
+      Include="Resources/Ag32/Counter.v"
+      LogicalName="StudioX.Ag32.Counter.v" />
+    <EmbeddedResource
+      Include="Resources/Ag32/Logic.v"
+      LogicalName="StudioX.Ag32.Logic.v" />
+    <EmbeddedResource
+      Include="Resources/Ag32/Selector.v"
+      LogicalName="StudioX.Ag32.Selector.v" />
     <EmbeddedResource
       Include="Resources/Ag32/SoftIp/RegisterStoreLegacy.v"
       LogicalName="StudioX.Ag32.SoftIp.RegisterStoreLegacy.v" />
@@ -40,6 +78,8 @@
       Include="Resources/stm32-cubemx.json" />
     <EmbeddedResource
       Include="Resources/dap-targets.json" />
+    <EmbeddedResource
+      Include="Resources/*-openocd.json;Resources/artery-targets.json" />
     <EmbeddedResource
       Include="Resources/studiox-stcgal-guard.py" />
     <EmbeddedResource

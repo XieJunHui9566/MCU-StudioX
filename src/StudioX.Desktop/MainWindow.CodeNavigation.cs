@@ -382,6 +382,7 @@ public partial class MainWindow
         {
             ShowDocument(existing.Tab);
         }
+        ShowMarkdownSourceForNavigation();
         editorViewRevision++;
         SourceEditor.Select(start, Math.Max(0, end - start));
         SourceEditor.CaretOffset = start;
@@ -419,6 +420,7 @@ public partial class MainWindow
         {
             ShowDocument(existing.Tab);
         }
+        ShowMarkdownSourceForNavigation();
         editorViewRevision++;
         SourceEditor.Select(offset, 0);
         SourceEditor.CaretOffset = offset;

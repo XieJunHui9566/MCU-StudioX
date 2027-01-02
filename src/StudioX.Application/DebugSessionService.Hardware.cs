@@ -55,8 +55,18 @@ public sealed partial class DebugSessionService
             {
                 if (command.Contains("monitor verify_image ", StringComparison.Ordinal))
                 {
-                    preparation.Progress?.Report(new("verify", "只读校验板上映像与 ELF；慢速 SWD 最多等待 2 分钟，可取消。"));
+                    preparation.Progress?.Report(new("verify", $"只读校验板上映像与 ELF，最多等待 {preparation.VerificationMinutes} 分钟，可取消。"));
+                    // GDB 还有独立的远端应答超时。仅在完整读回阶段放宽，失败会结束会话。
+                    var swd = Stm32SwdPolicy.Applies(preparation.Configuration);
+                    if (swd)
+                    {
+                        await current.SendAsync(FormattableString.Invariant($"-gdb-set remotetimeout {preparation.VerificationMinutes * 60}"), token);
+                    }
                     await VerifyImageAsync(current, command, preparation, token);
+                    if (swd)
+                    {
+                        await current.SendAsync("-gdb-set remotetimeout 60", token);
+                    }
                     preparation.Progress?.Report(new("verify", "板上映像与本次 ELF 完整校验一致。", true));
                 }
                 else if (command.Contains("monitor studiox_check_target", StringComparison.Ordinal))

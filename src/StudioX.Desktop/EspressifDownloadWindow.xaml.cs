@@ -18,6 +18,7 @@ public partial class EspressifDownloadWindow : Window
     public EspressifDownloadWindow(EspressifFlashConfiguration configuration, string[] ports, Func<Task<string[]>>? listPorts = null)
     {
         InitializeComponent();
+        MaxHeight = Math.Max(320, SystemParameters.WorkArea.Height - 64);
         this.listPorts = listPorts ?? (() => SerialTerminalService.ListPortsAsync());
         var sdk = configuration.Project.Espressif!;
         TargetLabel.Text = $"{configuration.Device.DisplayName}\n{sdk.Framework} {sdk.SdkVersion} · {sdk.Target}";
@@ -35,7 +36,7 @@ public partial class EspressifDownloadWindow : Window
         }
         catch (Exception ex)
         {
-            ErrorLabel.Text = ex.ToString();
+            ShowError(ex.ToString());
         }
     }
 
@@ -73,7 +74,13 @@ public partial class EspressifDownloadWindow : Window
         }
         catch (StudioXException ex)
         {
-            ErrorLabel.Text = ex.Message;
+            ShowError(ex.Message);
         }
+    }
+
+    private void ShowError(string message)
+    {
+        ErrorLabel.Text = message;
+        Dispatcher.InvokeAsync(() => ErrorLabel.BringIntoView(), System.Windows.Threading.DispatcherPriority.Loaded);
     }
 }

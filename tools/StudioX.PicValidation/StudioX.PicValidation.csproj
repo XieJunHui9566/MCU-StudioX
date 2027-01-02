@@ -5,6 +5,9 @@
     <TargetFramework>net10.0</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
+    <Compile
+      Include="../StudioX.EnvironmentReliabilityValidation/NetworkFileChecks.cs"
+      Link="NetworkFileChecks.cs" />
     <ProjectReference
       Include="../../src/StudioX.Application/StudioX.Application.csproj" />
   </ItemGroup>

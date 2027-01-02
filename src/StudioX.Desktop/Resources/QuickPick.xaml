@@ -1,0 +1,240 @@
+<ResourceDictionary
+  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+  xmlns:local="clr-namespace:StudioX.Desktop">
+  <!-- 保留 TextBox 的编辑、输入法和选区行为，图标与标签不进入查询文本。 -->
+  <ControlTemplate
+    x:Key="QuickPickQuery"
+    TargetType="TextBox">
+    <Border
+      x:Name="Field"
+      Background="{TemplateBinding Background}"
+      CornerRadius="4"
+      BorderThickness="1"
+      BorderBrush="{TemplateBinding BorderBrush}">
+      <DockPanel>
+        <local:Icon
+          x:Name="Search"
+          Kind="search"
+          Margin="10,0,6,0" />
+        <TextBlock
+          Text="搜索"
+          Foreground="{DynamicResource Muted}"
+          VerticalAlignment="Center" />
+        <ScrollViewer
+          x:Name="PART_ContentHost"
+          Focusable="False" />
+      </DockPanel>
+    </Border>
+    <ControlTemplate.Triggers>
+      <Trigger
+        Property="IsKeyboardFocusWithin"
+        Value="True">
+        <Setter
+          TargetName="Search"
+          Property="Foreground"
+          Value="{DynamicResource Accent}" />
+        <Setter
+          TargetName="Field"
+          Property="BorderBrush"
+          Value="{DynamicResource Accent}" />
+      </Trigger>
+    </ControlTemplate.Triggers>
+  </ControlTemplate>
+  <Style
+    x:Key="QuickPickResults"
+    TargetType="ListBox">
+    <Setter
+      Property="Background"
+      Value="{DynamicResource PaneSurface}" />
+    <Setter
+      Property="Foreground"
+      Value="{DynamicResource Text}" />
+    <Setter
+      Property="BorderBrush"
+      Value="{DynamicResource Border}" />
+    <Setter
+      Property="BorderThickness"
+      Value="0,1" />
+    <Setter
+      Property="Padding"
+      Value="6" />
+    <Setter
+      Property="ScrollViewer.HorizontalScrollBarVisibility"
+      Value="Disabled" />
+    <Setter
+      Property="VirtualizingPanel.VirtualizationMode"
+      Value="Recycling" />
+    <Setter
+      Property="ItemContainerStyle">
+      <Setter.Value>
+        <Style
+          TargetType="ListBoxItem">
+          <Setter
+            Property="Foreground"
+            Value="{DynamicResource Text}" />
+          <Setter
+            Property="FocusVisualStyle"
+            Value="{x:Null}" />
+          <Setter
+            Property="HorizontalContentAlignment"
+            Value="Stretch" />
+          <Setter
+            Property="Template">
+            <Setter.Value>
+              <ControlTemplate
+                TargetType="ListBoxItem">
+                <Border
+                  x:Name="Row"
+                  Padding="10,5"
+                  BorderThickness="1"
+                  CornerRadius="4"
+                  BorderBrush="Transparent"
+                  Background="Transparent">
+                  <Border.ToolTip>
+                    <TextBlock
+                      MaxWidth="640"
+                      TextWrapping="Wrap"
+                      Text="{Binding}" />
+                  </Border.ToolTip>
+                  <ContentPresenter
+                    HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" />
+                </Border>
+                <ControlTemplate.Triggers>
+                  <Trigger
+                    Property="IsMouseOver"
+                    Value="True">
+                    <Setter
+                      TargetName="Row"
+                      Property="Background"
+                      Value="{DynamicResource HoverSurface}" />
+                  </Trigger>
+                  <Trigger
+                    Property="IsSelected"
+                    Value="True">
+                    <Setter
+                      TargetName="Row"
+                      Property="Background"
+                      Value="{DynamicResource SelectionSurface}" />
+                  </Trigger>
+                  <Trigger
+                    Property="IsKeyboardFocused"
+                    Value="True">
+                    <Setter
+                      TargetName="Row"
+                      Property="BorderBrush"
+                      Value="{DynamicResource Accent}" />
+                  </Trigger>
+                </ControlTemplate.Triggers>
+              </ControlTemplate>
+            </Setter.Value>
+          </Setter>
+        </Style>
+      </Setter.Value>
+    </Setter>
+    <Setter
+      Property="ItemTemplate">
+      <Setter.Value>
+        <DataTemplate>
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition
+                Width="3*" />
+              <ColumnDefinition
+                Width="2*" />
+            </Grid.ColumnDefinitions>
+            <TextBlock
+              x:Name="Label"
+              Text="{Binding Label}"
+              ToolTip="{Binding Label}"
+              TextTrimming="CharacterEllipsis"
+              VerticalAlignment="Center" />
+            <TextBlock
+              x:Name="Detail"
+              Grid.Column="1"
+              Text="{Binding Detail}"
+              ToolTip="{Binding Detail}"
+              TextTrimming="CharacterEllipsis"
+              Margin="12,0,0,0"
+              TextAlignment="Right"
+              VerticalAlignment="Center"
+              Foreground="{DynamicResource Muted}"
+              FontSize="{DynamicResource WorkbenchDetailSize}" />
+          </Grid>
+          <DataTemplate.Triggers>
+            <DataTrigger
+              Binding="{Binding Detail}"
+              Value="">
+              <Setter
+                TargetName="Label"
+                Property="Grid.ColumnSpan"
+                Value="2" />
+              <Setter
+                TargetName="Detail"
+                Property="Visibility"
+                Value="Collapsed" />
+            </DataTrigger>
+            <DataTrigger
+              Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}"
+              Value="True">
+              <Setter
+                TargetName="Detail"
+                Property="Foreground"
+                Value="{DynamicResource Text}" />
+            </DataTrigger>
+          </DataTemplate.Triggers>
+        </DataTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <ControlTemplate
+    x:Key="QuickPickShortcuts"
+    TargetType="Control">
+    <StackPanel
+      Orientation="Horizontal"
+      TextElement.FontSize="{DynamicResource WorkbenchDetailSize}"
+      TextElement.Foreground="{DynamicResource Muted}">
+      <StackPanel.Resources>
+        <Style
+          TargetType="Border">
+          <Setter
+            Property="Margin"
+            Value="14,0,6,0" />
+          <Setter
+            Property="Padding"
+            Value="5,1" />
+          <Setter
+            Property="CornerRadius"
+            Value="4" />
+          <Setter
+            Property="Background"
+            Value="{DynamicResource Panel}" />
+          <Setter
+            Property="TextElement.Foreground"
+            Value="{DynamicResource Text}" />
+        </Style>
+      </StackPanel.Resources>
+      <Border>
+        <TextBlock
+          Text="↑ ↓" />
+      </Border>
+      <TextBlock
+        Text="选择"
+        VerticalAlignment="Center" />
+      <Border>
+        <TextBlock
+          Text="Enter" />
+      </Border>
+      <TextBlock
+        Text="确认"
+        VerticalAlignment="Center" />
+      <Border>
+        <TextBlock
+          Text="Esc" />
+      </Border>
+      <TextBlock
+        Text="取消"
+        VerticalAlignment="Center" />
+    </StackPanel>
+  </ControlTemplate>
+</ResourceDictionary>

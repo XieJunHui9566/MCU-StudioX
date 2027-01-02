@@ -9,6 +9,9 @@ public static class DiagnosticText
     private static readonly (Regex Pattern, string Chinese)[] Rules =
     [
         Rule(@"^Included header (.+) is not used directly$", "当前文件未直接使用头文件“$1”。"),
+        Rule(@"^syntax error, unexpected (.+?), expecting (.+)$", "语法错误。此处需要 $2，却遇到 $1。"),
+        Rule(@"^syntax error, unexpected (.+)$", "语法错误。请检查 $1 附近的表达式和分隔符。"),
+        Rule(@"^syntax error$", "语法错误。请检查标记行和上一行。"),
         Rule(@"^Use of undeclared identifier '(.+)'$", "使用了尚未声明的标识符“$1”。"),
         Rule(@"^Use of undeclared identifier '(.+)'; did you mean '(.+)'\?$", "使用了尚未声明的标识符“$1”；是否想使用“$2”？"),
         Rule(@"^'(.+)' undeclared(?: \(first use in this function\))?$", "标识符“$1”尚未声明。"),

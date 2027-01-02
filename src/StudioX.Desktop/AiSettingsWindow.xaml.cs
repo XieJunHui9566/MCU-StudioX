@@ -10,6 +10,7 @@ public partial class AiSettingsWindow : Window
     private readonly AiCredentialStore credentials;
     private readonly WebCredentialStore webCredentials;
     private readonly AiSettings savedSettings;
+    private bool hasSavedKey;
 
     public AiSettingsWindow(AiSettingsService settingsService, AiCredentialStore credentials, WebCredentialStore webCredentials, AiSettings savedSettings,
         EspressifDocumentationService? espressifDocumentation = null, StudioX.Application.Mcp.AiMcpSettingsService? mcpSettings = null)
@@ -25,6 +26,28 @@ public partial class AiSettingsWindow : Window
         BaseUrlInput.Text = savedSettings.BaseUrl;
         ModelInput.Text = savedSettings.Model;
         ContextWindowInput.Text = savedSettings.ContextWindowTokens?.ToString() ?? "";
+        InlineCompletion.IsChecked = savedSettings.EnableInlineCompletion;
+        BaseUrlInput.TextChanged += (_, _) =>
+        {
+            // 新地址可能已有独立密钥。即使它可用，也不能继承原地址的自动发送授权或待保存密钥。
+            if (InlineCompletion.IsChecked == true)
+            {
+                InlineCompletion.IsChecked = false;
+                AddressNotice.Visibility = Visibility.Visible;
+            }
+            KeyInput.Clear();
+            hasSavedKey = false;
+            DeleteKeyButton.IsEnabled = false;
+            KeyState.Text = "API Key 按接口地址分别保存。";
+        };
+        BaseUrlInput.LostFocus += (_, _) => RefreshKeyState();
+        InlineCompletion.Checked += (_, _) =>
+        {
+            AddressNotice.Visibility = Visibility.Collapsed;
+            RefreshInlineCompletionHint();
+        };
+        InlineCompletion.Unchecked += (_, _) => RefreshInlineCompletionHint();
+        KeyInput.PasswordChanged += (_, _) => RefreshInlineCompletionHint();
         RefreshKeyState();
         RefreshWebKeyState();
         RefreshEspressifState();
@@ -34,19 +57,26 @@ public partial class AiSettingsWindow : Window
 
     private void RefreshKeyState()
     {
+        var address = BaseUrlInput.Text.Trim();
+        hasSavedKey = false;
         try
         {
-            AiSettingsService.Validate(savedSettings);
+            hasSavedKey = credentials.HasApiKey(address);
+            KeyState.Text = hasSavedKey ? "已保存 API Key，留空不会更改。" : "当前地址尚未保存 API Key。";
         }
-        catch (StudioX.Foundation.StudioXException)
+        catch (StudioX.Foundation.StudioXException ex)
         {
-            KeyState.Text = "当前配置无效，请先修正 API 地址或模型。";
-            DeleteKeyButton.IsEnabled = false;
-            return;
+            KeyState.Text = ex.Message;
         }
-        var hasKey = credentials.HasApiKey(savedSettings.BaseUrl);
-        KeyState.Text = hasKey ? "已保存 API Key；留空不会更改。" : "当前地址尚未保存 API Key。";
-        DeleteKeyButton.IsEnabled = hasKey;
+        DeleteKeyButton.IsEnabled = hasSavedKey && address == savedSettings.BaseUrl;
+        RefreshInlineCompletionHint();
+    }
+
+    private void RefreshInlineCompletionHint()
+    {
+        using var pendingKey = KeyInput.SecurePassword;
+        InlineCompletionKeyHint.Visibility = InlineCompletion.IsChecked == true && !hasSavedKey && pendingKey.Length == 0
+            ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void RefreshWebKeyState()
@@ -73,7 +103,8 @@ public partial class AiSettingsWindow : Window
             {
                 BaseUrl = BaseUrlInput.Text.Trim(),
                 Model = ModelInput.Text.Trim(),
-                ContextWindowTokens = contextText.Length == 0 ? null : int.Parse(contextText)
+                ContextWindowTokens = contextText.Length == 0 ? null : int.Parse(contextText),
+                EnableInlineCompletion = InlineCompletion.IsChecked == true
             };
             AiSettingsService.Validate(settings);
             var key = KeyInput.Password.Trim();
@@ -86,7 +117,6 @@ public partial class AiSettingsWindow : Window
             {
                 throw new ArgumentException("Tavily API Key 格式无效。");
             }
-            await settingsService.SaveAsync(settings);
             await SaveMcpAsync();
             if (key.Length > 0)
             {
@@ -96,6 +126,8 @@ public partial class AiSettingsWindow : Window
             {
                 webCredentials.SetApiKey(webKey);
             }
+            // 密钥或其他设置保存失败时，不提前开启自动发送代码的选项。
+            await settingsService.SaveAsync(settings);
             KeyInput.Clear();
             WebKeyInput.Clear();
             DialogResult = true;
