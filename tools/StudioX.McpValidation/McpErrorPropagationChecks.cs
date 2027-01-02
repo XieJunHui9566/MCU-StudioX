@@ -18,8 +18,9 @@ internal static class McpErrorPropagationChecks
         var providers = ((System.Collections.IEnumerable)typeof(StudioXMcpTools)
             .GetField("providers", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(tools)!)
             .Cast<object>().ToArray();
-        check(providers.Length == 24 && providers.Select(provider => provider.GetType()).Distinct().Count() == providers.Length &&
+        check(providers.Length == 25 && providers.Select(provider => provider.GetType()).Distinct().Count() == providers.Length &&
               providers.Any(provider => provider.GetType().Name == "HardwareContextMcpTools") &&
+              providers.Any(provider => provider.GetType().Name == "GraphicalProjectMcpTools") &&
               providers.Any(provider => provider.GetType().Name == "CheckpointMcpTools") &&
               providers.Any(provider => provider.GetType().Name == "Ag32InterconnectMcpTools") &&
               providers.Any(provider => provider.GetType().Name == "CustomServerMcpTools") &&

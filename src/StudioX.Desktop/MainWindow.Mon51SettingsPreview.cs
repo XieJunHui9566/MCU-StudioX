@@ -122,7 +122,9 @@ StcMon51Profile.IsChecked = true;
                             label + ": debug click locates build settings with inline status");
                         var visibleStatus = StcDownloadTab.IsSelected ? StcBuildSettingsStatus : BuildSettingsStatus;
                         var statusBounds = visibleStatus.TransformToAncestor(WorkspaceTabs).TransformBounds(new Rect(visibleStatus.RenderSize));
-                        Check(statusBounds.Top >= 0 && statusBounds.Bottom <= WorkspaceTabs.ActualHeight,
+                        // 分数 DPI 下坐标变换会积累浮点误差。仅容忍百万分之一 DIP，仍拒绝实际裁切。
+                        const double layoutEpsilon = 1e-6;
+                        Check(statusBounds.Top >= -layoutEpsilon && statusBounds.Bottom <= WorkspaceTabs.ActualHeight + layoutEpsilon,
                             label + ": save guidance scrolled into the visible workspace");
                         Check(editor.IsDirty && sourceBytes.AsSpan().SequenceEqual(currentSource) &&
                             buildBytes.AsSpan().SequenceEqual(currentBuild) &&
